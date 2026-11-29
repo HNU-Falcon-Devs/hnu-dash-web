@@ -1,14 +1,14 @@
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
-import { createDraftEvent, updateDraftEvent, type EventActionState } from "./actions";
+import { updateDraftEvent, type EventActionState } from "./actions";
 import { asManilaInput } from "./validation";
 
 const initialState: EventActionState = { status: "idle", message: "" };
 const inputClass = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100";
 
-type FormEvent = {
+export type FormEvent = {
   id: string;
   title: string;
   starts_at: string;
@@ -16,7 +16,7 @@ type FormEvent = {
   target_year_levels: number[];
 };
 
-function EventFields({ event }: { event?: FormEvent }) {
+export function EventFields({ event }: { event?: FormEvent }) {
   const prefix = event ? `edit-${event.id}` : "create";
   return (
     <>
@@ -54,21 +54,6 @@ function EventFields({ event }: { event?: FormEvent }) {
         Times use Asia/Manila (UTC+08:00). Events remain DRAFT; no publishing or roster freezing.
       </p>
     </>
-  );
-}
-
-export function CreateDraftEventForm({ organizationId }: { organizationId: string }) {
-  const [state, action, pending] = useActionState(createDraftEvent, initialState);
-  const ref = useRef<HTMLFormElement>(null);
-  useEffect(() => { if (state.status === "success") ref.current?.reset(); }, [state]);
-  return (
-    <form ref={ref} action={action} aria-label="Create draft event" className="space-y-4">
-      <input type="hidden" name="organization_id" value={organizationId} />
-      <EventFields />
-      {state.message && <p role={state.status === "success" ? "status" : "alert"}
-        className={state.status === "success" ? "text-sm text-emerald-700 dark:text-emerald-300" : "text-sm text-rose-700 dark:text-rose-400"}>{state.message}</p>}
-      <Button type="submit" isLoading={pending}>Create draft event</Button>
-    </form>
   );
 }
 
