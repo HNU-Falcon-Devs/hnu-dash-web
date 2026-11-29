@@ -18,8 +18,8 @@ export type PageOffsets = { preparations:number; claims:number; coverage:number;
 export const firstPage:PageOffsets={preparations:0,claims:0,coverage:0,results:0,exceptionsOnly:false};
 export type Snapshot = NonNullable<Awaited<ReturnType<typeof readSnapshot>>>;
 
-// No runtime entry point. The test harness supplies a trusted immutable fixture
-// context and scoped transport. Neither is derived from a user URL or flag.
+// A verified fixture or registered event supplies immutable context and a scoped
+// transport. A user URL or flag alone never establishes this context.
 export async function readSnapshot(c:FixtureContext,t:Transport,offsets:PageOffsets) {
   if (!validContext(c)||!Object.entries(offsets).every(([key,v])=>key==="exceptionsOnly"?bool(v):
     count(v)&&v<=2147483647&&v%PAGE_SIZE===0)||!await t.verify(c)) return null;
@@ -162,7 +162,7 @@ export type SessionState={ pending:Request|null; pendingOutcome:PendingOutcome|n
 export function fixtureSession(c:FixtureContext,mode:"new-fixture"|"lost-session"):SessionState {
   return {pending:null,pendingOutcome:null,dispatching:false,receipt:null,closureReceipt:null,closedAt:c.closed_at,lost:mode==="lost-session"};
 }
-export function createManager(c:FixtureContext,t:Transport,session:SessionState) {
+export function createManager(c:FixtureContext,t:Transport,session:SessionState,persist?: (state:SessionState)=>void) {
   let busy=false;
   let snapshot:Snapshot|null=null;
   const scope=structuredClone(c);
@@ -190,6 +190,8 @@ export function createManager(c:FixtureContext,t:Transport,session:SessionState)
       }
       // Set uncertainty before dispatch, including exceptions or lost responses.
       session.pendingOutcome="ambiguous";
+      // A registered consumer persists its immutable intent before any RPC dispatch.
+      persist?.(session);
       const result=await t.rpc(req.name,structuredClone(req.args));
       if(!await t.verify(scope)) {
         session.pendingOutcome="denied";
@@ -242,7 +244,10 @@ export function createManager(c:FixtureContext,t:Transport,session:SessionState)
     } catch {
       session.pendingOutcome??="ambiguous";
       return "Outcome unconfirmed. Exact retry only.";
-    }finally{busy=false;session.dispatching=false;}
+    }finally{
+      busy=false;session.dispatching=false;
+      try { persist?.(session); } catch { session.lost=true; }
+    }
   }
   return {
     context:scope,session,refresh,

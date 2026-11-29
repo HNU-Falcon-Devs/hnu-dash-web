@@ -1,0 +1,83 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { count, obj, parseSummary, sameTime, type FixtureContext } from "./contract";
+import { createManager, fixtureSession, type Manager, type SessionState, type Transport } from "./manager";
+import { RegisteredOrganizer } from "./organizer";
+import { registeredOrganizerContext, registeredOrganizerRpc } from "./registered-transport";
+import { isOrganizerWrite, scopedOrganizerArgs } from "./organizer-rpc-contract";
+
+function recover(context:FixtureContext) {
+  const key="dash:entry:organizer:"+context.actor_id+":"+context.organization_id+":"+context.event_id;
+  const session=fixtureSession(context,"new-fixture");
+  let prior:string|null=null;
+  try {
+    prior=window.sessionStorage.getItem(key);
+    if(prior!==null) {
+      const saved=obj(JSON.parse(prior)), request=obj(saved?.pending);
+      const name=request?.name, before=parseSummary(request?.before,context.event_id);
+      const args=typeof name==="string"&&isOrganizerWrite(name)?scopedOrganizerArgs(name,request?.args,context.event_id):null;
+      const outcome=saved?.outcome;
+      if(!saved||!request||!before||!args||typeof name!=="string"||
+        (request.expectedUploaded!==undefined&&!count(request.expectedUploaded))||
+        (outcome!=="ambiguous"&&outcome!=="denied"&&outcome!=="conflict")) session.lost=true;
+      else {
+        session.pending={name,args,before,expectedUploaded:request.expectedUploaded as number|undefined};
+        session.pendingOutcome=outcome;
+      }
+    }
+  } catch { session.lost=true; }
+  function persist(state:SessionState) {
+    if(state.lost) return;
+    // Compare the stored intent before replacing/clearing it. An old mount
+    // cannot erase a newer mount's unresolved request.
+    if(window.sessionStorage.getItem(key)!==prior) throw new Error("Organizer intent changed");
+    const next=state.pending?JSON.stringify({pending:state.pending,outcome:state.pendingOutcome??"ambiguous"}):null;
+    if(next===prior) return;
+    if(next===null) window.sessionStorage.removeItem(key);
+    else window.sessionStorage.setItem(key,next);
+    prior=next;
+  }
+  return {session,persist};
+}
+export function RegisteredOrganizerMount({context}:{context:FixtureContext}) {
+  const [manager,setManager]=useState<Manager|null>(null);
+  const [loading,setLoading]=useState(false);
+  const active=useRef(true), lock=useRef(false);
+  useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
+  async function load() {
+    if(lock.current) return;
+    lock.current=true;setLoading(true);
+    try {
+      const {session,persist}=recover(context);
+      const transport:Transport={
+        async verify(expected) {
+          if(!active.current) return false;
+          const actual=await registeredOrganizerContext(expected);
+          if(!active.current||!actual||
+            (session.closedAt!==null&&!sameTime(actual.closed_at,session.closedAt))) return false;
+          // Closure can be established by another authorized manager while
+          // this view is mounted. Use only the authoritative actual timestamp.
+          session.closedAt=actual.closed_at;
+          return true;
+        },
+        async rpc(name,args) {
+          if(!active.current) return {data:null,error:{code:"42501"}};
+          return registeredOrganizerRpc(context,name,args);
+        },
+      };
+      const next=createManager(context,transport,session,persist);
+      await next.refresh();
+      if(active.current) setManager(next);
+    } finally {
+      lock.current=false;
+      if(active.current) setLoading(false);
+    }
+  }
+  return manager?<RegisteredOrganizer manager={manager}/>:
+    <div className="space-y-3">
+      <p>Load authenticated, scoped organizer evidence. No mutation occurs on loading.</p>
+      <Button type="button" onClick={()=>void load()} isLoading={loading}>Load organizer</Button>
+    </div>;
+}
