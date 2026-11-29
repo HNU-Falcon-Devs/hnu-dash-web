@@ -28,6 +28,7 @@ const PAST = "44444444-4444-4444-8444-444444444444";
 const CANDIDATE = "55555555-5555-4555-8555-555555555555";
 const CHECKPOINT = "99999999-9999-4999-8999-999999999999";
 const entry = {
+  policy_version: 1,
   id: EVENT, organization_id: ORG, offline_enabled: false, offline_upload_cutoff: null, title: "Synthetic Staff Event",
   state: "DRAFT", starts_at: "2026-12-05T00:00:00Z",
   ends_at: "2026-12-06T00:00:00Z",
@@ -709,3 +710,12 @@ describe("M4.4 offline Operations workspace", () => {
     expect(rpc.mock.calls.some(([name]) => name.startsWith("get_event_offline_"))).toBe(false);
   });
 });
+
+ it("selects registered policy-2 route without legacy reads, rejecting unknown policy",async()=>{
+  const params=Promise.resolve({id:ORG,eventId:EVENT});
+  const result=await EventOperationsPage({params,searchParams:Promise.resolve({policy:"2"})});
+  expect(result.props).toMatchObject({org:ORG,event:EVENT,section:"operations"});
+  expect(from).not.toHaveBeenCalled();
+  await expect(EventOperationsPage({params,searchParams:Promise.resolve({policy:"99"})})).rejects.toThrow("Not found");
+  expect(from).not.toHaveBeenCalled();
+ });

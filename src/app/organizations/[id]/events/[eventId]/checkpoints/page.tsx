@@ -47,9 +47,9 @@ export default async function EventCheckpointsPage({
   try {
     const client = await createClient();
     const parent = await client.from("events")
-      .select("id,title,starts_at,ends_at,state,roster_frozen_at")
+      .select("id,title,starts_at,ends_at,state,roster_frozen_at,policy_version,organization_id")
       .eq("organization_id", organizationId).eq("id", eventId).maybeSingle();
-    eventError = Boolean(parent.error);
+    eventError = Boolean(parent.error) || Boolean(parent.data && (parent.data.policy_version!==1 || parent.data.id!==eventId || parent.data.organization_id!==organizationId));
     if (!eventError && parent.data) {
       event = parent.data as ParentEvent;
       const [list, manager] = await Promise.all([

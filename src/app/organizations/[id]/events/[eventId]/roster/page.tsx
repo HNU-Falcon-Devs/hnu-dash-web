@@ -56,9 +56,9 @@ export default async function EventRosterPage({
   try {
     const client = await createClient();
     const found = await client.from("events")
-      .select("id,title,organization_id,starts_at,ends_at,state,target_year_levels,roster_frozen_at")
+      .select("id,title,organization_id,starts_at,ends_at,state,target_year_levels,roster_frozen_at,policy_version")
       .eq("organization_id", orgId).eq("id", eventId).maybeSingle();
-    eventError = Boolean(found.error);
+    eventError = Boolean(found.error) || Boolean(found.data && (found.data.policy_version!==1 || found.data.id!==eventId || found.data.organization_id!==orgId));
     if (!eventError && found.data) {
       event = found.data as Event;
       const manager = await client.rpc("can_manage_org", { org_id: orgId });
