@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { RegisteredEventPage, type EntryQuery } from "@/features/offline-v2/entry-detail";
+import { routePolicy } from "@/features/offline-v2/entry-contract";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,8 +21,8 @@ type ParentEvent = {
 };
 
 export default async function EventCheckpointsPage({
-  params,
-}: { params: Promise<{ id: string; eventId: string }> }) {
+  params, searchParams,
+}: { params: Promise<{ id: string; eventId: string }>; searchParams?: Promise<EntryQuery> }) {
   const { id: organizationId, eventId } = await params;
   if (!isUuid(organizationId) || !isUuid(eventId)) notFound();
 
@@ -31,6 +33,10 @@ export default async function EventCheckpointsPage({
     return <main role="alert" className="p-8 text-center">Checkpoints are unavailable. We could not verify your account.</main>;
   }
 
+  const query=await searchParams??{};
+  const policy=routePolicy(query.policy);
+  if(policy===null) notFound();
+  if(policy===2) return <RegisteredEventPage org={organizationId} event={eventId} email={auth.email} section="checkpoints" query={query}/>;
   let event: ParentEvent | null = null;
   let checkpoints: Checkpoint[] = [];
   let eventError = false;

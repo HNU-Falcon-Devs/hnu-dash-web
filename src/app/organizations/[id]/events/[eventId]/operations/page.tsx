@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { RegisteredEventPage, type EntryQuery } from "@/features/offline-v2/entry-detail";
+import { routePolicy } from "@/features/offline-v2/entry-contract";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -54,7 +56,7 @@ type CoverageRow = {
   has_accepted_scan: boolean;
   accepted_received_at: string | null;
 };
-type OperationsSearchParams = Record<string, string | string[] | undefined>;
+type OperationsSearchParams = EntryQuery;
 
 function parsePage(value: string | string[] | undefined): number {
   const raw = Array.isArray(value) ? value[0] : value;
@@ -118,6 +120,9 @@ export default async function EventOperationsPage({
     return <main role="alert" className="p-8 text-center">Operations unavailable. HNU account verification failed.</main>;
   }
 
+  const policy=routePolicy(query.policy);
+  if(policy===null) notFound();
+  if(policy===2) return <RegisteredEventPage org={orgId} event={eventId} email={auth.email} section="operations" query={query}/>;
   let event: Event | null = null;
   let assignments: Assignment[] = [];
   let members: Member[] = [];
