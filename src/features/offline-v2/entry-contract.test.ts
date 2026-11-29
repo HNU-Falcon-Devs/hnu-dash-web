@@ -35,6 +35,12 @@ describe("registered policy 2 boundary",()=>{
     expect(parseRoster(page,frozen,0)?.items).toEqual([row]);
     expect(parseRoster({...page,items:[{...row,frozen_at:end}]},frozen,0)).toBeNull();
   });
+  it("validates all 251 scoped items over stable pages without hidden truncation",()=>{
+    const items=Array.from({length:251},(_,i)=>({...draft,event_id:"22222222-2222-4222-8222-"+String(i).padStart(12,"0")}));
+    const pages=[0,100,200].map(offset=>parseManagedList({policy_version:2,organization_id:org,creation_enabled:true,total:251,items:items.slice(offset,offset+100)},org,offset));
+    expect(pages.flatMap(p=>p?.items??[]).map(e=>e.event_id)).toEqual(items.map(e=>e.event_id));
+    expect(parseManagedList({policy_version:2,organization_id:org,creation_enabled:true,total:251,items:items.slice(0,100).reverse()},org,0)).toBeNull();
+  });
   it("binds durable creation intent and receipt to exact actor and organization",()=>{
     const intent=parseIntent({actorId:actor,organizationId:org,requestId:point,title:draft.title,
       startsAt:start,endsAt:end,yearLevels:[1,2]},actor,org)!;

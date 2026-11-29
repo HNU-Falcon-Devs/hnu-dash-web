@@ -65,6 +65,13 @@ describe("registered cookie-backed actions",()=>{
     expect((await createRegisteredEvent(intent,true)).status).toBe("unconfirmed");
     expect(rpc.mock.calls.some(([name])=>name==="create_event_v2")).toBe(false);
   });
+  it("surfaces changed-payload conflict without issuing another request or legacy write",async()=>{
+    const impl=rpc.getMockImplementation()!;
+    rpc.mockImplementation(async(name,args)=>name==="create_event_v2"?{data:null,error:{code:"23505"}}:impl(name,args));
+    expect((await createRegisteredEvent({...intent,title:"Changed original"},true)).status).toBe("conflict");
+    expect(rpc.mock.calls.filter(([name])=>name==="create_event_v2")).toHaveLength(1);
+    expect(from).not.toHaveBeenCalled();
+  });
   it("rejects wrong version, org, and actor before dispatching setup mutations",async()=>{
     expect(await managedEntry(EVENT,EVENT)).toBeNull();
     expect(await managedEntry(ORG,EVENT,OUT)).toBeNull();

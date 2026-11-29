@@ -7,10 +7,27 @@ import type {ManagedEvent,CreationIntent} from "./entry-contract";
 vi.mock("./entry-actions",()=>({createRegisteredEvent:vi.fn(),mutateRegisteredEvent:vi.fn()}));
 const intent:CreationIntent={actorId:ACTOR,organizationId:ORG,requestId:IN,title:"Synthetic event",startsAt:"2027-01-01T08:00:00+08:00",endsAt:"2027-01-01T13:00:00+08:00",yearLevels:[1,2]};
 const key="dash:entry:create:"+ACTOR+":"+ORG;
-const event:ManagedEvent={...context,state:"DRAFT",target_year_levels:[1,2],roster_frozen_at:"2026-12-31T23:00:00Z",opened_at:null,sync_deadline:null,roster_count:2,
+const event:ManagedEvent={...context,checkpoints:context.checkpoints.slice(),state:"DRAFT",target_year_levels:[1,2],roster_frozen_at:"2026-12-31T23:00:00Z",opened_at:null,sync_deadline:null,roster_count:2,
   active_assignment_count:0,prepared_assignment_count:0,capabilities:{can_edit:false,can_freeze:false,can_assign:true,can_open:true}};
 beforeEach(()=>{vi.clearAllMocks();sessionStorage.clear();});
 describe("registered entry interaction",()=>{
+  it("persists normalized creation before the first dispatch, retaining it after a lost response",async()=>{
+    vi.mocked(createRegisteredEvent).mockImplementation(async(original,retry)=>{
+      expect(retry).toBe(false);
+      expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(original);
+      expect(original).toMatchObject({actorId:ACTOR,organizationId:ORG,title:"Synthetic event",
+        startsAt:"2027-01-01T08:00:00+08:00",endsAt:"2027-01-01T13:00:00+08:00",yearLevels:[1,2,3,4]});
+      return {status:"unconfirmed",message:"Response lost"};
+    });
+    render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} enabled/>);
+    fireEvent.change(screen.getByLabelText("Event title"),{target:{value:"  Synthetic event  "}});
+    fireEvent.change(screen.getByLabelText("Starts (Philippine time)"),{target:{value:"2027-01-01T08:00"}});
+    fireEvent.change(screen.getByLabelText("Ends (Philippine time)"),{target:{value:"2027-01-01T13:00"}});
+    fireEvent.submit(screen.getByRole("form",{name:"Create draft event"}));
+    await waitFor(()=>expect(screen.getByRole("alert")).toHaveTextContent("Response lost"));
+    expect(createRegisteredEvent).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem(key)).not.toBeNull();
+  });
   it("keeps the original intent through ambiguity, remount and disabled admission",async()=>{
     sessionStorage.setItem(key,JSON.stringify(intent));
     vi.mocked(createRegisteredEvent).mockResolvedValue({status:"unconfirmed",message:"Response lost"});
@@ -45,7 +62,7 @@ describe("registered entry interaction",()=>{
     expect(normal).toBeRequired();expect(warning).toBeRequired();
     expect(warning).not.toBeChecked();
     fireEvent.click(normal);fireEvent.click(warning);fireEvent.submit(form);
-    await waitFor(()=>expect(screen.getByRole("button",{name:"Reload event",exact:true})).toBeInTheDocument());
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Reload event"})).toBeInTheDocument());
     expect(screen.getByRole("button",{name:"Assign event Staff"})).toBeDisabled();
     expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1);
   });
