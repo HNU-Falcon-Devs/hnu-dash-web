@@ -111,7 +111,7 @@ export function parseRoster(value: unknown, event: ManagedEvent, offset: number)
   const items: RosterRow[] = [];
   for (const v of r.items) {
     const row = obj(v);
-    if (!row || !student(row.student_id) || !text(row.student_name) || !text(row.program_code) ||
+    if (!row || !student(row.student_id) || !text(row.student_name) || row.program_code !== "BSIT" ||
       !Number.isInteger(row.year_level) || !event.target_year_levels.includes(row.year_level as number) ||
       !sameTime(row.frozen_at,event.roster_frozen_at) ||
       (items.length > 0 && items[items.length-1].student_id >= row.student_id)) return null;

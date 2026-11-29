@@ -1,12 +1,14 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useState, useActionState, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { EventFields } from "@/app/organizations/[id]/events/event-form";
 import { formatManila, validateDraftEvent } from "@/app/organizations/[id]/events/validation";
 import { createRegisteredEvent, mutateRegisteredEvent, type SetupKind, type SetupState } from "./entry-actions";
-import { parseIntent, type CreationIntent, type ManagedEvent } from "./entry-contract";
+import { uuid } from "./contract";
+import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/checkpoints/validation";
+import { ENTRY_PAGE_SIZE, parseIntent, type CreationIntent, type ManagedEvent } from "./entry-contract";
 
 const initial:SetupState={status:"idle",message:""};
 const field="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950";
@@ -108,34 +110,77 @@ export function RegisteredCreateForm({actor,organizationId,enabled}:{
   </section>;
 }
 
+const SetupBoundary=createContext<{begin:()=>boolean;finish:(reload:boolean)=>void}|null>(null);
+export function RegisteredSetupBoundary({children}:{children:ReactNode}) {
+  const lock=useRef(false);
+  const [busy,setBusy]=useState(false),[blocked,setBlocked]=useState(false);
+  const begin=()=>{
+    if(lock.current) return false;
+    lock.current=true;setBusy(true);return true;
+  };
+  const finish=(reload:boolean)=>{
+    lock.current=reload;setBusy(false);setBlocked(reload);
+  };
+  return <SetupBoundary.Provider value={{begin,finish}}>
+    <fieldset disabled={busy||blocked} aria-busy={busy} className="min-w-0 space-y-6">{children}</fieldset>
+    {blocked&&<p role="status">Review authoritative event state before another setup action. <Button type="button" variant="outline" onClick={()=>window.location.reload()}>Reload event</Button></p>}
+  </SetupBoundary.Provider>;
+}
+
 export function RegisteredSetupForm({event,kind,label,children,checkpointId,assignmentId,staffOffset,variant="primary"}:{
   event:ManagedEvent;kind:SetupKind;label:string;children?:ReactNode;checkpointId?:string;
   assignmentId?:string;staffOffset?:number;variant?:"primary"|"danger";
 }) {
   const lock=useRef(false);
   const feedback=useRef<HTMLParagraphElement>(null);
-  // Generated only on the first explicit submission; stable if the action is
-  // interrupted. A non-receipted mutation never automatically retries.
-  const checkpointRequest=useRef<string|null>(null);
+  const boundary=useContext(SetupBoundary);
+  const isCreate=kind==="create-checkpoint";
+  const key="dash:entry:checkpoint:"+event.actor_id+":"+event.organization_id+":"+event.event_id;
+  const raw=useSyncExternalStore(subscribe,()=>isCreate?readIntent(key):null,()=>isCreate?initialStorage:null);
+  const storedId=uuid(raw)?raw:null;
+  const observed=event.checkpoints.find(p=>p.checkpoint_id===storedId);
+  const storageBlocked=isCreate&&raw!==null&&!storedId;
   const [state,action,pending]=useActionState(async(prior:SetupState, form:FormData):Promise<SetupState>=>{
-    if(lock.current||prior.reloadRequired) return {status:"error",message:"Reload current event state before another action.",reloadRequired:true};
+    if(lock.current||prior.reloadRequired||(boundary&&!boundary.begin())) return {status:"error",message:"Reload current event state before another action.",reloadRequired:true};
     lock.current=true;
+    let reload=true;
     try {
-      if(kind==="create-checkpoint") {
-        checkpointRequest.current??=crypto.randomUUID();
-        form.set("checkpoint_id",checkpointRequest.current);
+      if(isCreate) {
+        const saved=readIntent(key);
+        if(saved!==null&&!uuid(saved)) return {status:"error",message:"Checkpoint intent storage unavailable. Reconcile before retrying.",reloadRequired:true};
+        if(saved!==null&&(event.checkpoints.some(p=>p.checkpoint_id===saved)||form.get("retry_checkpoint")!=="yes"))
+          return {status:"error",message:"Review the authoritative checkpoint and reconcile its original identifier.",reloadRequired:true};
+        const parsed=validateCheckpoint(form,event);
+        if(!parsed.input||parsed.input.sort_order<0) {
+          reload=false;
+          return {status:"error",message:parsed.message??"Sort order must be nonnegative."};
+        }
+        const id=saved??crypto.randomUUID();
+        if(saved===null) writeIntent(key,id);
+        form.set("checkpoint_id",id);
       } else if(checkpointId) form.set("checkpoint_id",checkpointId);
       if(assignmentId) form.set("assignment_id",assignmentId);
       if(staffOffset!==undefined) form.set("staff_offset",String(staffOffset));
-      return await mutateRegisteredEvent(kind,event.organization_id,event.event_id,event.actor_id,form);
+      const result=await mutateRegisteredEvent(kind,event.organization_id,event.event_id,event.actor_id,form);
+      if(isCreate&&result.status==="success"&&readIntent(key)===form.get("checkpoint_id")) writeIntent(key,null);
+      reload=result.reloadRequired===true;
+      return result;
     } catch { return {status:"error",message:"Outcome unconfirmed. Reload and reconcile authoritative state before acting again.",reloadRequired:true}; }
-    finally {lock.current=false;}
+    finally {lock.current=false;boundary?.finish(reload);}
   },initial);
   useEffect(()=>{if(state.message) feedback.current?.focus();},[state]);
   return <form action={action} aria-label={label} aria-busy={pending} className="space-y-3">
-    {!state.reloadRequired&&<fieldset disabled={pending} className="space-y-3">
-      {children}
-      <Button type="submit" variant={variant} isLoading={pending}>{label}</Button>
+    {!state.reloadRequired&&<fieldset disabled={pending||storageBlocked} className="space-y-3">
+      {isCreate&&storageBlocked&&raw!==initialStorage&&<p role="alert">Checkpoint intent storage unavailable. Reconcile before creating another checkpoint.</p>}
+      {isCreate&&observed?<div>
+        <p role="status">The original checkpoint {observed.label} is present in the refreshed event. Review its configuration before clearing the creation intent.</p>
+        <Button type="button" variant="outline" onClick={()=>{try{if(readIntent(key)===storedId)writeIntent(key,null);}catch{/* fail closed */}}}>Acknowledge existing checkpoint</Button>
+      </div>:<>
+        {isCreate&&storedId&&<><p role="alert">Original checkpoint {storedId} was not found in the refreshed event. Reconcile the outcome before explicitly submitting this same identifier.</p>
+          <label className="flex gap-2"><input type="checkbox" name="retry_checkpoint" value="yes" required/> I reviewed current checkpoints and confirm creating with the original identifier.</label></>}
+        {children}
+        <Button type="submit" variant={variant} isLoading={pending}>{label}</Button>
+      </>}
     </fieldset>}
     {state.message&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite">{state.message}</p>}
     {state.reloadRequired&&<Button type="button" variant="outline" onClick={()=>window.location.reload()}>Reload authoritative event state</Button>}
@@ -167,8 +212,8 @@ export function EntryPager({root,offset,hasNext,name="results"}:{
   root:string;offset:number;hasNext:boolean;name?:string;
 }) {
   return <nav aria-label={name+" pagination"} className="flex flex-wrap gap-4 text-sm">
-    <span>Page {offset/100+1}</span>
-    {offset>0&&<Link href={root+(offset/100)} className="underline">Previous {name}</Link>}
-    {hasNext&&offset+100<=2147483647&&<Link href={root+(offset/100+2)} className="underline">Next {name}</Link>}
+    <span>Page {offset/ENTRY_PAGE_SIZE+1}</span>
+    {offset>0&&<Link href={root+(offset/ENTRY_PAGE_SIZE)} className="underline">Previous {name}</Link>}
+    {hasNext&&offset+ENTRY_PAGE_SIZE<=2147483647&&<Link href={root+(offset/ENTRY_PAGE_SIZE+2)} className="underline">Next {name}</Link>}
   </nav>;
 }

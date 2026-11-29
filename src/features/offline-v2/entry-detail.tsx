@@ -8,7 +8,7 @@ import { formatManila } from "@/app/organizations/[id]/events/validation";
 import { uuid } from "./contract";
 import { managedEntry, entryRoster, entryStaff, canFreeze } from "./entry-server";
 import { entryOffset, ENTRY_PAGE_SIZE, organizerContext } from "./entry-contract";
-import { RegisteredSetupForm, RegisteredOpenForm, RegisteredAssignForm, EntryPager } from "./entry-forms";
+import { RegisteredSetupForm, RegisteredOpenForm, RegisteredAssignForm, EntryPager, RegisteredSetupBoundary } from "./entry-forms";
 import { RegisteredOrganizerMount } from "./registered-organizer";
 
 export type EntryQuery=Record<string,string|string[]|undefined>;
@@ -57,6 +57,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
             <Link href={href("operations")} className="underline" aria-current={section==="operations"?"page":undefined}>Staff &amp; operations</Link>
           </nav>
         </div>
+        <RegisteredSetupBoundary key={scope+":"+section}>
         {section==="checkpoints"&&<>
           {d.capabilities.can_edit&&<Card><CardHeader><CardTitle>Edit draft</CardTitle></CardHeader><CardContent>
             <RegisteredSetupForm event={d} kind="edit" label="Save draft changes">
@@ -144,6 +145,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
             d.state!=="DRAFT"?<p role="alert">Organizer context unavailable. No successor operations are enabled.</p>:
             <p>Organizer closure and reconciliation become available after opening.</p>}
         </>}
+        </RegisteredSetupBoundary>
       </>}
     </div>
   </AppShell>;
