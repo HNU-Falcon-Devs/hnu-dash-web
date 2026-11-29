@@ -6,18 +6,27 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getAuthState } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid, formatManila } from "./validation";
-import { CreateDraftEventForm, EditDraftEventForm } from "./event-form";
+import { EditDraftEventForm } from "./event-form";
+import { entryList } from "@/features/offline-v2/entry-server";
+import { ENTRY_PAGE_SIZE, entryOffset } from "@/features/offline-v2/entry-contract";
+import { EntryPager, RegisteredCreateForm } from "@/features/offline-v2/entry-forms";
 
 export const dynamic = "force-dynamic";
 
 type Org = { id: string; name: string; slug: string };
 type Event = {
-  id: string; organization_id: string; title: string; starts_at: string;
+  policy_version: 1; id: string; organization_id: string; title: string; starts_at: string;
   ends_at: string; target_year_levels: number[]; state: string; roster_frozen_at: string | null;
 };
 
-export default async function OrganizationEventsPage({ params }: { params: Promise<{ id: string }> }) {
+type Search = Record<string,string|string[]|undefined>;
+export default async function OrganizationEventsPage({ params, searchParams }: {
+  params: Promise<{ id: string }>; searchParams?: Promise<Search>;
+}) {
   const { id } = await params;
+  const query = await searchParams ?? {};
+  const legacyOffset = entryOffset(query.legacy_page);
+  const successorOffset = entryOffset(query.entry_page);
   if (!isUuid(id)) notFound();
 
   const auth = await getAuthState();
@@ -31,6 +40,7 @@ export default async function OrganizationEventsPage({ params }: { params: Promi
   let events: Event[] = [];
   let organizationError = false;
   let eventError = false;
+  let legacyTotal = 0;
   let permissionError = false;
   let canManage = false;
 
@@ -42,12 +52,16 @@ export default async function OrganizationEventsPage({ params }: { params: Promi
     if (!organizationError && org.data) {
       organization = org.data as Org;
       const [list, manager] = await Promise.all([
-        supabase.from("events").select("id,organization_id,title,starts_at,ends_at,target_year_levels,state,roster_frozen_at")
-          .eq("organization_id", id).order("starts_at", { ascending: true }),
+        supabase.from("events").select("id,organization_id,title,starts_at,ends_at,target_year_levels,state,roster_frozen_at,policy_version", { count: "exact" })
+          .eq("organization_id", id).eq("policy_version",1).order("starts_at", { ascending: true }).order("id", { ascending: true })
+          .range(legacyOffset,legacyOffset+ENTRY_PAGE_SIZE-1),
         supabase.rpc("can_manage_org", { org_id: id }),
       ]);
-      eventError = Boolean(list.error);
-      if (!eventError) events = (list.data ?? []) as Event[];
+      eventError = Boolean(list.error) || !Array.isArray(list.data) || typeof list.count !== "number" ||
+        !Number.isSafeInteger(list.count) || list.count < 0 ||
+        list.data.some(e=>e.policy_version!==1||e.organization_id!==id) ||
+        list.data.length!==Math.max(0,Math.min(ENTRY_PAGE_SIZE,list.count-legacyOffset));
+      if (!eventError) { events = list.data as Event[]; legacyTotal = list.count!; }
       permissionError = Boolean(manager.error);
       canManage = !permissionError && manager.data === true;
     }
@@ -55,6 +69,10 @@ export default async function OrganizationEventsPage({ params }: { params: Promi
     organizationError = true;
   }
   if (!organizationError && !organization) notFound();
+  const successor = !organizationError && organization && canManage ? await entryList(id,successorOffset) : null;
+  const root = `/organizations/${id}/events`;
+  const legacyHref = root+`?entry_page=${successorOffset/ENTRY_PAGE_SIZE+1}&legacy_page=`;
+  const successorHref = root+`?legacy_page=${legacyOffset/ENTRY_PAGE_SIZE+1}&entry_page=`;
 
   return (
     <AppShell userEmail={auth.email} activePath="/events">
@@ -77,7 +95,7 @@ export default async function OrganizationEventsPage({ params }: { params: Promi
             </div>
             <div className={canManage ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(19rem,0.85fr)]" : "space-y-6"}>
               <Card>
-                <CardHeader><CardTitle>Organization events</CardTitle></CardHeader>
+                <CardHeader><CardTitle>Legacy policy-1 events</CardTitle></CardHeader>
                 <CardContent>
                   {eventError ? (
                     <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">
@@ -126,14 +144,38 @@ export default async function OrganizationEventsPage({ params }: { params: Promi
                       ))}
                     </ul>
                   )}
+                  {!eventError&&<EntryPager root={legacyHref} offset={legacyOffset} hasNext={legacyOffset+ENTRY_PAGE_SIZE<legacyTotal} name="legacy events"/>}
                 </CardContent>
               </Card>
-              {canManage && (
+              {canManage && <div className="space-y-6">
                 <Card>
-                  <CardHeader><CardTitle>Create draft event</CardTitle></CardHeader>
-                  <CardContent><CreateDraftEventForm organizationId={id} /></CardContent>
+                  <CardHeader><CardTitle>Registered policy-2 events</CardTitle></CardHeader>
+                  <CardContent className="space-y-4">
+                    {!successor ? <p role="alert">Policy-2 event discovery is unavailable. Legacy events remain separate; no fallback creation is available.</p> : <>
+                      {successor.items.length===0 ? <p>No registered policy-2 events on this page.</p> :
+                        <ul aria-label="Registered policy-2 events" className="divide-y divide-slate-200 dark:divide-slate-800">
+                          {successor.items.map(event=><li key={event.event_id} className="space-y-2 py-4">
+                            <h3 className="font-semibold">{event.title} <Badge variant="outline">{event.state}</Badge></h3>
+                            <p className="text-sm">{formatManila(event.starts_at)} – {formatManila(event.ends_at)} · Years {event.target_year_levels.join(", ")}</p>
+                            <nav aria-label={event.title+" management"} className="flex flex-wrap gap-3 text-sm">
+                              <Link className="underline" href={root+"/"+event.event_id+"/checkpoints?policy=2"}>View checkpoints and edit draft</Link>
+                              <Link className="underline" href={root+"/"+event.event_id+"/roster?policy=2"}>Manage roster</Link>
+                              <Link className="underline" href={root+"/"+event.event_id+"/operations?policy=2"}>Manage Staff &amp; operations</Link>
+                            </nav>
+                          </li>)}
+                        </ul>}
+                      <EntryPager root={successorHref} offset={successorOffset} hasNext={successorOffset+ENTRY_PAGE_SIZE<successor.total} name="policy-2 events"/>
+                    </>}
+                  </CardContent>
                 </Card>
-              )}
+                <Card>
+                  <CardHeader><CardTitle>Create policy-2 draft event</CardTitle></CardHeader>
+                  <CardContent>
+                    {successor ? <RegisteredCreateForm key={successor.actor+":"+id} actor={successor.actor} organizationId={id} enabled={successor.creation_enabled}/> :
+                      <p>Creation unavailable until the Backend capability and account are verified.</p>}
+                  </CardContent>
+                </Card>
+              </div>}
             </div>
             {permissionError && <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">
               Could not verify event-management permissions. Create and edit controls are unavailable.

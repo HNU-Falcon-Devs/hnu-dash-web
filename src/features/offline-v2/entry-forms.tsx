@@ -63,7 +63,8 @@ export function RegisteredCreateForm({actor,organizationId,enabled}:{
         if(!enabled||form.get("retry_exact")==="yes") return {status:"error",message:"New creation is disabled or the original request is unavailable."};
         const parsed=validateDraftEvent(form);
         if(!parsed.input) return {status:"error",message:parsed.message};
-        original={...parsed.input,actorId:actor,organizationId,requestId:crypto.randomUUID()};
+        original=parseIntent({...parsed.input,actorId:actor,organizationId,requestId:crypto.randomUUID()},actor,organizationId);
+        if(!original) return {status:"error",message:"Invalid creation intent."};
         // Persist before dispatch. A lost Server Action response cannot create a new request ID.
         writeIntent(key,JSON.stringify(original));
       }
@@ -107,9 +108,9 @@ export function RegisteredCreateForm({actor,organizationId,enabled}:{
   </section>;
 }
 
-export function RegisteredSetupForm({event,kind,label,children,checkpointId,assignmentId,staffOffset,variant="default"}:{
+export function RegisteredSetupForm({event,kind,label,children,checkpointId,assignmentId,staffOffset,variant="primary"}:{
   event:ManagedEvent;kind:SetupKind;label:string;children?:ReactNode;checkpointId?:string;
-  assignmentId?:string;staffOffset?:number;variant?:"default"|"danger";
+  assignmentId?:string;staffOffset?:number;variant?:"primary"|"danger";
 }) {
   const lock=useRef(false);
   const feedback=useRef<HTMLParagraphElement>(null);

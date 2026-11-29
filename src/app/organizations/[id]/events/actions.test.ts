@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createDraftEvent, updateDraftEvent, type EventActionState } from "./actions";
+import { updateDraftEvent, type EventActionState } from "./actions";
 import { getAuthState } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
@@ -43,70 +43,6 @@ beforeEach(() => {
   }));
   insertedSingle.mockResolvedValue({ data: { id: EVENT }, error: null });
   eventSingle.mockResolvedValue({ data: { id: EVENT, state: "DRAFT", roster_frozen_at: null }, error: null });
-});
-
-describe("createDraftEvent", () => {
-  it("creates only approved columns, with explicit Manila offsets, and refreshes scope", async () => {
-    const result = await createDraftEvent(idle, fields());
-    expect(result.status).toBe("success");
-    expect(rpc).toHaveBeenCalledWith("can_manage_org", { org_id: ORG });
-    expect(from).toHaveBeenCalledWith("events");
-    expect(insert).toHaveBeenCalledWith({
-      organization_id: ORG,
-      title: "Draft Symposium",
-      starts_at: "2026-12-05T09:00:00+08:00",
-      ends_at: "2026-12-05T10:00:00+08:00",
-      target_year_levels: [1, 3],
-    });
-    expect(insertedSelect).toHaveBeenCalledWith("id");
-    expect(revalidatePath).toHaveBeenCalledWith(`/organizations/${ORG}/events`);
-  });
-
-  it("blocks signed-out and failed identity checks", async () => {
-    for (const status of ["signed-out", "denied", "error"] as const) {
-      vi.mocked(getAuthState).mockResolvedValueOnce({ status });
-      expect((await createDraftEvent(idle, fields())).status).toBe("error");
-    }
-    expect(createClient).not.toHaveBeenCalled();
-    expect(insert).not.toHaveBeenCalled();
-  });
-
-  it("blocks Staff and inactive leaders when Backend can_manage_org returns false", async () => {
-    rpc.mockResolvedValue({ data: false, error: null });
-    const result = await createDraftEvent(idle, fields());
-    expect(result.message).toContain("not authorized");
-    expect(insert).not.toHaveBeenCalled();
-  });
-
-  it("fails closed when the manager RPC cannot verify permissions", async () => {
-    rpc.mockResolvedValue({ data: null, error: { code: "42501" } });
-    expect((await createDraftEvent(idle, fields())).status).toBe("error");
-    expect(insert).not.toHaveBeenCalled();
-  });
-
-  it("rejects invalid organization, title, schedule and year levels before database use", async () => {
-    for (const f of [
-      fields({ organizationId: "invalid" }),
-      fields({ title: "x" }),
-      fields({ startsAt: "2026-12-05T11:00", endsAt: "2026-12-05T10:00" }),
-      fields({ years: [] }),
-    ]) {
-      expect((await createDraftEvent(idle, f)).status).toBe("error");
-    }
-    expect(createClient).not.toHaveBeenCalled();
-  });
-
-  it("handles missing organization and constraint/database failures without claiming success", async () => {
-    insertedSingle.mockResolvedValueOnce({ data: null, error: { code: "23503" } });
-    expect((await createDraftEvent(idle, fields())).message).toContain("Organization was not found");
-    insertedSingle.mockResolvedValueOnce({ data: null, error: { code: "23514" } });
-    expect((await createDraftEvent(idle, fields())).message).toContain("rejected by the Backend");
-    insertedSingle.mockResolvedValueOnce({ data: null, error: { code: "42501", message: "private SQL" } });
-    const failed = await createDraftEvent(idle, fields());
-    expect(failed.status).toBe("error");
-    expect(failed.message).not.toContain("private SQL");
-    expect(revalidatePath).not.toHaveBeenCalled();
-  });
 });
 
 describe("updateDraftEvent", () => {

@@ -23,38 +23,6 @@ async function authorizedManager(organizationId: string) {
   return { client, message: "" };
 }
 
-export async function createDraftEvent(
-  _previous: EventActionState, formData: FormData,
-): Promise<EventActionState> {
-  const organizationId = formData.get("organization_id");
-  if (!isUuid(organizationId)) return { status: "error", message: "Invalid organization ID." };
-  const parsed = validateDraftEvent(formData);
-  if (!parsed.input) return { status: "error", message: parsed.message };
-
-  try {
-    const auth = await authorizedManager(organizationId);
-    if (!auth.client) return { status: "error", message: auth.message };
-
-    // RLS enforces can_manage_org and defaults state to DRAFT, created_by to auth.uid().
-    const { data, error } = await auth.client.from("events").insert({
-      organization_id: organizationId,
-      title: parsed.input.title,
-      starts_at: parsed.input.startsAt,
-      ends_at: parsed.input.endsAt,
-      target_year_levels: parsed.input.yearLevels,
-    }).select("id").single();
-
-    if (error?.code === "23503") return { status: "error", message: "Organization was not found." };
-    if (error?.code === "23514") return { status: "error", message: "Event details were rejected by the Backend." };
-    if (error || !data) return { status: "error", message: "Could not create the draft event. Try again." };
-
-    revalidatePath(`/organizations/${organizationId}/events`);
-    return { status: "success", message: "Draft event created successfully." };
-  } catch {
-    return { status: "error", message: "Could not create the draft event. Try again." };
-  }
-}
-
 export async function updateDraftEvent(
   _previous: EventActionState, formData: FormData,
 ): Promise<EventActionState> {

@@ -4,6 +4,8 @@ import { Providers } from "@/components/providers";
 import { getAuthState } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import OrganizationEventsPage from "./page";
+import { entryList } from "@/features/offline-v2/entry-server";
+vi.mock("@/features/offline-v2/entry-server",()=>({entryList:vi.fn()}));
 
 vi.mock("@/lib/auth", () => ({ getAuthState: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
@@ -18,14 +20,17 @@ const EVENT = "22222222-2222-4222-8222-222222222222";
 const orgOne = vi.fn();
 const orgEq = vi.fn(() => ({ maybeSingle: orgOne }));
 const orgSelect = vi.fn(() => ({ eq: orgEq }));
-const eventOrder = vi.fn();
-const eventEq = vi.fn(() => ({ order: eventOrder }));
+const eventRange = vi.fn();
+const eventIdOrder = vi.fn(() => ({ range: eventRange }));
+const eventOrder = vi.fn(() => ({ order: eventIdOrder }));
+const eventPolicyEq = vi.fn(() => ({ order: eventOrder }));
+const eventEq = vi.fn(() => ({ eq: eventPolicyEq }));
 const eventSelect = vi.fn(() => ({ eq: eventEq }));
 const from = vi.fn((table: string) => table === "organizations" ? { select: orgSelect } : { select: eventSelect });
 const rpc = vi.fn();
 
 const draft = {
-  id: EVENT, organization_id: ORG, title: "General Assembly",
+  policy_version: 1, id: EVENT, organization_id: ORG, title: "General Assembly",
   starts_at: "2026-12-05T01:00:00Z", ends_at: "2026-12-05T03:00:00Z",
   target_year_levels: [1, 3], state: "DRAFT", roster_frozen_at: null,
 };
@@ -35,7 +40,8 @@ beforeEach(() => {
   vi.mocked(getAuthState).mockResolvedValue({ status: "authenticated", email: "staff@hnu.edu.ph" });
   vi.mocked(createClient).mockResolvedValue({ from, rpc } as unknown as Awaited<ReturnType<typeof createClient>>);
   orgOne.mockResolvedValue({ data: { id: ORG, name: "COECS", slug: "coecs" }, error: null });
-  eventOrder.mockResolvedValue({ data: [draft], error: null });
+  eventRange.mockResolvedValue({ data: [draft], count: 1, error: null });
+  vi.mocked(entryList).mockResolvedValue({items:[],total:0,creation_enabled:true,actor:EVENT});
   rpc.mockResolvedValue({ data: false, error: null });
 });
 
@@ -47,9 +53,11 @@ describe("organization-scoped draft event page", () => {
   it("shows RLS-visible events, schedule in Manila, years and state to Staff without controls", async () => {
     await display();
     expect(from).toHaveBeenCalledWith("events");
-    expect(eventSelect).toHaveBeenCalledWith("id,organization_id,title,starts_at,ends_at,target_year_levels,state,roster_frozen_at");
+    expect(eventSelect).toHaveBeenCalledWith("id,organization_id,title,starts_at,ends_at,target_year_levels,state,roster_frozen_at,policy_version",{count:"exact"});
     expect(eventEq).toHaveBeenCalledWith("organization_id", ORG);
     expect(eventOrder).toHaveBeenCalledWith("starts_at", { ascending: true });
+    expect(eventPolicyEq).toHaveBeenCalledWith("policy_version",1);
+    expect(eventRange).toHaveBeenCalledWith(0,99);
     expect(rpc).toHaveBeenCalledWith("can_manage_org", { org_id: ORG });
     const list = screen.getByRole("list", { name: "Organization events" });
     expect(within(list).getByText("General Assembly")).toBeInTheDocument();
@@ -81,7 +89,7 @@ describe("organization-scoped draft event page", () => {
 
   it("hides edit controls for non-DRAFT or frozen events even for managers", async () => {
     rpc.mockResolvedValue({ data: true, error: null });
-    eventOrder.mockResolvedValue({ data: [{ ...draft, state: "OPEN" }, { ...draft, id: "event-frozen", roster_frozen_at: "2026-12-01T00:00:00Z" }], error: null });
+    eventRange.mockResolvedValue({ data: [{ ...draft, state: "OPEN" }, { ...draft, id: "event-frozen", roster_frozen_at: "2026-12-01T00:00:00Z" }], count:2, error: null });
     await display();
     expect(screen.getByRole("form", { name: "Create draft event" })).toBeInTheDocument();
     expect(screen.queryByText("Edit draft")).not.toBeInTheDocument();
@@ -96,7 +104,7 @@ describe("organization-scoped draft event page", () => {
   });
 
   it("shows empty or failed list states without dummy records", async () => {
-    eventOrder.mockResolvedValueOnce({ data: [], error: null });
+    eventRange.mockResolvedValueOnce({ data: [], count:0, error: null });
     await display();
     expect(screen.getByText("No events are visible in this organization.")).toBeInTheDocument();
   });
@@ -116,6 +124,15 @@ describe("organization-scoped draft event page", () => {
     orgOne.mockResolvedValueOnce({ data: null, error: { message: "private" } });
     await display();
     expect(screen.getByRole("alert")).toHaveTextContent("Could not load this organization");
+  });
+
+  it("does not offer legacy creation when policy-2 discovery fails", async () => {
+    rpc.mockResolvedValue({data:true,error:null});
+    vi.mocked(entryList).mockResolvedValue(null);
+    await display();
+    expect(screen.queryByRole("button",{name:"Create draft event"})).not.toBeInTheDocument();
+    expect(screen.getByText(/Policy-2 event discovery is unavailable/)).toBeInTheDocument();
+    expect(screen.getByText("General Assembly")).toBeInTheDocument();
   });
 
   it("redirects signed-out and denied sessions before accessing events", async () => {
