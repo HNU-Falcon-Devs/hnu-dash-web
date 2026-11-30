@@ -17,6 +17,7 @@ const ORG = "11111111-1111-4111-8111-111111111111";
 const EVENT = "22222222-2222-4222-8222-222222222222";
 const CHECKPOINT = "33333333-3333-4333-8333-333333333333";
 const parent = {
+  policy_version: 1, organization_id: ORG,
   id: EVENT, title: "General Assembly", starts_at: "2026-12-05T01:00:00Z",
   ends_at: "2026-12-05T04:00:00Z", state: "DRAFT", roster_frozen_at: null,
 };
@@ -53,7 +54,7 @@ async function show(id = ORG, eventId = EVENT) {
 describe("RLS-scoped checkpoint page", () => {
   it("shows event-scoped checkpoints with Manila times, sort order and direction to Staff", async () => {
     await show();
-    expect(eventSelect).toHaveBeenCalledWith("id,title,starts_at,ends_at,state,roster_frozen_at");
+    expect(eventSelect).toHaveBeenCalledWith("id,title,starts_at,ends_at,state,roster_frozen_at,policy_version,organization_id");
     expect(eventEqOrg).toHaveBeenCalledWith("organization_id", ORG);
     expect(eventEqId).toHaveBeenCalledWith("id", EVENT);
     expect(checkpointSelect).toHaveBeenCalledWith("id,event_id,label,direction,opens_at,closes_at,sort_order");
@@ -155,3 +156,12 @@ describe("RLS-scoped checkpoint page", () => {
     expect(createClient).not.toHaveBeenCalled();
   });
 });
+
+ it("selects registered policy-2 route without legacy reads, rejecting unknown policy",async()=>{
+  const params=Promise.resolve({id:ORG,eventId:EVENT});
+  const result=await EventCheckpointsPage({params,searchParams:Promise.resolve({policy:"2"})});
+  expect(result.props).toMatchObject({org:ORG,event:EVENT,section:"checkpoints"});
+  expect(from).not.toHaveBeenCalled();
+  await expect(EventCheckpointsPage({params,searchParams:Promise.resolve({policy:"99"})})).rejects.toThrow("Not found");
+  expect(from).not.toHaveBeenCalled();
+ });

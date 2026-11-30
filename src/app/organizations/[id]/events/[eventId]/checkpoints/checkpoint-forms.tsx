@@ -23,7 +23,7 @@ export type Checkpoint = {
 
 type EventWindow = { starts_at: string; ends_at: string };
 
-function CheckpointFields({ checkpoint, window }: { checkpoint?: Checkpoint; window: EventWindow }) {
+export function CheckpointFields({ checkpoint, window, successor = false }: { checkpoint?: Checkpoint; window: EventWindow; successor?: boolean }) {
   const prefix = checkpoint ? `checkpoint-${checkpoint.id}` : "new-checkpoint";
   return (
     <>
@@ -45,7 +45,7 @@ function CheckpointFields({ checkpoint, window }: { checkpoint?: Checkpoint; win
         <div>
           <label htmlFor={`${prefix}-order`} className="mb-1.5 block text-sm font-medium">Sort order</label>
           <input id={`${prefix}-order`} name="sort_order" type="number" required step={1}
-            min={-2147483648} max={2147483647} defaultValue={checkpoint?.sort_order ?? 0}
+            min={successor ? 0 : -2147483648} max={2147483647} defaultValue={checkpoint?.sort_order ?? 0}
             className={inputClass} />
         </div>
       </div>

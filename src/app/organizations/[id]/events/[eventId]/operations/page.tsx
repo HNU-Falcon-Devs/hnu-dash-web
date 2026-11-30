@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { RegisteredEventPage, type EntryQuery } from "@/features/offline-v2/entry-detail";
+import { routePolicy } from "@/features/offline-v2/entry-contract";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -54,7 +56,7 @@ type CoverageRow = {
   has_accepted_scan: boolean;
   accepted_received_at: string | null;
 };
-type OperationsSearchParams = Record<string, string | string[] | undefined>;
+type OperationsSearchParams = EntryQuery;
 
 function parsePage(value: string | string[] | undefined): number {
   const raw = Array.isArray(value) ? value[0] : value;
@@ -118,6 +120,9 @@ export default async function EventOperationsPage({
     return <main role="alert" className="p-8 text-center">Operations unavailable. HNU account verification failed.</main>;
   }
 
+  const policy=routePolicy(query.policy);
+  if(policy===null) notFound();
+  if(policy===2) return <RegisteredEventPage org={orgId} event={eventId} email={auth.email} section="operations" query={query}/>;
   let event: Event | null = null;
   let assignments: Assignment[] = [];
   let members: Member[] = [];
@@ -138,13 +143,13 @@ export default async function EventOperationsPage({
     } else {
       managerAuthorized = true;
       const found = await client.from("events")
-        .select("id,title,organization_id,state,starts_at,ends_at,roster_frozen_at,opened_at,offline_enabled,offline_upload_cutoff")
+        .select("id,title,organization_id,state,starts_at,ends_at,roster_frozen_at,opened_at,offline_enabled,offline_upload_cutoff,policy_version")
         .eq("organization_id", orgId).eq("id", eventId).maybeSingle();
       if (found.error) {
         errorMessage = "Could not load event operations. The Milestone 2 Backend may not be available yet.";
       } else if (!found.data || found.data.id !== eventId || found.data.organization_id !== orgId) {
         eventMissing = true;
-      } else if (!validPolicy(found.data)) {
+      } else if (found.data.policy_version!==1 || !validPolicy(found.data)) {
         errorMessage = "Could not verify the event offline policy. Reload operations.";
       } else {
         event = found.data as Event;
@@ -234,9 +239,9 @@ export default async function EventOperationsPage({
         return { error: "Checkpoint coverage is unavailable for this account or event." };
       }
 
-      const scoped = await refreshClient.from("events").select("id,organization_id")
+      const scoped = await refreshClient.from("events").select("id,organization_id,policy_version")
         .eq("organization_id", orgId).eq("id", eventId).maybeSingle();
-      if (scoped.error || !scoped.data || scoped.data.id !== eventId || scoped.data.organization_id !== orgId) {
+      if (scoped.error || !scoped.data || scoped.data.id !== eventId || scoped.data.organization_id !== orgId || scoped.data.policy_version!==1) {
         return { error: "Checkpoint coverage is unavailable for this account or event." };
       }
 

@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { RegisteredEventPage, type EntryQuery } from "@/features/offline-v2/entry-detail";
+import { routePolicy } from "@/features/offline-v2/entry-contract";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,8 +21,8 @@ type ParentEvent = {
 };
 
 export default async function EventCheckpointsPage({
-  params,
-}: { params: Promise<{ id: string; eventId: string }> }) {
+  params, searchParams,
+}: { params: Promise<{ id: string; eventId: string }>; searchParams?: Promise<EntryQuery> }) {
   const { id: organizationId, eventId } = await params;
   if (!isUuid(organizationId) || !isUuid(eventId)) notFound();
 
@@ -31,6 +33,10 @@ export default async function EventCheckpointsPage({
     return <main role="alert" className="p-8 text-center">Checkpoints are unavailable. We could not verify your account.</main>;
   }
 
+  const query=await searchParams??{};
+  const policy=routePolicy(query.policy);
+  if(policy===null) notFound();
+  if(policy===2) return <RegisteredEventPage org={organizationId} event={eventId} email={auth.email} section="checkpoints" query={query}/>;
   let event: ParentEvent | null = null;
   let checkpoints: Checkpoint[] = [];
   let eventError = false;
@@ -41,9 +47,9 @@ export default async function EventCheckpointsPage({
   try {
     const client = await createClient();
     const parent = await client.from("events")
-      .select("id,title,starts_at,ends_at,state,roster_frozen_at")
+      .select("id,title,starts_at,ends_at,state,roster_frozen_at,policy_version,organization_id")
       .eq("organization_id", organizationId).eq("id", eventId).maybeSingle();
-    eventError = Boolean(parent.error);
+    eventError = Boolean(parent.error) || Boolean(parent.data && (parent.data.policy_version!==1 || parent.data.id!==eventId || parent.data.organization_id!==organizationId));
     if (!eventError && parent.data) {
       event = parent.data as ParentEvent;
       const [list, manager] = await Promise.all([

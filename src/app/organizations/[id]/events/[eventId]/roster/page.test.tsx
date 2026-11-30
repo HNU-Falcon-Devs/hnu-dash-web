@@ -15,6 +15,7 @@ vi.mock("next/navigation", () => ({
 const ORG = "11111111-1111-4111-8111-111111111111";
 const EVENT = "22222222-2222-4222-8222-222222222222";
 const parent = {
+  policy_version: 1,
   id: EVENT, organization_id: ORG, title: "Synthetic Assembly",
   starts_at: "2026-12-05T01:00:00Z", ends_at: "2026-12-05T03:00:00Z",
   target_year_levels: [1, 3], state: "DRAFT", roster_frozen_at: null,
@@ -61,7 +62,7 @@ async function show(page?: string) {
 describe("event roster readiness and RLS snapshot viewing", () => {
   it("renders event details and draft readiness with no invented eligibility count", async () => {
     await show();
-    expect(eventSelect).toHaveBeenCalledWith("id,title,organization_id,starts_at,ends_at,state,target_year_levels,roster_frozen_at");
+    expect(eventSelect).toHaveBeenCalledWith("id,title,organization_id,starts_at,ends_at,state,target_year_levels,roster_frozen_at,policy_version");
     expect(eventOrg).toHaveBeenCalledWith("organization_id", ORG);
     expect(eventId).toHaveBeenCalledWith("id", EVENT);
     expect(rpc).toHaveBeenCalledWith("can_manage_org", { org_id: ORG });
@@ -162,3 +163,12 @@ describe("event roster readiness and RLS snapshot viewing", () => {
     expect(createClient).not.toHaveBeenCalled();
   });
 });
+
+ it("selects registered policy-2 route without legacy reads, rejecting unknown policy",async()=>{
+  const params=Promise.resolve({id:ORG,eventId:EVENT});
+  const result=await EventRosterPage({params,searchParams:Promise.resolve({policy:"2"})});
+  expect(result.props).toMatchObject({org:ORG,event:EVENT,section:"roster"});
+  expect(from).not.toHaveBeenCalled();
+  await expect(EventRosterPage({params,searchParams:Promise.resolve({policy:"99"})})).rejects.toThrow("Not found");
+  expect(from).not.toHaveBeenCalled();
+ });

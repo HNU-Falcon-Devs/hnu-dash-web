@@ -120,7 +120,10 @@ function Pager({name,offset,length,disabled,go}:{name:string;offset:number;lengt
 export function FixtureOrganizer({manager}:{manager:Manager}) {
   return <Organizer key={manager.context.organization_id+":"+manager.context.event_id+":"+manager.context.actor_id} manager={manager}/>;
 }
-function Organizer({manager}:{manager:Manager}) {
+export function RegisteredOrganizer({manager}:{manager:Manager}) {
+  return <Organizer manager={manager} registered/>;
+}
+function Organizer({manager,registered=false}:{manager:Manager;registered?:boolean}) {
   const [view,setView]=useState(()=>manager.current());
   const [offsets,setOffsets]=useState<PageOffsets>(()=>manager.current()?.offsets??firstPage);
   const [busy,setBusy]=useState(false);
@@ -155,9 +158,9 @@ function Organizer({manager}:{manager:Manager}) {
   }
   const s=view?.summary;
   const blocked=busy||manager.session.pending!==null||manager.session.lost;
-  return <section aria-label="Synthetic successor organizer" className="space-y-4">
-    <Card><CardHeader><CardTitle>{c.title} — Policy 2 fixture</CardTitle></CardHeader><CardContent className="space-y-3">
-      <p>Fixture-only. Not an operational event route or institutional attendance. The Backend owns all authorization and state.</p>
+  return <section aria-label={registered?"Registered policy-2 organizer":"Synthetic successor organizer"} className="space-y-4">
+    <Card><CardHeader><CardTitle>{c.title} — {registered?"Policy 2 organizer":"Policy 2 fixture"}</CardTitle></CardHeader><CardContent className="space-y-3">
+      <p>{registered?"Registered event, synthetic acceptance only. No institutional attendance or activation approval.":"Fixture-only. Not an operational event route or institutional attendance."} The Backend owns all authorization and state.</p>
       <Button type="button" size="sm" disabled={busy} onClick={()=>refresh(offsets)}>Refresh authoritative evidence</Button>
       <p ref={statusRef} tabIndex={-1} role="status" aria-live="polite">{busy?"Loading scoped evidence…":message}</p>
       {manager.session.lost&&<p role="alert">Session state lost. Reconcile with support before any new action.</p>}

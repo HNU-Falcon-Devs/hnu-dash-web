@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { RegisteredEventPage, type EntryQuery } from "@/features/offline-v2/entry-detail";
+import { routePolicy } from "@/features/offline-v2/entry-contract";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,7 +27,7 @@ export default async function EventRosterPage({
   params, searchParams,
 }: {
   params: Promise<{ id: string; eventId: string }>;
-  searchParams?: Promise<{ page?: string }>;
+  searchParams?: Promise<EntryQuery>;
 }) {
   const { id: orgId, eventId } = await params;
   if (!isUuid(orgId) || !isUuid(eventId)) notFound();
@@ -37,7 +39,11 @@ export default async function EventRosterPage({
     return <main role="alert" className="p-8 text-center">Roster unavailable. HNU account verification failed.</main>;
   }
 
-  const pageText = (await searchParams)?.page ?? "1";
+  const query=await searchParams??{};
+  const policy=routePolicy(query.policy);
+  if(policy===null) notFound();
+  if(policy===2) return <RegisteredEventPage org={orgId} event={eventId} email={auth.email} section="roster" query={query}/>;
+  const pageText = typeof query.page==="string"?query.page:"1";
   const page = /^[1-9]\d{0,5}$/.test(pageText) ? Number(pageText) : 1;
   let event: Event | null = null;
   let organizationName = "";
@@ -50,9 +56,9 @@ export default async function EventRosterPage({
   try {
     const client = await createClient();
     const found = await client.from("events")
-      .select("id,title,organization_id,starts_at,ends_at,state,target_year_levels,roster_frozen_at")
+      .select("id,title,organization_id,starts_at,ends_at,state,target_year_levels,roster_frozen_at,policy_version")
       .eq("organization_id", orgId).eq("id", eventId).maybeSingle();
-    eventError = Boolean(found.error);
+    eventError = Boolean(found.error) || Boolean(found.data && (found.data.policy_version!==1 || found.data.id!==eventId || found.data.organization_id!==orgId));
     if (!eventError && found.data) {
       event = found.data as Event;
       const manager = await client.rpc("can_manage_org", { org_id: orgId });
