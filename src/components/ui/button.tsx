@@ -24,19 +24,14 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     ref
   ) => {
     const baseStyles =
-      'inline-flex items-center justify-center font-medium transition-all duration-150 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 cursor-pointer select-none';
+      'dash-focus inline-flex min-h-10 items-center justify-center rounded-lg font-medium disabled:pointer-events-none disabled:opacity-60 cursor-pointer select-none motion-safe:transition-colors';
 
     const variants = {
-      primary:
-        'bg-[#027013] text-white hover:bg-[#01540e] active:bg-[#01400b] focus-visible:ring-[#027013] dark:bg-emerald-600 dark:hover:bg-emerald-700 dark:focus-visible:ring-emerald-500 shadow-xs',
-      secondary:
-        'bg-slate-100 text-slate-900 hover:bg-slate-200 active:bg-slate-300 focus-visible:ring-slate-400 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700',
-      outline:
-        'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 active:bg-slate-100 focus-visible:ring-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 shadow-2xs',
-      ghost:
-        'text-slate-700 hover:bg-slate-100 active:bg-slate-200 focus-visible:ring-slate-400 dark:text-slate-300 dark:hover:bg-slate-800',
-      danger:
-        'bg-rose-600 text-white hover:bg-rose-700 active:bg-rose-800 focus-visible:ring-rose-500 dark:bg-rose-700 dark:hover:bg-rose-800 shadow-xs',
+      primary: 'border border-dash-control bg-dash-primary text-dash-on-primary hover:underline underline-offset-4',
+      secondary: 'border border-dash-control bg-dash-secondary text-dash-on-secondary hover:underline underline-offset-4',
+      outline: 'border border-dash-control bg-dash-surface text-foreground hover:bg-dash-elevated',
+      ghost: 'text-foreground hover:bg-dash-elevated',
+      danger: 'border border-dash-control bg-dash-error-bg text-dash-error-fg hover:underline underline-offset-4',
     };
 
     const sizes = {
@@ -54,7 +49,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       >
         {isLoading && (
           <svg
-            className="animate-spin -ml-0.5 h-4 w-4 text-current"
+            className="motion-safe:animate-spin -ml-0.5 h-4 w-4 text-current"
             xmlns="http://www.w3.org/2000/svg"
             fill="none"
             viewBox="0 0 24 24"

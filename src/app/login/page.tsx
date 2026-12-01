@@ -14,21 +14,22 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const message = error ? errors[error] : undefined;
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 p-4 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <main className="flex min-h-screen items-center justify-center bg-background p-4 text-foreground">
       <div className="w-full max-w-md space-y-5">
         <div className="flex justify-end"><ThemeToggle /></div>
-        <section className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-9">
-          <div className="flex items-center gap-3">
-            <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#027013] text-xl font-extrabold text-amber-300">H</span>
-            <div><h1 className="text-2xl font-bold">HNU DASH</h1><p className="text-sm text-slate-500 dark:text-slate-400">Holy Name University</p></div>
+        <section className="rounded-xl border border-dash-border bg-dash-surface p-6 sm:p-8">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-dash-primary">HNU DASH</h1>
+            <span aria-hidden="true" className="my-2 block h-1 w-6 rounded bg-dash-accent"/>
+            <p className="text-sm text-dash-muted">Holy Name University</p>
           </div>
-          <h2 className="mt-9 text-xl font-semibold">Sign in to HNU DASH</h2>
-          <p className="mt-2 mb-6 text-sm leading-6 text-slate-600 dark:text-slate-300">
+          <h2 className="mt-8 text-xl font-semibold">Sign in to HNU DASH</h2>
+          <p className="mt-2 mb-6 text-sm leading-6 text-dash-muted">
             Use your verified institutional Google Workspace account to continue.
           </p>
-          {message && <p role="alert" className="mb-5 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">{message}</p>}
+          {message && <p role="alert" className="mb-5 rounded-lg border border-dash-border bg-dash-error-bg p-3 text-sm text-dash-error-fg">{message}</p>}
           <GoogleSignInButton />
-          <p className="mt-5 text-xs leading-5 text-slate-500 dark:text-slate-400">
+          <p className="mt-5 text-xs leading-5 text-dash-muted">
             Only verified @hnu.edu.ph accounts are permitted. Application permissions are assigned separately.
           </p>
         </section>

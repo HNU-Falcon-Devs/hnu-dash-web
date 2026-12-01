@@ -19,10 +19,11 @@ describe("protected home page", () => {
     });
     render(<Providers>{await Home()}</Providers>);
     expect(screen.getByRole("heading", { level: 1, name: "HNU DASH" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "HNU DASH Web" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Your workspace" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
-    expect(screen.getByText(/Organizations and draft events available/)).toBeInTheDocument();
+    expect(screen.getByText(/Synthetic evaluation only/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Attendance" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open organizations" })).toHaveAttribute("href", "/organizations");
     expect(screen.getByRole("link", { name: "Open events" })).toHaveAttribute("href", "/events");
   });

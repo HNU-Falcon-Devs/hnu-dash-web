@@ -57,19 +57,20 @@ export function AppShell({ userEmail, activePath = "/", children }: { userEmail?
   }, [isMobileMenuOpen]);
 
   return (
-    <div className="flex min-h-screen bg-slate-50 font-sans text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex min-h-screen bg-background font-sans text-foreground antialiased">
+      <a href="#main-content" className="dash-focus sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-dash-surface focus:p-3 focus:text-dash-secondary">Skip to main content</a>
       {/* Desktop navigation */}
-      <Sidebar className="hidden md:flex" activePath={activePath} />
+      <Sidebar className="hidden lg:flex" activePath={activePath} />
 
       {/* Mobile navigation drawer */}
       {isMobileMenuOpen && (
-        <div id="mobile-navigation" className="fixed inset-0 z-50 md:hidden flex" role="dialog" aria-modal="true" aria-label="Mobile navigation">
+        <div id="mobile-navigation" className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true" aria-label="Mobile navigation">
           <div
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity"
+            className="fixed inset-0 bg-black/60"
             onClick={() => setIsMobileMenuOpen(false)}
             aria-hidden="true"
           />
-          <div ref={drawerRef} tabIndex={-1} className="relative z-10 w-72 max-w-[85vw] h-full shadow-2xl bg-white dark:bg-slate-900 animate-in slide-in-from-left duration-200">
+          <div ref={drawerRef} tabIndex={-1} className="relative z-10 h-dvh w-60 max-w-[85vw] overflow-y-auto bg-dash-surface shadow-xl">
             <Sidebar
               activePath={activePath}
               showCloseButton
@@ -83,7 +84,7 @@ export function AppShell({ userEmail, activePath = "/", children }: { userEmail?
       {/* Main content */}
       <div className="flex-1 flex flex-col min-w-0">
         <Header onMenuClick={() => setIsMobileMenuOpen(true)} isMenuOpen={isMobileMenuOpen} userEmail={userEmail} />
-        <main className="flex-1 p-3.5 sm:p-6 md:p-8 overflow-y-auto">
+        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
           {children ?? <WorkspaceView />}
         </main>
       </div>

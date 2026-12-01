@@ -34,6 +34,16 @@ describe('ThemeToggle component', () => {
     expect(screen.getByRole('radio', { name: /System/i })).toBeInTheDocument();
   });
 
+  it('preserves a stored choice on mount and stores deliberate changes', () => {
+    localStorage.setItem('hnu-dash-theme', 'dark');
+    render(<ThemeProvider><ThemeToggle /></ThemeProvider>);
+    expect(screen.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true');
+    expect(document.documentElement).toHaveClass('dark');
+    fireEvent.click(screen.getByRole('radio', { name: 'System' }));
+    expect(localStorage.getItem('hnu-dash-theme')).toBe('system');
+    expect(document.documentElement).not.toHaveClass('dark');
+  });
+
   it('toggles theme when an option is clicked', () => {
     render(
       <ThemeProvider>

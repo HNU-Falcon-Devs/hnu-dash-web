@@ -101,7 +101,7 @@ export function ThemeToggle({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        'inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200/80 dark:bg-slate-800/80 dark:border-slate-700/80',
+        'inline-flex shrink-0 items-center rounded-lg border border-dash-control bg-dash-elevated p-1',
         className
       )}
       role="radiogroup"
@@ -120,15 +120,15 @@ export function ThemeToggle({ className }: { className?: string }) {
             onClick={() => setTheme(opt.value)}
             onKeyDown={(event) => handleKeyDown(event, index)}
             className={cn(
-              'flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600',
+              'dash-focus flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium motion-safe:transition-colors cursor-pointer',
               isActive
-                ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-700 dark:text-white'
-                : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                ? 'border border-dash-control bg-dash-surface text-foreground font-semibold'
+                : 'border border-transparent text-dash-muted hover:bg-dash-surface hover:text-foreground'
             )}
             title={`Switch to ${opt.label} mode`}
           >
             {opt.icon}
-            <span className="hidden md:inline">{opt.label}</span>
+            <span className="hidden xl:inline">{opt.label}</span>
           </button>
         );
       })}

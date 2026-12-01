@@ -17,6 +17,23 @@ describe('Modal', () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
+  it('bounds long content and redirects outside tab focus to enabled actions', () => {
+    render(<><button>Outside</button><Modal isOpen onClose={() => undefined} title="Closure">
+      <form><label>Reason<textarea required /></label><button disabled>Unavailable action</button><button type="submit">Confirm closure</button></form>
+    </Modal></>);
+    const dialog = screen.getByRole('dialog', { name: 'Closure' });
+    expect(dialog.querySelector('[tabindex="-1"]')).toHaveClass('max-h-[calc(100dvh-2rem)]', 'overflow-y-auto');
+    const outside = screen.getByRole('button', { name: 'Outside' });
+    outside.focus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(screen.getByRole('button', { name: 'Close modal' })).toHaveFocus();
+    outside.focus();
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(screen.getByRole('button', { name: 'Confirm closure' })).toHaveFocus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(screen.getByRole('button', { name: 'Close modal' })).toHaveFocus();
+  });
+
   it('traps focus and restores focus and body overflow after closing', () => {
     document.body.style.overflow = 'scroll';
     const opener = document.createElement('button');

@@ -24,8 +24,8 @@ export function SignOutButton() {
   }
 
   return (
-    <div className="flex items-center gap-2">
-      {error && <span role="alert" className="text-xs text-rose-600 dark:text-rose-400">Could not sign out</span>}
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {error && <span role="alert" className="text-xs text-dash-error-fg">Could not sign out</span>}
       <Button type="button" variant="outline" size="sm" isLoading={loading} onClick={handleSignOut}>Sign out</Button>
     </div>
   );
