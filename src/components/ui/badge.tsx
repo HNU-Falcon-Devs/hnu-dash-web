@@ -20,8 +20,8 @@ export function Badge({ className, variant = 'default', size = 'sm', dot = false
   const sizes = { sm: 'text-xs px-2.5 py-0.5 gap-1.5', md: 'text-sm px-3 py-1 gap-2' };
 
   return (
-    <span className={cn('inline-flex items-center rounded-full border font-medium transition-colors select-none', variants[variant], sizes[size], className)} {...props}>
-      {dot && <span className={'h-1.5 w-1.5 shrink-0 rounded-full bg-current'} aria-hidden="true" />}
+    <span className={cn('inline-flex items-center rounded-full border font-medium motion-safe:transition-colors select-none', variants[variant], sizes[size], className)} {...props}>
+      {dot && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />}
       {children}
     </span>
   );

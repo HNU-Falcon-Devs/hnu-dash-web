@@ -47,12 +47,20 @@ export function AppShell({ userEmail, activePath = "/", children }: { userEmail?
       if (!drawer.contains(event.target as Node)) (getFocusable()[0] ?? drawer).focus();
     };
 
+    // Match Tailwind's lg boundary: a hidden drawer must not retain its focus trap.
+    const desktop = typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 64rem)') : null;
+    const handleViewportChange = () => {
+      if (desktop?.matches) setIsMobileMenuOpen(false);
+    };
+    desktop?.addEventListener('change', handleViewportChange);
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('focusin', containFocus);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('focusin', containFocus);
-      previouslyFocused?.focus();
+      desktop?.removeEventListener('change', handleViewportChange);
+      if (desktop?.matches) document.getElementById('main-content')?.focus();
+      else previouslyFocused?.focus();
     };
   }, [isMobileMenuOpen]);
 

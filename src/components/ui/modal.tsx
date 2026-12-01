@@ -19,7 +19,7 @@ export function Modal({ isOpen, onClose, title, description, children, className
     document.body.style.overflow = 'hidden';
     const surface = surfaceRef.current;
     const getFocusable = () => Array.from(surface?.querySelectorAll<HTMLElement>(focusableSelector) ?? [])
-      .filter(element => element.tabIndex >= 0 && !element.closest('[hidden], [aria-hidden="true"], [inert]'));
+      .filter(element => element.tabIndex >= 0 && !element.matches(':disabled') && !element.closest('[hidden], [aria-hidden="true"], [inert]'));
     (getFocusable()[0] ?? surface)?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {

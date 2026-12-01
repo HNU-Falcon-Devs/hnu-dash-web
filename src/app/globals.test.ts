@@ -3,94 +3,28 @@ import { describe, expect, it } from "vitest";
 
 // Approved v0.1 contract; this checks source, not rendered contrast.
 const approved = {
-  "primary": [
-    "#156438",
-    "#7CD8A1"
-  ],
-  "on-primary": [
-    "#FFFFFF",
-    "#10291C"
-  ],
-  "secondary": [
-    "#0D6490",
-    "#78C8F0"
-  ],
-  "on-secondary": [
-    "#FFFFFF",
-    "#10222D"
-  ],
-  "accent": [
-    "#F4D64D",
-    "#E8CD65"
-  ],
-  "on-accent": [
-    "#332900",
-    "#332900"
-  ],
-  "background": [
-    "#F5F7F5",
-    "#131A16"
-  ],
-  "surface": [
-    "#FFFFFF",
-    "#1B241E"
-  ],
-  "elevated": [
-    "#EAF0EB",
-    "#253129"
-  ],
-  "foreground": [
-    "#19241E",
-    "#E7EEE9"
-  ],
-  "muted": [
-    "#52635A",
-    "#AABAB0"
-  ],
-  "border": [
-    "#D5DED7",
-    "#35453A"
-  ],
-  "control": [
-    "#78877E",
-    "#75877B"
-  ],
-  "focus": [
-    "#0D6490",
-    "#78C8F0"
-  ],
-  "success-bg": [
-    "#E6F3E9",
-    "#203E2C"
-  ],
-  "success-fg": [
-    "#14633A",
-    "#9CE5B3"
-  ],
-  "info-bg": [
-    "#E6F4FB",
-    "#193647"
-  ],
-  "info-fg": [
-    "#075B86",
-    "#98D8F7"
-  ],
-  "warning-bg": [
-    "#FFF4CE",
-    "#392E17"
-  ],
-  "warning-fg": [
-    "#825A00",
-    "#F3D37A"
-  ],
-  "error-bg": [
-    "#FDEBEC",
-    "#48252A"
-  ],
-  "error-fg": [
-    "#A52A31",
-    "#FFB4B8"
-  ]
+  "primary": ["#156438", "#7CD8A1"],
+  "on-primary": ["#FFFFFF", "#10291C"],
+  "secondary": ["#0D6490", "#78C8F0"],
+  "on-secondary": ["#FFFFFF", "#10222D"],
+  "accent": ["#F4D64D", "#E8CD65"],
+  "on-accent": ["#332900", "#332900"],
+  "background": ["#F5F7F5", "#131A16"],
+  "surface": ["#FFFFFF", "#1B241E"],
+  "elevated": ["#EAF0EB", "#253129"],
+  "foreground": ["#19241E", "#E7EEE9"],
+  "muted": ["#52635A", "#AABAB0"],
+  "border": ["#D5DED7", "#35453A"],
+  "control": ["#78877E", "#75877B"],
+  "focus": ["#0D6490", "#78C8F0"],
+  "success-bg": ["#E6F3E9", "#203E2C"],
+  "success-fg": ["#14633A", "#9CE5B3"],
+  "info-bg": ["#E6F4FB", "#193647"],
+  "info-fg": ["#075B86", "#98D8F7"],
+  "warning-bg": ["#FFF4CE", "#392E17"],
+  "warning-fg": ["#825A00", "#F3D37A"],
+  "error-bg": ["#FDEBEC", "#48252A"],
+  "error-fg": ["#A52A31", "#FFB4B8"]
 } as const;
 const css = readFileSync("src/app/globals.css", "utf8");
 const blocks = [css.match(/:root\s*\{([^}]+)\}/)?.[1], css.match(/\.dark\s*\{([^}]+)\}/)?.[1]];
