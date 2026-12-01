@@ -37,7 +37,7 @@ describe('mobile navigation drawer', () => {
       matches: false, media: '(min-width: 64rem)', onchange: null,
       addListener: vi.fn(), removeListener: vi.fn(),
     });
-    const matchMedia = vi.spyOn(window, 'matchMedia').mockImplementation(query =>
+    window.matchMedia = vi.fn((query: string) =>
       query === desktop.media ? desktop as MediaQueryList : original(query));
     try {
       render(<Providers><AppShell /></Providers>);
@@ -56,7 +56,7 @@ describe('mobile navigation drawer', () => {
       home.focus();
       expect(home).toHaveFocus();
     } finally {
-      matchMedia.mockRestore();
+      window.matchMedia = original;
     }
   });
 
