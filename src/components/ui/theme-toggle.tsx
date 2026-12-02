@@ -6,6 +6,12 @@ import { cn } from '@/utils/cn';
 
 export function ThemeToggle({ className }: { className?: string }) {
   const { theme, setTheme } = useTheme();
+  const [storageError, setStorageError] = React.useState(false);
+  function choose(value: Theme) {
+    const saved = setTheme(value);
+    setStorageError(!saved);
+    return saved;
+  }
 
   const options: { value: Theme; label: string; icon: React.ReactNode }[] = [
     {
@@ -92,17 +98,18 @@ export function ThemeToggle({ className }: { className?: string }) {
     }
 
     event.preventDefault();
-    event.currentTarget.parentElement
-      ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[nextIndex]
-      ?.focus();
-    setTheme(options[nextIndex].value);
+    if (choose(options[nextIndex].value)) {
+      event.currentTarget.parentElement
+        ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[nextIndex]
+        ?.focus();
+    }
   };
 
   return (
+    <div className={cn('space-y-2', className)}>
     <div
       className={cn(
-        'inline-flex shrink-0 items-center rounded-lg border border-dash-control bg-dash-elevated p-1',
-        className
+        'inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-dash-control bg-dash-elevated p-1'
       )}
       role="radiogroup"
       aria-label="Theme selection"
@@ -117,7 +124,7 @@ export function ThemeToggle({ className }: { className?: string }) {
             aria-label={opt.label}
             aria-checked={isActive}
             tabIndex={isActive ? 0 : -1}
-            onClick={() => setTheme(opt.value)}
+            onClick={() => choose(opt.value)}
             onKeyDown={(event) => handleKeyDown(event, index)}
             className={cn(
               'dash-focus flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium motion-safe:transition-colors cursor-pointer',
@@ -128,10 +135,12 @@ export function ThemeToggle({ className }: { className?: string }) {
             title={`Switch to ${opt.label} mode`}
           >
             {opt.icon}
-            <span className="hidden xl:inline">{opt.label}</span>
+            <span>{opt.label}</span>
           </button>
         );
       })}
+    </div>
+    {storageError && <p role="alert" className="text-sm text-dash-error-fg">Appearance preference could not be saved. The current choice is unchanged.</p>}
     </div>
   );
 }

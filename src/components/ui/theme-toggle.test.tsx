@@ -1,6 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ThemeProvider } from '@/context/theme-context';
+import { ThemeProvider, useWorkspaceAppearance } from '@/context/theme-context';
+
+function WorkspaceToggle() {
+  useWorkspaceAppearance(true);
+  return <ThemeToggle />;
+}
 import { ThemeToggle } from './theme-toggle';
 
 describe('ThemeToggle component', () => {
@@ -25,7 +30,7 @@ describe('ThemeToggle component', () => {
   it('renders theme options (Light, Dark, System)', () => {
     render(
       <ThemeProvider>
-        <ThemeToggle />
+        <WorkspaceToggle />
       </ThemeProvider>
     );
 
@@ -36,7 +41,7 @@ describe('ThemeToggle component', () => {
 
   it('preserves a stored choice on mount and stores deliberate changes', () => {
     localStorage.setItem('hnu-dash-theme', 'dark');
-    render(<ThemeProvider><ThemeToggle /></ThemeProvider>);
+    render(<ThemeProvider><WorkspaceToggle /></ThemeProvider>);
     expect(screen.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true');
     expect(document.documentElement).toHaveClass('dark');
     fireEvent.click(screen.getByRole('radio', { name: 'System' }));
@@ -47,7 +52,7 @@ describe('ThemeToggle component', () => {
   it('toggles theme when an option is clicked', () => {
     render(
       <ThemeProvider>
-        <ThemeToggle />
+        <WorkspaceToggle />
       </ThemeProvider>
     );
 
@@ -65,7 +70,7 @@ describe('ThemeToggle component', () => {
   });
 
   it('uses one tab stop and changes selection and focus with arrow keys, Home, and End', () => {
-    render(<ThemeProvider><ThemeToggle /></ThemeProvider>);
+    render(<ThemeProvider><WorkspaceToggle /></ThemeProvider>);
     const light = screen.getByRole('radio', { name: 'Light' });
     const dark = screen.getByRole('radio', { name: 'Dark' });
     const system = screen.getByRole('radio', { name: 'System' });

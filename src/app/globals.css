@@ -2,22 +2,25 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* HNU-inspired DASH application tokens, not official institutional brand specifications. */
+/* SYComP-inspired DASH foundation; not an official institutional palette. */
 :root {
-  --dash-primary: #156438;
+  color-scheme: light dark;
+  --dash-brand-text: #6D28D9;
+  --dash-brand-soft: #EDE9FE;
+  --dash-primary: #6D28D9;
   --dash-on-primary: #FFFFFF;
-  --dash-secondary: #0D6490;
+  --dash-secondary: #5B21B6;
   --dash-on-secondary: #FFFFFF;
-  --dash-accent: #F4D64D;
-  --dash-on-accent: #332900;
-  --dash-background: #F5F7F5;
+  --dash-accent: #8B5CF6;
+  --dash-on-accent: #000000;
+  --dash-background: #FAFAFC;
   --dash-surface: #FFFFFF;
-  --dash-elevated: #EAF0EB;
-  --dash-foreground: #19241E;
-  --dash-muted: #52635A;
-  --dash-border: #D5DED7;
-  --dash-control: #78877E;
-  --dash-focus: #0D6490;
+  --dash-elevated: #F3F2F8;
+  --dash-foreground: #16151D;
+  --dash-muted: #5B586B;
+  --dash-border: #E4E2EE;
+  --dash-control: #787587;
+  --dash-focus: #6D28D9;
   --dash-success-bg: #E6F3E9;
   --dash-success-fg: #14633A;
   --dash-info-bg: #E6F4FB;
@@ -40,20 +43,23 @@
 }
 
 .dark {
-  --dash-primary: #7CD8A1;
-  --dash-on-primary: #10291C;
-  --dash-secondary: #78C8F0;
-  --dash-on-secondary: #10222D;
-  --dash-accent: #E8CD65;
-  --dash-on-accent: #332900;
-  --dash-background: #131A16;
-  --dash-surface: #1B241E;
-  --dash-elevated: #253129;
-  --dash-foreground: #E7EEE9;
-  --dash-muted: #AABAB0;
-  --dash-border: #35453A;
-  --dash-control: #75877B;
-  --dash-focus: #78C8F0;
+  color-scheme: dark;
+  --dash-brand-text: #C4B5FD;
+  --dash-brand-soft: #2D2246;
+  --dash-primary: #7C3AED;
+  --dash-on-primary: #FFFFFF;
+  --dash-secondary: #C4B5FD;
+  --dash-on-secondary: #16151D;
+  --dash-accent: #A78BFA;
+  --dash-on-accent: #16151D;
+  --dash-background: #121216;
+  --dash-surface: #1B1A22;
+  --dash-elevated: #252330;
+  --dash-foreground: #F4F3F8;
+  --dash-muted: #A29FB3;
+  --dash-border: #2E2C3B;
+  --dash-control: #807C92;
+  --dash-focus: #A78BFA;
   --dash-success-bg: #203E2C;
   --dash-success-fg: #9CE5B3;
   --dash-info-bg: #193647;
@@ -64,7 +70,42 @@
   --dash-error-fg: #FFB4B8;
 }
 
+/* System first paint before hydration. Explicit workspace resolution takes precedence. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-dash-theme]) {
+    color-scheme: dark;
+    --dash-brand-text: #C4B5FD;
+    --dash-brand-soft: #2D2246;
+    --dash-primary: #7C3AED;
+    --dash-on-primary: #FFFFFF;
+    --dash-secondary: #C4B5FD;
+    --dash-on-secondary: #16151D;
+    --dash-accent: #A78BFA;
+    --dash-on-accent: #16151D;
+    --dash-background: #121216;
+    --dash-surface: #1B1A22;
+    --dash-elevated: #252330;
+    --dash-foreground: #F4F3F8;
+    --dash-muted: #A29FB3;
+    --dash-border: #2E2C3B;
+    --dash-control: #807C92;
+    --dash-focus: #A78BFA;
+    --dash-success-bg: #203E2C;
+    --dash-success-fg: #9CE5B3;
+    --dash-info-bg: #193647;
+    --dash-info-fg: #98D8F7;
+    --dash-warning-bg: #392E17;
+    --dash-warning-fg: #F3D37A;
+    --dash-error-bg: #48252A;
+    --dash-error-fg: #FFB4B8;
+  }
+}
+
+:root[data-dash-theme="light"] { color-scheme: light; }
+
 @theme inline {
+  --color-dash-brand-text: var(--dash-brand-text);
+  --color-dash-brand-soft: var(--dash-brand-soft);
   --color-background: var(--dash-background);
   --color-foreground: var(--dash-foreground);
   --color-dash-primary: var(--dash-primary);
@@ -101,7 +142,7 @@ body {
   font-family: var(--font-sans);
 }
 
-/* A neutral gap keeps the blue focus indicator distinct from filled controls. */
+/* A neutral gap keeps the focus indicator distinct from filled controls. */
 .dash-focus:focus-visible {
   outline: 2px solid var(--dash-focus);
   outline-offset: 2px;

@@ -1,5 +1,5 @@
 import { GoogleSignInButton } from "@/components/auth/google-sign-in-button";
-import { ThemeToggle } from "@/components/ui/theme-toggle";
+import { BrandMarks } from "@/components/brand-marks";
 
 export const dynamic = "force-dynamic";
 const errors: Record<string, string> = {
@@ -14,16 +14,21 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const message = error ? errors[error] : undefined;
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background p-4 text-foreground">
-      <div className="w-full max-w-md space-y-5">
-        <div className="flex justify-end"><ThemeToggle /></div>
-        <section className="rounded-xl border border-dash-border bg-dash-surface p-6 sm:p-8">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-dash-primary">HNU DASH</h1>
-            <span aria-hidden="true" className="my-2 block h-1 w-6 rounded bg-dash-accent"/>
-            <p className="text-sm text-dash-muted">Holy Name University</p>
+    <main className="flex min-h-screen items-center justify-center bg-background p-4 text-foreground sm:p-8">
+      <div className="grid w-full max-w-4xl overflow-hidden rounded-xl border border-dash-border bg-dash-surface md:grid-cols-2">
+        <section aria-label="HNU DASH identity" className="flex flex-col justify-between gap-8 border-b border-dash-border bg-dash-brand-soft p-6 md:border-b-0 md:border-r md:p-10">
+          <div className="space-y-4">
+            <BrandMarks />
+            <div>
+              <h1 className="text-3xl font-bold tracking-tight text-dash-brand-text sm:text-4xl">HNU DASH</h1>
+              <p className="mt-2 text-sm text-foreground">Holy Name University</p>
+            </div>
+            <p className="max-w-xs text-sm leading-6 text-foreground">A workspace for event attendance management and reconciliation.</p>
           </div>
-          <h2 className="mt-8 text-xl font-semibold">Sign in to HNU DASH</h2>
+          <p className="text-xs leading-5 text-foreground">Synthetic evaluation only. Not approved for institutional attendance.</p>
+        </section>
+        <section className="flex flex-col justify-center p-6 sm:p-8 md:p-10">
+          <h2 className="text-2xl font-semibold tracking-tight">Sign in to HNU DASH</h2>
           <p className="mt-2 mb-6 text-sm leading-6 text-dash-muted">
             Use your verified institutional Google Workspace account to continue.
           </p>

@@ -9,7 +9,8 @@ const destinations = [
 export function WorkspaceView() {
   return (
     <div id="dashboard" className="mx-auto max-w-6xl space-y-6">
-      <section>
+      <section className="rounded-xl border border-dash-border border-l-4 border-l-dash-primary bg-dash-surface p-5 sm:p-8">
+        <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-dash-brand-text">Attendance management</p>
         <h2 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Your workspace</h2>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-dash-muted">Choose where to start. Available actions depend on your organization and verified permissions.</p>
       </section>

@@ -9,7 +9,9 @@
 import React, {
   createContext,
   useContext,
-  useEffect,
+  useCallback,
+  useLayoutEffect,
+  useState,
   useSyncExternalStore,
 } from 'react';
 
@@ -19,7 +21,8 @@ export type ResolvedTheme = 'light' | 'dark';
 interface ThemeContextValue {
   theme: Theme;
   resolvedTheme: ResolvedTheme;
-  setTheme: (theme: Theme) => void;
+  setTheme: (theme: Theme) => boolean;
+  registerWorkspace: () => () => void;
 }
 
 const THEME_STORAGE_KEY = 'hnu-dash-theme';
@@ -72,7 +75,12 @@ function getServerMediaSnapshot(): boolean {
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const theme = useSyncExternalStore(
+  const [workspaces, setWorkspaces] = useState(0);
+  const registerWorkspace = useCallback(() => {
+    setWorkspaces(count => count + 1);
+    return () => setWorkspaces(count => count - 1);
+  }, []);
+  const savedTheme = useSyncExternalStore(
     subscribeStorage,
     getStoredThemeSnapshot,
     getServerThemeSnapshot
@@ -84,31 +92,37 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     getServerMediaSnapshot
   );
 
+  // Only a server-verified workspace mount makes a browser preference effective.
+  // This is presentation state, never an authorization or session signal.
+  const theme: Theme = workspaces > 0 ? savedTheme : 'system';
   const resolvedTheme: ResolvedTheme =
     theme === 'system' ? (systemPrefersDark ? 'dark' : 'light') : theme;
 
   // Synchronize documentElement class with resolvedTheme
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
-    if (resolvedTheme === 'dark') {
-      root.classList.add('dark');
-    } else {
+    root.classList.toggle('dark', resolvedTheme === 'dark');
+    root.dataset.dashTheme = resolvedTheme;
+    return () => {
       root.classList.remove('dark');
-    }
+      delete root.dataset.dashTheme;
+    };
   }, [resolvedTheme]);
 
-  const setTheme = (newTheme: Theme) => {
+  const setTheme = (newTheme: Theme): boolean => {
+    if (workspaces === 0) return false;
     try {
       localStorage.setItem(THEME_STORAGE_KEY, newTheme);
       // Dispatch a synthetic storage event for immediate local subscriber update
       window.dispatchEvent(new Event('storage'));
+      return true;
     } catch {
-      // Ignore storage write errors
+      return false;
     }
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme }}>
+    <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme, registerWorkspace }}>
       {children}
     </ThemeContext.Provider>
   );
@@ -120,4 +134,12 @@ export function useTheme(): ThemeContextValue {
     throw new Error('useTheme must be used within a ThemeProvider');
   }
   return context;
+}
+
+/** Register only the mounted verified AppShell; leaving it restores System. */
+export function useWorkspaceAppearance(active: boolean) {
+  const { registerWorkspace } = useTheme();
+  useLayoutEffect(() => {
+    if (active) return registerWorkspace();
+  }, [active, registerWorkspace]);
 }

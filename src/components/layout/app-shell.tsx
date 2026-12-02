@@ -4,8 +4,10 @@ import React from 'react';
 import { Sidebar } from './sidebar';
 import { Header } from './header';
 import { WorkspaceView } from './workspace-view';
+import { useWorkspaceAppearance } from '@/context/theme-context';
 
-export function AppShell({ userEmail, activePath = "/", children }: { userEmail?: string; activePath?: "/" | "/organizations" | "/events"; children?: React.ReactNode } = {}) {
+export function AppShell({ userEmail, activePath = "/", children }: { userEmail?: string; activePath?: "/" | "/organizations" | "/events" | "/settings"; children?: React.ReactNode } = {}) {
+  useWorkspaceAppearance(userEmail !== undefined);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
   const drawerRef = React.useRef<HTMLDivElement>(null);
 
@@ -91,7 +93,7 @@ export function AppShell({ userEmail, activePath = "/", children }: { userEmail?
 
       {/* Main content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <Header onMenuClick={() => setIsMobileMenuOpen(true)} isMenuOpen={isMobileMenuOpen} userEmail={userEmail} />
+        <Header onMenuClick={() => setIsMobileMenuOpen(true)} isMenuOpen={isMobileMenuOpen} userEmail={userEmail} isSettings={activePath === '/settings'} />
         <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
           {children ?? <WorkspaceView />}
         </main>

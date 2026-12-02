@@ -1,22 +1,24 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// Approved v0.1 contract; this checks source, not rendered contrast.
+// Revised foundation palette; source values, not rendered contrast.
 const approved = {
-  "primary": ["#156438", "#7CD8A1"],
-  "on-primary": ["#FFFFFF", "#10291C"],
-  "secondary": ["#0D6490", "#78C8F0"],
-  "on-secondary": ["#FFFFFF", "#10222D"],
-  "accent": ["#F4D64D", "#E8CD65"],
-  "on-accent": ["#332900", "#332900"],
-  "background": ["#F5F7F5", "#131A16"],
-  "surface": ["#FFFFFF", "#1B241E"],
-  "elevated": ["#EAF0EB", "#253129"],
-  "foreground": ["#19241E", "#E7EEE9"],
-  "muted": ["#52635A", "#AABAB0"],
-  "border": ["#D5DED7", "#35453A"],
-  "control": ["#78877E", "#75877B"],
-  "focus": ["#0D6490", "#78C8F0"],
+  "brand-text": ["#6D28D9", "#C4B5FD"],
+  "brand-soft": ["#EDE9FE", "#2D2246"],
+  "primary": ["#6D28D9", "#7C3AED"],
+  "on-primary": ["#FFFFFF", "#FFFFFF"],
+  "secondary": ["#5B21B6", "#C4B5FD"],
+  "on-secondary": ["#FFFFFF", "#16151D"],
+  "accent": ["#8B5CF6", "#A78BFA"],
+  "on-accent": ["#000000", "#16151D"],
+  "background": ["#FAFAFC", "#121216"],
+  "surface": ["#FFFFFF", "#1B1A22"],
+  "elevated": ["#F3F2F8", "#252330"],
+  "foreground": ["#16151D", "#F4F3F8"],
+  "muted": ["#5B586B", "#A29FB3"],
+  "border": ["#E4E2EE", "#2E2C3B"],
+  "control": ["#787587", "#807C92"],
+  "focus": ["#6D28D9", "#A78BFA"],
   "success-bg": ["#E6F3E9", "#203E2C"],
   "success-fg": ["#14633A", "#9CE5B3"],
   "info-bg": ["#E6F4FB", "#193647"],
@@ -39,7 +41,14 @@ function contrast(a: string, b: string) {
   return (values[0] + 0.05) / (values[1] + 0.05);
 }
 
-describe("approved foundation palette", () => {
+describe("revised foundation palette", () => {
+  it("uses identical dark tokens before hydration when the system is dark", () => {
+    const fallback = css.match(/:root:not\(\[data-dash-theme\]\)\s*\{([^}]+)\}/)?.[1];
+    expect(fallback).toBeDefined();
+    for (const [name, pair] of Object.entries(approved)) {
+      expect(fallback).toContain("--dash-" + name + ": " + pair[1] + ";");
+    }
+  });
   it.each([0, 1] as const)("retains exact semantic tokens in mode %s", mode => {
     expect(blocks[mode]).toBeDefined();
     for (const [name, pair] of Object.entries(approved)) {
@@ -49,13 +58,13 @@ describe("approved foundation palette", () => {
   it.each([0, 1] as const)("checks approved text and neutral-surface control contrast in mode %s", mode => {
     const color = (name: keyof typeof approved) => approved[name][mode];
     for (const surface of ["background", "surface", "elevated"] as const) {
-      for (const foreground of ["foreground", "muted", "primary", "secondary"] as const) {
+      for (const foreground of ["foreground", "muted", "brand-text", "secondary"] as const) {
         expect(contrast(color(foreground), color(surface))).toBeGreaterThanOrEqual(4.5);
       }
       expect(contrast(color("control"), color(surface))).toBeGreaterThanOrEqual(3);
       expect(contrast(color("focus"), color(surface))).toBeGreaterThanOrEqual(3);
     }
-    for (const [a, b] of [["primary", "on-primary"], ["secondary", "on-secondary"], ["accent", "on-accent"],
+    for (const [a, b] of [["primary", "on-primary"], ["secondary", "on-secondary"], ["accent", "on-accent"], ["brand-soft", "brand-text"],
       ["success-bg", "success-fg"], ["info-bg", "info-fg"], ["warning-bg", "warning-fg"], ["error-bg", "error-fg"]] as const) {
       expect(contrast(color(a), color(b))).toBeGreaterThanOrEqual(4.5);
     }

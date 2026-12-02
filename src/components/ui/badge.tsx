@@ -10,7 +10,7 @@ export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
 export function Badge({ className, variant = 'default', size = 'sm', dot = false, children, ...props }: BadgeProps) {
   const variants = {
     default: 'bg-dash-elevated text-dash-muted border-dash-border',
-    primary: 'bg-dash-elevated text-dash-primary border-dash-border',
+    primary: 'bg-dash-brand-soft text-dash-brand-text border-dash-border',
     success: 'bg-dash-success-bg text-dash-success-fg border-dash-border',
     info: 'bg-dash-info-bg text-dash-info-fg border-dash-border',
     warning: 'bg-dash-warning-bg text-dash-warning-fg border-dash-border',

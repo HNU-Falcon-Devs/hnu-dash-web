@@ -10,7 +10,7 @@ describe("login page", () => {
     expect(screen.getByRole("heading", { level: 1, name: "HNU DASH" })).toBeInTheDocument();
     expect(screen.queryByText("H", { exact: true })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Continue with Google" })).toBeInTheDocument();
-    expect(screen.getByRole("radiogroup", { name: "Theme selection" })).toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup", { name: "Theme selection" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
   });
 
