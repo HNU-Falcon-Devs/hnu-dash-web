@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Providers } from "@/components/providers";
 import { getAuthState } from "@/lib/auth";
@@ -19,10 +19,16 @@ describe("protected home page", () => {
     });
     render(<Providers>{await Home()}</Providers>);
     expect(screen.getByRole("heading", { level: 1, name: "HNU DASH" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "Your workspace" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Attendance workspace" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
-    expect(screen.getByText(/Synthetic evaluation only/)).toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getByText(/Synthetic evaluation only/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Synthetic evaluation only/)).toHaveLength(1);
+    const events = screen.getByRole("link", { name: "Open events" });
+    const organizations = screen.getByRole("link", { name: "Open organizations" });
+    expect(events.compareDocumentPosition(organizations) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(events).toHaveClass("bg-dash-primary");
+    expect(organizations).not.toHaveClass("bg-dash-primary");
     expect(screen.queryByRole("link", { name: "Attendance" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open organizations" })).toHaveAttribute("href", "/organizations");
     expect(screen.getByRole("link", { name: "Open events" })).toHaveAttribute("href", "/events");

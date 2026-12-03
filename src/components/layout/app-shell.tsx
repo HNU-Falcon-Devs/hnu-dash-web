@@ -70,7 +70,7 @@ export function AppShell({ userEmail, activePath = "/", children }: { userEmail?
     <div className="flex min-h-screen bg-background font-sans text-foreground antialiased">
       <a href="#main-content" className="dash-focus sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-dash-surface focus:p-3 focus:text-dash-secondary">Skip to main content</a>
       {/* Desktop navigation */}
-      <Sidebar className="hidden lg:flex" activePath={activePath} />
+      <Sidebar className="hidden lg:flex" activePath={activePath} showEvaluationNotice={children != null} />
 
       {/* Mobile navigation drawer */}
       {isMobileMenuOpen && (
@@ -83,6 +83,7 @@ export function AppShell({ userEmail, activePath = "/", children }: { userEmail?
           <div ref={drawerRef} tabIndex={-1} className="relative z-10 h-dvh w-60 max-w-[85vw] overflow-y-auto bg-dash-surface shadow-xl">
             <Sidebar
               activePath={activePath}
+              showEvaluationNotice={children != null}
               showCloseButton
               onClose={() => setIsMobileMenuOpen(false)}
               onItemClick={() => setIsMobileMenuOpen(false)}

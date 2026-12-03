@@ -4,7 +4,7 @@ import { cn } from '@/utils/cn';
 import Link from 'next/link';
 import { BrandMarks } from '@/components/brand-marks';
 
-export interface SidebarProps { className?: string; onItemClick?: () => void; onClose?: () => void; showCloseButton?: boolean; activePath?: '/' | '/organizations' | '/events' | '/settings' }
+export interface SidebarProps { className?: string; onItemClick?: () => void; onClose?: () => void; showCloseButton?: boolean; showEvaluationNotice?: boolean; activePath?: '/' | '/organizations' | '/events' | '/settings' }
 
 const navigation = [
   { label: 'Home', href: '/' },
@@ -12,7 +12,7 @@ const navigation = [
   { label: 'Organizations', href: '/organizations' },
 ] as const;
 
-export function Sidebar({ className, onItemClick, onClose, showCloseButton = false, activePath = '/' }: SidebarProps = {}) {
+export function Sidebar({ className, onItemClick, onClose, showCloseButton = false, showEvaluationNotice = true, activePath = '/' }: SidebarProps = {}) {
   return (
     <aside className={cn('sticky top-0 flex h-dvh w-60 max-w-full shrink-0 flex-col overflow-y-auto border-r border-dash-border bg-dash-surface', className)}>
       <div className="flex items-center justify-between border-b border-dash-border p-5">
@@ -30,7 +30,7 @@ export function Sidebar({ className, onItemClick, onClose, showCloseButton = fal
           </Link>;
         })}
       </nav>
-      <p className="border-t border-dash-border p-5 text-xs leading-5 text-dash-muted">Synthetic evaluation only. Not approved for institutional attendance.</p>
+      {showEvaluationNotice && <p className="border-t border-dash-border p-5 text-xs leading-5 text-dash-muted">Synthetic evaluation only. Not approved for institutional attendance.</p>}
     </aside>
   );
 }

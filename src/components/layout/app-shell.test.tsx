@@ -15,6 +15,11 @@ describe('mobile navigation drawer', () => {
     expect(screen.getByRole('main')).toHaveAttribute('id', 'main-content');
   });
 
+  it('retains the evaluation notice for non-Home content', () => {
+    render(<Providers><AppShell activePath="/events"><h2>Events</h2></AppShell></Providers>);
+    expect(screen.getByText(/Synthetic evaluation only/)).toBeInTheDocument();
+  });
+
   it('focuses the drawer, closes with Escape, and restores focus to the opener', () => {
     render(<Providers><AppShell /></Providers>);
     const opener = screen.getByRole('button', { name: 'Open navigation menu' });
