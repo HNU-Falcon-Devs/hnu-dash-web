@@ -1,12 +1,10 @@
 import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Providers } from "@/components/providers";
-import { getAuthState } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { getVerifiedSession, sameVerifiedSession, type VerifiedSession } from "@/lib/auth";
 import OrganizationDetailsPage from "./page";
 
-vi.mock("@/lib/auth", () => ({ getAuthState: vi.fn() }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/auth", () => ({ getVerifiedSession: vi.fn(), sameVerifiedSession: vi.fn() }));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((to: string) => { throw new Error(`Redirect to ${to}`); }),
   notFound: vi.fn(() => { throw new Error("Not found"); }),
@@ -15,6 +13,7 @@ vi.mock("next/navigation", () => ({
 
 const ORG = "11111111-1111-4111-8111-111111111111";
 const USER = "22222222-2222-4222-8222-222222222222";
+const ACTOR = "44444444-4444-4444-8444-444444444444";
 const orgMaybeSingle = vi.fn();
 const orgEq = vi.fn(() => ({ maybeSingle: orgMaybeSingle }));
 const orgSelect = vi.fn(() => ({ eq: orgEq }));
@@ -27,8 +26,8 @@ const rpc = vi.fn();
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(getAuthState).mockResolvedValue({ status: "authenticated", email: "staff@hnu.edu.ph" });
-  vi.mocked(createClient).mockResolvedValue({ from, rpc } as unknown as Awaited<ReturnType<typeof createClient>>);
+  vi.mocked(getVerifiedSession).mockResolvedValue({ status: "authenticated", actor: ACTOR, email: "staff@hnu.edu.ph", client: { from, rpc } } as unknown as VerifiedSession);
+  vi.mocked(sameVerifiedSession).mockResolvedValue(true);
   orgMaybeSingle.mockResolvedValue({
     data: { id: ORG, name: "College Organization", slug: "college-org", active: true },
     error: null,
@@ -110,7 +109,7 @@ describe("organization details and RLS-scoped members", () => {
 
   it("returns 404 for malformed organization IDs without a database request", async () => {
     await expect(OrganizationDetailsPage({ params: Promise.resolve({ id: "not-a-uuid" }) })).rejects.toThrow("Not found");
-    expect(createClient).not.toHaveBeenCalled();
+    expect(from).not.toHaveBeenCalled();
   });
 
   it("shows a safe error if the organization query fails", async () => {
@@ -122,17 +121,53 @@ describe("organization details and RLS-scoped members", () => {
   });
 
   it("redirects signed-out and denied users before any Supabase membership query", async () => {
-    vi.mocked(getAuthState).mockResolvedValueOnce({ status: "signed-out" });
+    vi.mocked(getVerifiedSession).mockResolvedValueOnce({ status: "signed-out" });
     await expect(OrganizationDetailsPage({ params: Promise.resolve({ id: ORG }) })).rejects.toThrow("Redirect to /login");
-    vi.mocked(getAuthState).mockResolvedValueOnce({ status: "denied" });
+    vi.mocked(getVerifiedSession).mockResolvedValueOnce({ status: "denied" });
     await expect(OrganizationDetailsPage({ params: Promise.resolve({ id: ORG }) })).rejects.toThrow("Redirect to /login?error=access_denied");
-    expect(createClient).not.toHaveBeenCalled();
+    expect(from).not.toHaveBeenCalled();
   });
 
   it("fails closed when HNU identity verification is unavailable", async () => {
-    vi.mocked(getAuthState).mockResolvedValue({ status: "error" });
+    vi.mocked(getVerifiedSession).mockResolvedValue({ status: "error" });
     await renderPage();
     expect(screen.getByRole("alert")).toHaveTextContent("Organization details are unavailable");
-    expect(createClient).not.toHaveBeenCalled();
+    expect(from).not.toHaveBeenCalled();
+  });
+});
+
+describe("delegated organization controls", () => {
+  const own = { organization_id: ORG, user_id: ACTOR, role: "leader", active: true, revision: "7" };
+  const staff = { organization_id: ORG, user_id: USER, role: "staff", active: false, revision: "2" };
+  it("shows Head-only Staff controls; never edits own or another Head membership", async () => {
+    const other = "55555555-5555-4555-8555-555555555555";
+    memberOrder.mockResolvedValue({ data: [own, staff, {...own,user_id:other}], error: null });
+    await renderPage();
+    expect(screen.getByRole("heading",{name:"Assign officer"})).toBeInTheDocument();
+    expect(screen.queryByLabelText("Role")).not.toBeInTheDocument();
+    expect(screen.getByRole("form",{name:"Edit membership "+USER})).toBeInTheDocument();
+    expect(screen.queryByRole("form",{name:"Edit membership "+ACTOR})).not.toBeInTheDocument();
+    expect(screen.queryByRole("form",{name:"Edit membership "+other})).not.toBeInTheDocument();
+  });
+  it.each([{...own,active:false},{...own,role:"staff"},{...own,revision:7},{...own,organization_id:USER}])(
+    "does not infer Head authority from an invalid or foreign row", async row => {
+      memberOrder.mockResolvedValue({data:[row,staff],error:null});
+      await renderPage();
+      expect(screen.queryByRole("form",{name:"Assign organization member"})).not.toBeInTheDocument();
+      expect(screen.queryByRole("form",{name:"Edit membership "+USER})).not.toBeInTheDocument();
+    });
+  it("denies Head controls in inactive organization", async () => {
+    orgMaybeSingle.mockResolvedValue({data:{id:ORG,name:"College Organization",slug:"college-org",active:false},error:null});
+    memberOrder.mockResolvedValue({data:[own,staff],error:null});
+    await renderPage();
+    expect(screen.queryByRole("form",{name:"Assign organization member"})).not.toBeInTheDocument();
+  });
+  it("does not publish scoped data after verified account changes", async () => {
+    memberOrder.mockResolvedValue({data:[own,staff],error:null});
+    vi.mocked(sameVerifiedSession).mockResolvedValue(false);
+    await renderPage();
+    expect(screen.getByRole("alert")).toHaveTextContent("Organization details are unavailable");
+    expect(screen.queryByText(USER)).not.toBeInTheDocument();
+    expect(screen.queryByRole("form",{name:"Assign organization member"})).not.toBeInTheDocument();
   });
 });
