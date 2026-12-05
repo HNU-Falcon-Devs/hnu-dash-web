@@ -171,3 +171,14 @@ describe("delegated organization controls", () => {
     expect(screen.queryByRole("form",{name:"Assign organization member"})).not.toBeInTheDocument();
   });
 });
+
+it("preserves canonical UUID lookup for mixed-case organization URLs", async () => {
+  const canonical = "abcdefab-1111-4111-8111-111111111111";
+  orgMaybeSingle.mockResolvedValue({data:{id:canonical,name:"College Organization",slug:"college-org",active:true},error:null});
+  memberOrder.mockResolvedValue({data:[],error:null});
+  rpc.mockResolvedValue({data:true,error:null});
+  await renderPage(canonical.toUpperCase());
+  expect(orgEq).toHaveBeenCalledWith("id",canonical);
+  expect(memberEq).toHaveBeenCalledWith("organization_id",canonical);
+  expect(screen.getByRole("form",{name:"Assign organization member"})).toBeInTheDocument();
+});

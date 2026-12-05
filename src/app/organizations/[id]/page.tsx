@@ -24,8 +24,9 @@ export default async function OrganizationDetailsPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = await params;
-  if (!isUuid(id)) notFound();
+  const { id: rawId } = await params;
+  if (!isUuid(rawId)) notFound();
+  const id = rawId.toLowerCase();
 
   const auth = await getVerifiedSession();
   if (auth.status === "signed-out") redirect("/login");

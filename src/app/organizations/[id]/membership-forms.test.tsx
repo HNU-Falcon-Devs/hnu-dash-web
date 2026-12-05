@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AssignMembershipForm, MembershipEditor } from "./membership-forms";
 import { assignMembership, prepareMembership, updateMembership } from "./actions";
-import { type Intent, type PrepareResult } from "./membership-contract";
+import { type Intent, type PrepareResult, type Outcome, type AssignmentStatus, type UpdateStatus } from "./membership-contract";
 
 vi.mock("./actions", () => ({ assignMembership: vi.fn(), prepareMembership: vi.fn(), updateMembership: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -133,4 +133,33 @@ describe("delegated Staff forms", () => {
     expect(screen.getByText(/reconcile it with an authorized operator/)).toBeInTheDocument();
     expect(assignMembership).toHaveBeenCalledOnce();
   });
+});
+
+it("does not publish an in-flight assignment receipt into a different actor scope", async () => {
+  let finish!: (v:Outcome<AssignmentStatus>)=>void;
+  vi.mocked(prepareMembership).mockResolvedValue({status:"intent_issued",intent:headIntent});
+  vi.mocked(assignMembership).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  const view=render(<AssignMembershipForm authority={head} organizationId={org} organizationName="Synthetic Organization" />);
+  fireEvent.change(screen.getByLabelText("HNU email address"),{target:{value:"test@hnu.edu.ph"}});
+  click("Review assignment");confirm();
+  await waitFor(()=>expect(assignMembership).toHaveBeenCalledOnce());
+  view.rerender(<AssignMembershipForm authority={{...head,actorId:user}} organizationId={org} organizationName="Synthetic Organization" />);
+  await act(async()=>finish({status:"assigned",replayed:false,retryAfter:null}));
+  expect(screen.queryByText("Backend confirmed the membership assignment.")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("HNU email address")).toHaveValue("");
+  expect(assignMembership).toHaveBeenCalledOnce();
+});
+
+it("does not publish a pending update after switching organization or actor", async () => {
+  let finish!: (v:Outcome<UpdateStatus>)=>void;
+  vi.mocked(updateMembership).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  const view=render(<MembershipEditor authority={head} organizationId={org} userId={user} role="staff" active revision="2" />);
+  fireEvent.change(screen.getByLabelText("Status"),{target:{value:"false"}});
+  click("Review changes");click("Confirm changes");
+  await waitFor(()=>expect(updateMembership).toHaveBeenCalledOnce());
+  view.rerender(<MembershipEditor authority={authority} organizationId={user} userId={org} role="staff" active revision="1" />);
+  await act(async()=>finish({status:"updated",replayed:false,retryAfter:null}));
+  expect(screen.queryByText("Backend confirmed the membership update.")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Status")).toHaveValue("true");
+  expect(updateMembership).toHaveBeenCalledOnce();
 });

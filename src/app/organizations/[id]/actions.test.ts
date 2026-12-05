@@ -179,3 +179,11 @@ describe("A1b delegated Head authority", () => {
     expect(updateOutcome(envelope("membership_unavailable",null,true),headChange).status).toBe("unknown");
   });
 });
+
+it("discards administrator results after the verified account changes without fallback", async () => {
+  response(envelope("assigned",snapshot));
+  vi.mocked(sameVerifiedSession).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  expect(await assignMembership(intent)).toEqual({status:"unknown"});
+  expect(rpc.mock.calls.filter(([name])=>name==="assign_verified_org_member")).toHaveLength(1);
+  expect(rpc).not.toHaveBeenCalledWith("assign_head_staff",expect.anything());
+});

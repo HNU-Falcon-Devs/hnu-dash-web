@@ -13,18 +13,19 @@ type Session = Extract<Awaited<ReturnType<typeof getVerifiedSession>>, { status:
 async function currentAuthority(session: Session, org: string, authority: Authority) {
   if (session.actor !== authority.actorId) return false;
   const { client } = session;
+  const organizationId = org.toLowerCase();
   const admin = await client.rpc("is_platform_admin");
   if (admin.error || typeof admin.data !== "boolean") return false;
   if (authority.mode === "admin") return admin.data === true && await sameVerifiedSession(session);
   // An admin uses only the existing admin workflow, never switches a Head intent to v1.
   if (admin.data) return false;
   const [organization, membership] = await Promise.all([
-    client.from("organizations").select("id,active").eq("id", org).maybeSingle(),
+    client.from("organizations").select("id,active").eq("id", organizationId).maybeSingle(),
     client.from("organization_memberships").select("organization_id,user_id,role,active,revision::text")
-      .eq("organization_id", org).eq("user_id", session.actor).maybeSingle(),
+      .eq("organization_id", organizationId).eq("user_id", session.actor).maybeSingle(),
   ]);
-  return !organization.error && organization.data?.id === org && organization.data.active === true &&
-    !membership.error && membership.data?.organization_id === org && membership.data.user_id === session.actor &&
+  return !organization.error && organization.data?.id === organizationId && organization.data.active === true &&
+    !membership.error && membership.data?.organization_id === organizationId && membership.data.user_id === session.actor &&
     membership.data.role === "leader" && membership.data.active === true &&
     membership.data.revision === authority.headRevision && await sameVerifiedSession(session);
 }
