@@ -2,15 +2,15 @@
 
 import { sameTime, validContext, type FixtureContext, type Row } from "./contract";
 import { organizerContext } from "./entry-contract";
-import { managedEntry } from "./entry-server";
+import { managedEntry, sameEntryIdentity } from "./entry-server";
 import { scopedOrganizerArgs } from "./organizer-rpc-contract";
 
 async function verifiedOrganizer(expected:FixtureContext) {
   if(!validContext(expected)) return null;
-  const scope=await managedEntry(expected.organization_id,expected.event_id,expected.actor_id);
+  const scope=await managedEntry(expected.organization_id,expected.event_id,expected.actor_id,expected.obligation_version===2?2:1);
   if(!scope) return null;
   const actual=organizerContext(scope.detail);
-  if(!actual||actual.role!==expected.role||actual.title!==expected.title||
+  if(!actual||actual.obligation_version!==expected.obligation_version||actual.role!==expected.role||actual.title!==expected.title||
     !sameTime(actual.starts_at,expected.starts_at)||!sameTime(actual.ends_at,expected.ends_at)||
     (expected.closed_at!==null&&!sameTime(expected.closed_at,actual.closed_at))||
     actual.checkpoints.length!==expected.checkpoints.length||
@@ -19,7 +19,7 @@ async function verifiedOrganizer(expected:FixtureContext) {
       return p.checkpoint_id===q.checkpoint_id&&p.label===q.label&&p.direction===q.direction&&
         p.sort_order===q.sort_order&&sameTime(p.opens_at,q.opens_at)&&sameTime(p.closes_at,q.closes_at);
     })) return null;
-  return {client:scope.client,actual};
+  return {...scope,actual};
 }
 export async function registeredOrganizerContext(expected:FixtureContext):Promise<FixtureContext|null> {
   try { return (await verifiedOrganizer(expected))?.actual??null; }
@@ -30,11 +30,13 @@ export async function registeredOrganizerRpc(expected:FixtureContext,name:string
     const scoped=await verifiedOrganizer(expected);
     if(!scoped) return {data:null,error:{code:"42501"}};
     const input=scopedOrganizerArgs(name,args,scoped.actual.event_id);
-    if(!input||name==="extend_event_sync_deadline_v2"&&scoped.actual.role==="admin")
+    if(!input||expected.obligation_version===2&&["get_event_checkpoint_coverage_v2","get_event_finalized_results_v2","finalize_event_v2"].includes(name)||name==="extend_event_sync_deadline_v2"&&scoped.actual.role==="admin")
       return {data:null,error:{code:"42501"}};
     // All lifecycle authorization, current readiness, write parameters and
     // transaction semantics remain independently enforced by Backend RPCs.
+    if(!await sameEntryIdentity(scoped))return {data:null,error:{code:"42501"}};
     const result=await scoped.client.rpc(name,input);
+    if(!await sameEntryIdentity(scoped))return {data:null,error:{code:"UNCONFIRMED"}};
     return {data:result.data,error:result.error?{code:result.error.code}:null};
   } catch { return {data:null,error:{code:"UNCONFIRMED"}}; }
 }

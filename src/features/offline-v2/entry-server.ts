@@ -1,7 +1,9 @@
 // Cookie-backed consumer only. No service role, privileged fixture or direct v2 table read.
 import { createClient } from "@/lib/supabase/server";
 import { uuid, parsePreparation, parsePage, compareTime, compareText } from "./contract";
-import { parseManaged, parseManagedList, parseRoster, ENTRY_PAGE_SIZE, type ManagedEvent } from "./entry-contract";
+import { parseManaged, parseManagedList, parseRoster, ENTRY_PAGE_SIZE, type ManagedBase } from "./entry-contract";
+import { parseObligationEvent, parseObligationList, parseObligationRoster, parsePopulation, parsePreview, parseDiagnostics, previewToken,
+  isObligationEvent, type EntryEvent } from "./obligation-contract";
 
 export async function entryIdentity() {
   const client = await createClient();
@@ -10,49 +12,94 @@ export async function entryIdentity() {
   if (user.error || !uuid(actor)) return null;
   const verified = await client.rpc("hnu_verified_user");
   if (verified.error || verified.data !== true) return null;
-  return { client, actor };
+  return { client, actor, email:user.data.user?.email };
+}
+type EntryIdentity = NonNullable<Awaited<ReturnType<typeof entryIdentity>>>;
+export async function sameEntryIdentity(auth: EntryIdentity) {
+  try {
+    const user=await auth.client.auth.getUser();
+    if(user.error||user.data.user?.id!==auth.actor||user.data.user?.email!==auth.email) return false;
+    const verified=await auth.client.rpc("hnu_verified_user");
+    return !verified.error&&verified.data===true;
+  } catch { return false; }
+}
+export const validEntryOffset=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=2147483647&&n%ENTRY_PAGE_SIZE===0;
+export async function scopedPopulation(auth:EntryIdentity,org:string) {
+  try {
+    if(!uuid(org)) return null;
+    const result=await auth.client.rpc("get_organization_population_v2",{p_organization_id:org});
+    const population=result.error?null:parsePopulation(result.data,org);
+    return population!==null&&await sameEntryIdentity(auth)?population:null;
+  } catch {return null;}
+}
+export async function obligationList(org:string,offset:number) {
+  try {
+    if(!uuid(org)||!validEntryOffset(offset)) return null;
+    const auth=await entryIdentity();if(!auth) return null;
+    const result=await auth.client.rpc("list_managed_events_obligations_v2",{p_organization_id:org,p_limit:ENTRY_PAGE_SIZE,p_offset:offset});
+    const list=result.error?null:parseObligationList(result.data,org,offset);
+    if(!list||!await sameEntryIdentity(auth)) return null;
+    const population=await scopedPopulation(auth,org);
+    return await sameEntryIdentity(auth)?{...list,actor:auth.actor,email:auth.email,population}:null;
+  } catch {return null;}
 }
 export async function entryList(org: string, offset: number) {
   try {
-    if (!uuid(org)) return null;
+    if (!uuid(org)||!validEntryOffset(offset)) return null;
     const auth = await entryIdentity();
     if (!auth) return null;
     const result = await auth.client.rpc("list_managed_events_v2", {
       p_organization_id:org,p_limit:ENTRY_PAGE_SIZE,p_offset:offset,
     });
     const list = result.error ? null : parseManagedList(result.data,org,offset);
-    return list ? { ...list, actor:auth.actor } : null;
+    return list && await sameEntryIdentity(auth) ? { ...list, actor:auth.actor } : null;
   } catch { return null; }
 }
-export async function managedEntry(org: string, event: string, expectedActor?: string) {
+export async function managedEntry(org: string, event: string, expectedActor?: string, version:1|2=1, existing?:EntryIdentity) {
   try {
-    if (!uuid(org) || !uuid(event)) return null;
-    const auth = await entryIdentity();
+    if (!uuid(org) || !uuid(event) || (version!==1&&version!==2)) return null;
+    const auth = existing??await entryIdentity();
     if (!auth || (expectedActor !== undefined && auth.actor !== expectedActor)) return null;
-    const result = await auth.client.rpc("get_managed_event_v2",{p_event_id:event});
-    const detail = result.error ? null : parseManaged(result.data,org,event,auth.actor);
-    return detail ? { ...auth, detail } : null;
+    const result = await auth.client.rpc(version===2?"get_managed_event_obligations_v2":"get_managed_event_v2",{p_event_id:event});
+    const detail:EntryEvent|null = result.error ? null : version===2?parseObligationEvent(result.data,org,event,auth.actor):parseManaged(result.data,org,event,auth.actor);
+    return detail && await sameEntryIdentity(auth) ? { ...auth, detail } : null;
   } catch { return null; }
 }
 export async function entryRoster(context: NonNullable<Awaited<ReturnType<typeof managedEntry>>>, offset: number) {
   try {
-    const result = await context.client.rpc("get_event_roster_v2",{
+    if(!validEntryOffset(offset)) return null;
+    const result = await context.client.rpc(isObligationEvent(context.detail)?"get_event_roster_obligations_v2":"get_event_roster_v2",{
       p_event_id:context.detail.event_id,p_limit:ENTRY_PAGE_SIZE,p_offset:offset,
     });
-    return result.error ? null : parseRoster(result.data,context.detail,offset);
+    return result.error||!await sameEntryIdentity(context)?null:isObligationEvent(context.detail)?parseObligationRoster(result.data,context.detail,offset):parseRoster(result.data,context.detail,offset);
   } catch { return null; }
 }
 export async function entryStaff(context: NonNullable<Awaited<ReturnType<typeof managedEntry>>>, offset: number) {
   const { detail, client } = context;
   try {
+    if(!validEntryOffset(offset)) return null;
     const result = await client.rpc("get_event_offline_preparations_v2", {
       p_event_id: detail.event_id,p_limit:ENTRY_PAGE_SIZE,p_offset:offset,
     });
     const page = result.error ? null : parsePage(result.data,parsePreparation,r=>r.assignment_id,
       (a,b)=>compareTime(a.assigned_at,b.assigned_at)||compareText(a.assignment_id,b.assignment_id));
-    return page && page.length <= ENTRY_PAGE_SIZE ? page : null;
+    return page && page.length <= ENTRY_PAGE_SIZE && await sameEntryIdentity(context) ? page : null;
   } catch { return null; }
 }
-export function canFreeze(e: ManagedEvent) {
+export function canFreeze(e: ManagedBase) {
   return e.capabilities.can_freeze && e.checkpoints.length > 0;
+}
+
+export async function previewEntry(context:NonNullable<Awaited<ReturnType<typeof managedEntry>>>,offset:number,diagnosticOffset:number,token:string|null) {
+  try {
+    const {detail:d,client}=context;
+    if(!isObligationEvent(d)||!d.capabilities.can_edit||!validEntryOffset(offset)||!validEntryOffset(diagnosticOffset)||
+      (token!==null&&!previewToken(token))||((offset>0||diagnosticOffset>0)&&token===null)) return null;
+    const response=await client.rpc("preview_event_obligations_v2",{p_event_id:d.event_id,p_limit:ENTRY_PAGE_SIZE,p_offset:offset,p_expected_token:token});
+    const preview=response.error?null:parsePreview(response.data,d,offset,token);
+    if(!preview||!await sameEntryIdentity(context)) return null;
+    const diagnosticResponse=await client.rpc("get_event_unresolved_officers_v2",{p_event_id:d.event_id,p_expected_token:preview.preview_token,p_limit:ENTRY_PAGE_SIZE,p_offset:diagnosticOffset});
+    const diagnostics=diagnosticResponse.error?null:parseDiagnostics(diagnosticResponse.data,d.event_id,preview.preview_token,preview.unresolved_officer_count,diagnosticOffset);
+    return diagnostics&&await sameEntryIdentity(context)?{preview,diagnostics,offset,diagnosticOffset}:null;
+  } catch {return null;}
 }

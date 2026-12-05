@@ -65,14 +65,14 @@ const timeOrder = (a: string, b: string) => utc(a)!.localeCompare(utc(b)!);
 export type Window = { checkpoint_id: string; opens_at: string; closes_at: string };
 export type PlannedWindow = Window & { label: string; direction: "IN" | "OUT"; sort_order: number };
 export type FixtureContext = {
-  policy_version: 2; event_id: string; organization_id: string; actor_id: string;
+  policy_version: 2; obligation_version?: 2; event_id: string; organization_id: string; actor_id: string;
   role: "head" | "admin" | "head_admin"; title: string; starts_at: string; ends_at: string;
   checkpoints: readonly PlannedWindow[];
   // Only a trusted fixture/validated receipt may supply closure, never current deadline minus 24h.
   closed_at: string | null;
 };
 export function validContext(c: FixtureContext): boolean {
-  return c.policy_version === 2 && uuid(c.event_id) && uuid(c.organization_id) &&
+  return c.policy_version === 2 && (c.obligation_version === undefined || c.obligation_version === 2) && uuid(c.event_id) && uuid(c.organization_id) &&
     uuid(c.actor_id) && oneOf(c.role, ["head","admin","head_admin"]) && text(c.title) &&
     instant(c.starts_at) && instant(c.ends_at) && timeOrder(c.starts_at,c.ends_at)<0 &&
     optionalTime(c.closed_at) && Array.isArray(c.checkpoints) && c.checkpoints.length>0 &&

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { RegisteredEventPage, type EntryQuery } from "@/features/offline-v2/entry-detail";
 import { routePolicy } from "@/features/offline-v2/entry-contract";
+import { routeObligation } from "@/features/offline-v2/obligation-contract";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,7 +42,8 @@ export default async function EventRosterPage({
 
   const query=await searchParams??{};
   const policy=routePolicy(query.policy);
-  if(policy===null) notFound();
+  const obligation=routeObligation(query.obligation);
+  if(policy===null||obligation===null||policy===1&&obligation===2) notFound();
   if(policy===2) return <RegisteredEventPage org={orgId} event={eventId} email={auth.email} section="roster" query={query}/>;
   const pageText = typeof query.page==="string"?query.page:"1";
   const page = /^[1-9]\d{0,5}$/.test(pageText) ? Number(pageText) : 1;

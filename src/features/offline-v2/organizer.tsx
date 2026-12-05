@@ -211,7 +211,7 @@ function Organizer({manager,registered=false}:{manager:Manager;registered?:boole
             kind:"confirm",acknowledge:checked(data,"acknowledge"),why:value(data,"why")
           })}><p>Confirmation is separate from finalization. Accounted losses are not completed synchronization.</p><Acknowledge/>
             <Reason required={s.unused_assignments>0||s.known_preparations===0}/></ExplicitForm>}
-        {s.event_state==="SYNCING"&&s.can_finalize&&<ExplicitForm label="Finalize event manually" disabled={blocked}
+        {c.obligation_version!==2&&s.event_state==="SYNCING"&&s.can_finalize&&<ExplicitForm label="Finalize event manually" disabled={blocked}
           onSubmit={()=>submit({kind:"finalize"})}><p>Irreversible synthetic prototype results. Backend rechecks readiness and confirmation.</p></ExplicitForm>}
         <p>Evidence ready: {s.evidence_ready?"Yes":"No"}; reconciliation confirmed: {s.reconciliation_confirmed?"Yes":"No"}.</p>
       </CardContent></Card>
@@ -241,15 +241,15 @@ function Organizer({manager,registered=false}:{manager:Manager;registered?:boole
         <Pager name="claims" offset={offsets.claims} length={view.claims.length} disabled={busy}
           go={claims=>refresh({...offsets,claims})}/>
       </CardContent></Card>
-      <Card><CardHeader><CardTitle>{s.event_state==="FINALIZED"?"Materialized checkpoint evidence":"Provisional checkpoint coverage"}</CardTitle></CardHeader><CardContent className="space-y-3">
+      {c.obligation_version===2?<p role="status">A2 coverage, finalization and results are unavailable until W2.</p>:<Card><CardHeader><CardTitle>{s.event_state==="FINALIZED"?"Materialized checkpoint evidence":"Provisional checkpoint coverage"}</CardTitle></CardHeader><CardContent className="space-y-3">
         <p>Pages are independent reads and may change before confirmation. Missing provisional evidence is not finalized absence.</p>
         {!view.coverage.length&&<p role="status">No coverage rows on this page.</p>}
         {view.coverage.map(row=><p key={row.student_id+":"+row.checkpoint_id}>{row.student_id} · {row.checkpoint_label} ·
           {row.provisional_capture_id?row.validated_capture_at:"No winner"} · {row.final_receipt_id??"No final receipt"}</p>)}
         <Pager name="coverage" offset={offsets.coverage} length={view.coverage.length} disabled={busy}
           go={coverage=>refresh({...offsets,coverage})}/>
-      </CardContent></Card>
-      {s.event_state==="FINALIZED"&&<Card><CardHeader><CardTitle>Finalized synthetic results</CardTitle></CardHeader><CardContent className="space-y-3">
+      </CardContent></Card>}
+      {c.obligation_version!==2&&s.event_state==="FINALIZED"&&<Card><CardHeader><CardTitle>Finalized synthetic results</CardTitle></CardHeader><CardContent className="space-y-3">
         <p>Backend finalized {s.finalized_records} records at {s.finalized_at} by {s.finalized_by}.</p>
         {!view.results.length&&<p role="status">No results on this page.</p>}
         {view.results.map(row=><p key={row.student_id}>{row.student_id} · {row.status} · {row.accepted_checkpoint_count}/{row.required_checkpoint_count}</p>)}

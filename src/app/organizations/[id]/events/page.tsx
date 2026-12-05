@@ -7,7 +7,7 @@ import { getAuthState } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid, formatManila } from "./validation";
 import { EditDraftEventForm } from "./event-form";
-import { entryList } from "@/features/offline-v2/entry-server";
+import { entryList, obligationList } from "@/features/offline-v2/entry-server";
 import { ENTRY_PAGE_SIZE, entryOffset } from "@/features/offline-v2/entry-contract";
 import { EntryPager, RegisteredCreateForm } from "@/features/offline-v2/entry-forms";
 
@@ -27,6 +27,7 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
   const query = await searchParams ?? {};
   const legacyOffset = entryOffset(query.legacy_page);
   const successorOffset = entryOffset(query.entry_page);
+  const obligationOffset = entryOffset(query.obligation_page);
   if (!isUuid(id)) notFound();
 
   const auth = await getAuthState();
@@ -70,9 +71,12 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
   }
   if (!organizationError && !organization) notFound();
   const successor = !organizationError && organization && canManage ? await entryList(id,successorOffset) : null;
+  const a2 = !organizationError && organization && canManage ? await obligationList(id,obligationOffset) : null;
+  const scopedA2=a2&&(a2.email===undefined||a2.email===auth.email)&&(!successor||successor.actor===a2.actor)?a2:null;
   const root = `/organizations/${id}/events`;
-  const legacyHref = root+`?entry_page=${successorOffset/ENTRY_PAGE_SIZE+1}&legacy_page=`;
-  const successorHref = root+`?legacy_page=${legacyOffset/ENTRY_PAGE_SIZE+1}&entry_page=`;
+  const legacyHref = root+`?obligation_page=${obligationOffset/ENTRY_PAGE_SIZE+1}&entry_page=${successorOffset/ENTRY_PAGE_SIZE+1}&legacy_page=`;
+  const successorHref = root+`?obligation_page=${obligationOffset/ENTRY_PAGE_SIZE+1}&legacy_page=${legacyOffset/ENTRY_PAGE_SIZE+1}&entry_page=`;
+  const obligationHref=root+`?legacy_page=${legacyOffset/ENTRY_PAGE_SIZE+1}&entry_page=${successorOffset/ENTRY_PAGE_SIZE+1}&obligation_page=`;
 
   return (
     <AppShell userEmail={auth.email} activePath="/events">
@@ -169,12 +173,32 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                   </CardContent>
                 </Card>
                 <Card>
-                  <CardHeader><CardTitle>Create policy-2 draft event</CardTitle></CardHeader>
+                  <CardHeader><CardTitle>Create historical-obligation policy-2 draft event</CardTitle></CardHeader>
                   <CardContent>
                     {successor ? <RegisteredCreateForm key={successor.actor+":"+id} actor={successor.actor} organizationId={id} enabled={successor.creation_enabled}/> :
                       <p>Creation unavailable until the Backend capability and account are verified.</p>}
                   </CardContent>
                 </Card>
+                <Card><CardHeader><CardTitle>A2 obligation events</CardTitle></CardHeader><CardContent className="space-y-4">
+                  {!scopedA2?<p role="status">A2 event discovery unavailable. No fallback creation is offered.</p>:<>
+                    {scopedA2.items.length===0?<p>No A2 events on this page.</p>:<ul aria-label="A2 obligation events" className="divide-y divide-dash-control">
+                      {scopedA2.items.map(event=><li key={event.event_id} className="space-y-2 py-4">
+                        <h3 className="font-semibold">{event.title} <Badge variant="outline">{event.state}</Badge></h3>
+                        <p>{formatManila(event.starts_at)} – {formatManila(event.ends_at)} · Policy 2 / obligation 2</p>
+                        <nav aria-label={event.title+" management"} className="flex flex-wrap gap-3 text-sm">
+                          <Link className="underline" href={root+"/"+event.event_id+"/checkpoints?policy=2&obligation=2"}>View checkpoints and edit draft</Link>
+                          <Link className="underline" href={root+"/"+event.event_id+"/roster?policy=2&obligation=2"}>Manage roster</Link>
+                          <Link className="underline" href={root+"/"+event.event_id+"/operations?policy=2&obligation=2"}>Manage Staff &amp; operations</Link>
+                        </nav>
+                      </li>)}
+                    </ul>}
+                    <EntryPager root={obligationHref} offset={obligationOffset} hasNext={obligationOffset+ENTRY_PAGE_SIZE<scopedA2.total} name="A2 events"/>
+                    <h3 className="font-semibold">Create A2 draft event</h3>
+                    {(!scopedA2.population||scopedA2.population.length===0)&&<p>Configure organization population before new A2 creation.</p>}
+                    <RegisteredCreateForm key={scopedA2.actor+":"+id+":a2"} actor={scopedA2.actor} organizationId={id} version={2}
+                      population={scopedA2.population} enabled={scopedA2.creation_enabled&&!!scopedA2.population?.length}/>
+                  </>}
+                </CardContent></Card>
               </div>}
             </div>
             {permissionError && <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">

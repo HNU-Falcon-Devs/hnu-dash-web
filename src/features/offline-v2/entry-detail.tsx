@@ -6,10 +6,13 @@ import { EventFields } from "@/app/organizations/[id]/events/event-form";
 import { CheckpointFields } from "@/app/organizations/[id]/events/[eventId]/checkpoints/checkpoint-forms";
 import { formatManila } from "@/app/organizations/[id]/events/validation";
 import { uuid } from "./contract";
-import { managedEntry, entryRoster, entryStaff, canFreeze } from "./entry-server";
+import { managedEntry, entryRoster, entryStaff, canFreeze, scopedPopulation, sameEntryIdentity } from "./entry-server";
 import { entryOffset, ENTRY_PAGE_SIZE, organizerContext } from "./entry-contract";
 import { RegisteredSetupForm, RegisteredOpenForm, RegisteredAssignForm, EntryPager, RegisteredSetupBoundary } from "./entry-forms";
 import { RegisteredOrganizerMount } from "./registered-organizer";
+import { isObligationEvent, routeObligation, rules } from "./obligation-contract";
+import { AudienceFields, ObligationRuleFields, RuleSummary } from "./obligation-fields";
+import { ObligationPreview } from "./obligation-preview";
 
 export type EntryQuery=Record<string,string|string[]|undefined>;
 type Section="checkpoints"|"roster"|"operations";
@@ -17,9 +20,13 @@ type Section="checkpoints"|"roster"|"operations";
 export async function RegisteredEventPage({org,event,email,section,query}:{
   org:string;event:string;email:string;section:Section;query:EntryQuery;
 }) {
-  const context=await managedEntry(org,event);
+  const version=routeObligation(query.obligation);
+  const found=version===null?null:await managedEntry(org,event,undefined,version);
+  const context=found&&(found.email===undefined||found.email===email)?found:null;
   const root="/organizations/"+org+"/events/"+event;
   const d=context?.detail;
+  const a2=d&&isObligationEvent(d);
+  const population=context&&a2&&section==="checkpoints"&&d.capabilities.can_edit?await scopedPopulation(context,org):null;
   const rosterOffset=entryOffset(query.page);
   const staffOffset=entryOffset(query.staff_page);
   const memberOffset=entryOffset(query.members_page);
@@ -40,17 +47,18 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
     } catch { /* unavailable, never an empty successful list */ }
   }
   const organizer=d?organizerContext(d):null;
-  const href=(part:Section)=>root+"/"+part+"?policy=2";
-  const scope=d?d.actor_id+":"+d.organization_id+":"+d.event_id+":"+d.role:"unavailable";
+  const href=(part:Section)=>root+"/"+part+"?policy=2"+(version===2?"&obligation=2":"");
+  if(context&&!await sameEntryIdentity(context))return <AppShell userEmail={email} activePath="/events"><p role="alert">Event scope changed. Reload and verify your account.</p></AppShell>;
+  const scope=d?d.actor_id+":"+d.organization_id+":"+d.event_id+":"+d.role+":"+version:"unavailable";
   return <AppShell userEmail={email} activePath="/events">
     <div className="mx-auto max-w-6xl space-y-6" key={scope}>
       <Link className="text-sm font-medium text-emerald-700 underline dark:text-emerald-400" href={"/organizations/"+org+"/events"}>Back to organization events</Link>
       {!d?<p role="alert">Registered policy-2 event is unavailable or access is denied. <Link href={href(section)} className="underline">Retry scoped read</Link></p>:<>
         <div className="space-y-2">
           <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{d.title} — {section}</h2>
-          <div className="flex flex-wrap gap-2"><Badge variant="outline">Policy 2</Badge><Badge variant={d.state==="DRAFT"?"warning":"default"}>{d.state}</Badge>
+          <div className="flex flex-wrap gap-2"><Badge variant="outline">Policy 2</Badge><Badge variant="outline">Obligation version {version}</Badge><Badge variant={d.state==="DRAFT"?"warning":"default"}>{d.state}</Badge>
             <Badge variant={d.roster_frozen_at?"success":"outline"}>{d.roster_frozen_at?"Frozen roster":"Roster not frozen"}</Badge></div>
-          <p>{formatManila(d.starts_at)} – {formatManila(d.ends_at)} (Asia/Manila) · Years {d.target_year_levels.join(", ")}</p>
+          <p>{formatManila(d.starts_at)} – {formatManila(d.ends_at)} (Asia/Manila) {isObligationEvent(d)?" · Category-based audience":" · Years "+d.target_year_levels.join(", ")}</p>
           <nav aria-label="Policy-2 event management" className="flex flex-wrap gap-4 text-sm">
             <Link href={href("checkpoints")} className="underline" aria-current={section==="checkpoints"?"page":undefined}>Event configuration &amp; checkpoints</Link>
             <Link href={href("roster")} className="underline" aria-current={section==="roster"?"page":undefined}>Manage roster</Link>
@@ -60,9 +68,10 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
         <RegisteredSetupBoundary key={scope+":"+section}>
         {section==="checkpoints"&&<>
           {d.capabilities.can_edit&&<Card><CardHeader><CardTitle>Edit draft</CardTitle></CardHeader><CardContent>
-            <RegisteredSetupForm event={d} kind="edit" label="Save draft changes">
-              <EventFields event={{id:d.event_id,title:d.title,starts_at:d.starts_at,ends_at:d.ends_at,target_year_levels:d.target_year_levels}}/>
-            </RegisteredSetupForm>
+            {isObligationEvent(d)&&(!population||population.length===0)?<p role="alert">Organization population unavailable or empty. Configure it before editing the A2 audience.</p>:<RegisteredSetupForm event={d} kind="edit" label="Save draft changes">
+              <EventFields includeYears={!isObligationEvent(d)} event={{id:d.event_id,title:d.title,starts_at:d.starts_at,ends_at:d.ends_at,...(!isObligationEvent(d)?{target_year_levels:d.target_year_levels}:{})}}/>
+              {isObligationEvent(d)&&population&&<AudienceFields population={population} value={d.audience}/>}
+            </RegisteredSetupForm>}
           </CardContent></Card>}
           <Card><CardHeader><CardTitle>Event checkpoints</CardTitle></CardHeader><CardContent className="space-y-4">
             {d.checkpoints.length===0&&<p>No checkpoints configured yet.</p>}
@@ -72,10 +81,12 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
               return <article key={point.checkpoint_id} className="space-y-3 border-b border-slate-200 py-3 dark:border-slate-800">
                 <h3 className="font-medium">{point.label} <Badge variant="outline">{point.direction}</Badge></h3>
                 <p>{formatManila(point.opens_at)} – {formatManila(point.closes_at)} · Sort order {point.sort_order}</p>
+                {a2&&rules(point)&&<RuleSummary point={rules(point)!}/> }
                 {d.capabilities.can_edit&&<>
                   <details><summary className="cursor-pointer text-sm underline">Edit checkpoint {point.label}</summary>
                     <RegisteredSetupForm event={d} kind="update-checkpoint" checkpointId={point.checkpoint_id} label={"Save checkpoint "+point.label}>
                       <CheckpointFields checkpoint={checkpoint} window={d} successor/>
+                      {a2&&<ObligationRuleFields value={rules(point)??undefined}/> }
                     </RegisteredSetupForm>
                   </details>
                   <RegisteredSetupForm event={d} kind="delete-checkpoint" checkpointId={point.checkpoint_id} label={"Delete checkpoint "+point.label} variant="danger">
@@ -84,24 +95,25 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
                 </>}
               </article>;
             })}
-            {d.capabilities.can_edit&&<RegisteredSetupForm event={d} kind="create-checkpoint" label="Create checkpoint">
+            {d.capabilities.can_edit&&(!a2||d.checkpoints.length<64)&&<RegisteredSetupForm event={d} kind="create-checkpoint" label="Create checkpoint">
               <CheckpointFields window={d} successor/>
+              {a2&&<ObligationRuleFields/>}
             </RegisteredSetupForm>}
           </CardContent></Card>
         </>}
         {section==="roster"&&<Card><CardHeader><CardTitle>Frozen event roster</CardTitle></CardHeader><CardContent className="space-y-4">
-          <p>Configured checkpoints: {d.checkpoints.length}. Target years: {d.target_year_levels.join(", ")}.</p>
+          <p>Configured checkpoints: {d.checkpoints.length}. {isObligationEvent(d)?"Category-based frozen obligations.":"Target years: "+d.target_year_levels.join(", ")+ "."}</p>
           {d.roster_frozen_at?<><p>Frozen at {formatManila(d.roster_frozen_at)} · {d.roster_count} entries.</p>
             {!roster?<p role="alert">Frozen roster page unavailable. Reload to verify the scoped snapshot.</p>:<>
               {roster.items.length===0?<p>No rows on this page.</p>:<div className="overflow-x-auto">
                 <table className="w-full text-left text-sm"><caption className="sr-only">Frozen event roster page</caption>
-                  <thead><tr><th scope="col">Student ID</th><th scope="col">Name</th><th scope="col">Program</th><th scope="col">Year</th></tr></thead>
-                  <tbody>{roster.items.map(row=><tr key={row.student_id}><td>{row.student_id}</td><td>{row.student_name}</td><td>{row.program_code}</td><td>{row.year_level}</td></tr>)}</tbody>
+                  <thead><tr><th scope="col">Student ID</th><th scope="col">Name</th><th scope="col">Program</th><th scope="col">Year</th>{a2&&<th scope="col">Category</th>}</tr></thead>
+                  <tbody>{roster.items.map(row=><tr key={row.student_id}><td>{row.student_id}</td><td>{row.student_name}</td><td>{row.program_code}</td><td>{row.year_level}</td>{a2&&<td>{row.category}</td>}</tr>)}</tbody>
                 </table>
               </div>}
               <EntryPager root={href("roster")+"&page="} offset={rosterOffset} hasNext={rosterOffset+ENTRY_PAGE_SIZE<roster.total} name="roster"/>
             </>}
-          </>:<>
+          </>:isObligationEvent(d)?(d.capabilities.can_edit?<ObligationPreview key={scope} event={d}/>:<p role="status">Preview and freeze are unavailable.</p>):<>
             <p>Eligible students cannot be previewed. Backend verifies the active BSIT roster at freeze time.</p>
             {canFreeze(d)?<RegisteredSetupForm event={d} kind="freeze" label="Freeze roster permanently" variant="danger">
               <p>Freezing is irreversible, locks event configuration and checkpoints, and does not open the event.</p>
@@ -141,6 +153,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
               </>}
             </>}
           </CardContent></Card>
+          {a2&&<p role="status">A2 coverage, finalization and results remain unavailable until W2.</p>}
           {organizer?<RegisteredOrganizerMount key={scope+":"+organizer.starts_at+":"+organizer.ends_at} context={organizer}/>:
             d.state!=="DRAFT"?<p role="alert">Organizer context unavailable. No successor operations are enabled.</p>:
             <p>Organizer closure and reconciliation become available after opening.</p>}

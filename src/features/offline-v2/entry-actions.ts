@@ -2,8 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { count, instant, obj, sameTime, uuid, type Row } from "./contract";
-import { creationReceipt, parseIntent, parseManagedList, ENTRY_PAGE_SIZE, type CreationIntent } from "./entry-contract";
-import { entryIdentity, managedEntry, entryStaff, canFreeze } from "./entry-server";
+import { creationReceipt, parseIntent, parseManagedList, ENTRY_PAGE_SIZE } from "./entry-contract";
+import { entryIdentity, managedEntry, entryStaff, canFreeze, sameEntryIdentity, scopedPopulation, previewEntry } from "./entry-server";
+import { audience, draftObligation, isObligationEvent, isObligationIntent, obligationReceipt, parseObligationIntent, parseObligationList,
+  parsePopulation, pairs, populationText, previewToken, ruleForm, rules, type EntryIntent, type Pair } from "./obligation-contract";
 import { validateDraftEvent } from "@/app/organizations/[id]/events/validation";
 import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/checkpoints/validation";
 
@@ -20,32 +22,39 @@ function refresh(org:string,event?:string) {
   revalidatePath(root);
   if(event) for(const section of ["checkpoints","roster","operations"]) revalidatePath(root+"/"+event+"/"+section);
 }
-export async function createRegisteredEvent(raw: CreationIntent, retry: boolean): Promise<CreateResult> {
+export async function createRegisteredEvent(raw: EntryIntent, retry: boolean): Promise<CreateResult> {
   try {
     const auth=await entryIdentity();
-    const intent=auth && parseIntent(raw,auth.actor,raw?.organizationId);
+    const intent=auth&&(raw&&"obligationVersion" in raw?parseObligationIntent(raw,auth.actor,raw.organizationId):parseIntent(raw,auth.actor,raw?.organizationId));
     if(!auth||!intent||typeof retry!=="boolean") return {status:"unconfirmed",message:unavailable};
     const { client, actor }=auth;
-    const list=await client.rpc("list_managed_events_v2",{
+    const a2=isObligationIntent(intent);
+    const list=await client.rpc(a2?"list_managed_events_obligations_v2":"list_managed_events_v2",{
       p_organization_id:intent.organizationId,p_limit:ENTRY_PAGE_SIZE,p_offset:0,
     });
-    const gate=list.error?null:parseManagedList(list.data,intent.organizationId,0);
+    const gate=list.error?null:a2?parseObligationList(list.data,intent.organizationId,0):parseManagedList(list.data,intent.organizationId,0);
     if(!gate) return {status:"unconfirmed",message:unavailable};
     if(!gate.creation_enabled&&!retry) return {status:"rejected",message:"New policy-2 creation is disabled for this organization."};
     // The Backend's admission gate and actor/request receipt are authoritative,
     // including exact replay when creation has since been disabled.
-    const result=await client.rpc("create_event_v2",{
-      p_organization_id:intent.organizationId,p_request_id:intent.requestId,
-      p_title:intent.title,p_starts_at:intent.startsAt,p_ends_at:intent.endsAt,p_target_year_levels:intent.yearLevels,
-    });
+    if(a2&&!retry) {
+      const population=await scopedPopulation(auth,intent.organizationId);
+      if(!population||!audience(intent.audience,population)) return {status:"rejected",message:"Audience is outside current organization population. Refresh and review before a new creation."};
+    }
+    if(!await sameEntryIdentity(auth)) return {status:"unconfirmed",message:unavailable};
+    const args={p_organization_id:intent.organizationId,p_request_id:intent.requestId,
+      p_title:intent.title,p_starts_at:intent.startsAt,p_ends_at:intent.endsAt};
+    const result=a2?await client.rpc("create_event_obligations_v2",{...args,p_audience:intent.audience}):
+      await client.rpc("create_event_v2",{...args,p_target_year_levels:intent.yearLevels});
+    if(!await sameEntryIdentity(auth)) return {status:"unconfirmed",message:"Account changed; retain the original creation request."};
     if(result.error) {
       if(result.error.code==="23505") return {status:"conflict",message:"Original request conflicts. Retain it and escalate; do not replace the request."};
       if(["42501","22023","55000"].includes(result.error.code)&&!retry)
         return {status:"rejected",message:"Backend rejected this initial creation request. No legacy creation was attempted."};
       return {status:"unconfirmed",message:"Creation is unconfirmed. Only the original request and payload may be retried."};
     }
-    const receipt=creationReceipt(result.data,intent);
-    if(!receipt||!await managedEntry(intent.organizationId,receipt.eventId,actor))
+    const receipt=a2?obligationReceipt(result.data,intent):creationReceipt(result.data,intent);
+    if(!receipt||!await sameEntryIdentity(auth)||!await managedEntry(intent.organizationId,receipt.eventId,actor,a2?2:1,auth))
       return {status:"unconfirmed",message:"Original receipt or refreshed event could not be verified. Retain exact intent."};
     refresh(intent.organizationId,receipt.eventId);
     return {status:"confirmed",...receipt};
@@ -53,12 +62,15 @@ export async function createRegisteredEvent(raw: CreationIntent, retry: boolean)
 }
 
 export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:string, actor:string,
-  form:FormData):Promise<SetupState> {
+  form:FormData,version:1|2=1,expectedRole?:string):Promise<SetupState> {
   try {
     if(!uuid(org)||!uuid(event)||!uuid(actor)||!(form instanceof FormData)) return bad(unavailable);
-    const context=await managedEntry(org,event,actor);
+    const context=await managedEntry(org,event,actor,version);
     if(!context) return bad(unavailable);
     const {client,detail:d}=context;
+    const a2=isObligationEvent(d);
+    if(a2&&(d.role!==expectedRole||form.get("confirm_reconciled")!=="yes")) return bad("Confirm current scoped setup and reconcile any prior outcome before continuing.");
+    let previewCount:number|undefined;
     const base={p_event_id:event};
     let name:string, args:Row, verify:(r:Row)=>boolean;
     const checkpoint=form.get("checkpoint_id");
@@ -67,9 +79,17 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
     const caps=d.capabilities;
     switch(kind) {
       case "edit": {
-        const input=validateDraftEvent(form).input;
-        if(!caps.can_edit||!input) return bad("Invalid or no longer editable draft. Reload to check the current setup.");
-        name="update_draft_event_v2";args={...base,p_title:input.title,p_starts_at:input.startsAt,p_ends_at:input.endsAt,p_target_year_levels:input.yearLevels};
+        if(!caps.can_edit) return bad("Invalid or no longer editable draft. Reload to check the current setup.");
+        if(a2) {
+          const population=await scopedPopulation(context,org);
+          const input=population?draftObligation(form,population):null;
+          if(!input) return bad("Invalid audience or schedule. Reload and review organization population.");
+          name="update_draft_event_obligations_v2";args={...base,p_title:input.title,p_starts_at:input.startsAt,p_ends_at:input.endsAt,p_audience:input.audience};
+        } else {
+          const input=validateDraftEvent(form).input;
+          if(!input) return bad("Invalid draft. Reload to check the current setup.");
+          name="update_draft_event_v2";args={...base,p_title:input.title,p_starts_at:input.startsAt,p_ends_at:input.endsAt,p_target_year_levels:input.yearLevels};
+        }
         verify=r=>r.state==="DRAFT";
         break;
       }
@@ -79,10 +99,15 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
         const existing=d.checkpoints.some(p=>p.checkpoint_id===checkpoint);
         if(!caps.can_edit||!uuid(checkpoint)||!input||input.sort_order<0||existing!==(kind==="update-checkpoint"))
           return bad("Invalid checkpoint or draft state. Reload before editing.");
-        name="save_event_checkpoint_v2";args={...base,p_checkpoint_id:checkpoint,p_mode:kind==="create-checkpoint"?"create":"update",
+        name=a2?"save_event_checkpoint_obligations_v2":"save_event_checkpoint_v2";args={...base,p_checkpoint_id:checkpoint,p_mode:kind==="create-checkpoint"?"create":"update",
           p_label:input.label,p_direction:input.direction,p_opens_at:input.opens_at,p_closes_at:input.closes_at,p_sort_order:input.sort_order};
+        const rule=a2?ruleForm(form):null;
+        if(a2&&(!rule||kind==="create-checkpoint"&&d.checkpoints.length>=64)) return bad("Invalid checkpoint category rules or checkpoint limit. Optional rates must be zero.");
+        if(rule) args={...args,p_regular_required:rule.regular_required,p_regular_rate_centavos:rule.regular_rate_centavos,
+          p_officer_required:rule.officer_required,p_officer_rate_centavos:rule.officer_rate_centavos};
         verify=r=>r.checkpoint_id===checkpoint&&r.label===input.label&&r.direction===input.direction&&
-          sameTime(r.opens_at,input.opens_at)&&sameTime(r.closes_at,input.closes_at)&&r.sort_order===input.sort_order;
+          sameTime(r.opens_at,input.opens_at)&&sameTime(r.closes_at,input.closes_at)&&r.sort_order===input.sort_order&&
+          (!rule||JSON.stringify(rules(r))===JSON.stringify(rule));
         break;
       }
       case "delete-checkpoint":
@@ -93,8 +118,15 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
         break;
       case "freeze":
         if(!canFreeze(d)||form.get("confirm_freeze")!=="yes") return bad("Confirm freezing a draft with valid checkpoints.");
-        name="freeze_event_roster_v2";args=base;
-        verify=r=>instant(r.roster_frozen_at)&&count(r.roster_count)&&r.roster_count>0;
+        if(a2) {
+          const token=form.get("preview_token");
+          if(!previewToken(token)) return bad("Refresh the obligation preview and explicitly reconfirm the exact token.");
+          const current=await previewEntry(context,0,0,token);
+          if(!current?.preview.can_freeze) return bad("Preview is stale, unavailable or blocked by unresolved officers. Refresh and reconfirm.");
+          previewCount=current.preview.total;
+          name="freeze_event_obligations_v2";args={...base,p_expected_token:token};
+        } else {name="freeze_event_roster_v2";args=base;}
+        verify=r=>instant(r.roster_frozen_at)&&count(r.roster_count)&&r.roster_count>0&&(previewCount===undefined||r.roster_count===previewCount);
         break;
       case "assign":
         if(!caps.can_assign||!uuid(staff)) return bad("Assignment is unavailable in the current event state.");
@@ -112,8 +144,10 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
           offset%ENTRY_PAGE_SIZE!==0||form.get("confirm_revoke")!=="yes") return bad("Confirm an exact scoped Staff assignment.");
         const page=await entryStaff(context,offset);
         if(!page?.some(p=>p.assignment_id===assignment&&p.revoked_at===null)) return bad("Assignment no longer available. Reload its history.");
+        if(!await sameEntryIdentity(context)) return bad(unavailable);
         const result=await client.rpc("revoke_event_staff",{assignment_id:assignment});
-        if(result.error||result.data!==assignment||!await managedEntry(org,event,actor)) return bad(unresolved);
+        const current=await managedEntry(org,event,actor,version,context);
+        if(result.error||result.data!==assignment||!current||current.detail.role!==d.role) return bad(unresolved);
         refresh(org,event);return {status:"success",message:"Backend confirmed revocation. Review current assignment history.",reloadRequired:true};
       }
       case "open": {
@@ -128,6 +162,7 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
       }
       default:return bad(unavailable);
     }
+    if(!await sameEntryIdentity(context)) return bad(unavailable);
     const result=await client.rpc(name,args);
     if(result.error) {
       refresh(org,event);
@@ -137,13 +172,41 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
         ?"Backend rejected the request. Reload and review current setup before another action.":unresolved);
     }
     const receipt=obj(result.data);
-    if(!receipt||receipt.policy_version!==2||receipt.event_id!==event||!verify(receipt)) return bad(unresolved);
-    const latest=await managedEntry(org,event,actor);
-    if(!latest) return bad(unresolved);
+    const versioned=["update_draft_event_obligations_v2","save_event_checkpoint_obligations_v2","freeze_event_obligations_v2"].includes(name);
+    if(!receipt||receipt.policy_version!==2||receipt.event_id!==event||
+      (versioned?receipt.obligation_version!==2:receipt.obligation_version!==undefined)||!verify(receipt)) return bad(unresolved);
+    const latest=await managedEntry(org,event,actor,version,context);
+    if(!latest||latest.detail.role!==d.role) return bad(unresolved);
     // Immutable lifecycle receipts must agree with the authoritative current event.
     if(kind==="freeze"&&(!sameTime(latest.detail.roster_frozen_at,receipt.roster_frozen_at)||latest.detail.roster_count!==receipt.roster_count)||
        kind==="open"&&(!sameTime(latest.detail.opened_at,receipt.opened_at)||latest.detail.state==="DRAFT")) return bad(unresolved);
     refresh(org,event);
     return {status:"success",message:"Backend confirmed the operation. Review refreshed event state before another action.",reloadRequired:true};
   } catch { return bad(unresolved); }
+}
+
+export async function loadObligationPreview(org:string,event:string,actor:string,role:string,offset:number,diagnosticOffset:number,token:string|null) {
+  const scope=await managedEntry(org,event,actor,2);
+  return scope&&scope.detail.role===role?previewEntry(scope,offset,diagnosticOffset,token):null;
+}
+export async function savePopulation(org:string,actor:string,expected:Pair[],_prior:SetupState,form:FormData):Promise<SetupState> {
+  try {
+    if(!uuid(org)||!uuid(actor)||!(form instanceof FormData)||form.get("confirm_population")!=="yes") return bad("Review and confirm the replacement population.");
+    const desired=populationText(form.get("population")),before=pairs(expected);
+    if(!desired||!before) return bad("Enter distinct canonical PROGRAM,YEAR pairs (maximum 64 programs and 384 pairs).");
+    const auth=await entryIdentity();
+    if(!auth||auth.actor!==actor) return bad(unavailable);
+    const admin=await auth.client.rpc("is_platform_admin");
+    if(admin.error||admin.data!==true) return bad(unavailable);
+    const current=await scopedPopulation(auth,org);
+    if(current===null||JSON.stringify(current)!==JSON.stringify(before)||!await sameEntryIdentity(auth)) return bad("Population changed or is unavailable. Reload and review before replacing it.");
+    const response=await auth.client.rpc("set_organization_population_v2",{p_organization_id:org,p_pairs:desired});
+    const receipt=response.error?null:parsePopulation(response.data,org);
+    const latest=await scopedPopulation(auth,org);
+    const stillAdmin=await auth.client.rpc("is_platform_admin");
+    if(!receipt||!latest||JSON.stringify(receipt)!==JSON.stringify(desired)||JSON.stringify(latest)!==JSON.stringify(desired)||
+      stillAdmin.error||stillAdmin.data!==true||!await sameEntryIdentity(auth)) return bad(unresolved);
+    revalidatePath("/organizations/"+org);refresh(org);
+    return {status:"success",message:"Backend confirmed population replacement. Reload before another change.",reloadRequired:true};
+  } catch {return bad(unresolved);}
 }

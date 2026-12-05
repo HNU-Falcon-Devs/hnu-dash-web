@@ -35,8 +35,8 @@ export async function readSnapshot(c:FixtureContext,t:Transport,offsets:PageOffs
   const [p,q,v,f]=await Promise.all([
     read("get_event_offline_preparations_v2",page(offsets.preparations)),
     read("get_event_offline_claims_v2",{...page(offsets.claims),p_exceptions_only:offsets.exceptionsOnly}),
-    read("get_event_checkpoint_coverage_v2",page(offsets.coverage)),
-    s.event_state==="FINALIZED"?read("get_event_finalized_results_v2",page(offsets.results)):Promise.resolve([])
+    c.obligation_version===2?Promise.resolve([]):read("get_event_checkpoint_coverage_v2",page(offsets.coverage)),
+    c.obligation_version!==2&&s.event_state==="FINALIZED"?read("get_event_finalized_results_v2",page(offsets.results)):Promise.resolve([])
   ]);
   const preparations=parsePage(p,parsePreparation,r=>r.assignment_id,(a,b)=>compareTime(a.assigned_at,b.assigned_at)||compareText(a.assignment_id,b.assignment_id));
   const claims=parsePage(q,r=>parseClaim(r,c),r=>r.capture_id,(a,b)=>compareTime(a.received_at,b.received_at)||compareText(a.capture_id,b.capture_id));
@@ -49,7 +49,7 @@ export async function readSnapshot(c:FixtureContext,t:Transport,offsets:PageOffs
     claims.some(r=>offsets.exceptionsOnly&&r.initial_disposition!=="exception"||
       s.event_state!=="FINALIZED"&&r.final_receipt_id!==null||
       s.event_state==="FINALIZED"&&(r.disposition==="exception"||r.provisional_winner!==(r.final_receipt_id!==null)))||
-    (s.event_state==="FINALIZED"&&results.length!==Math.max(0,Math.min(PAGE_SIZE,s.finalized_records!-offsets.results)))) return null;
+    (c.obligation_version!==2&&s.event_state==="FINALIZED"&&results.length!==Math.max(0,Math.min(PAGE_SIZE,s.finalized_records!-offsets.results)))) return null;
   // Separate Backend calls are not an atomic snapshot. A changed summary
   // invalidates the view; even equal summaries cannot prove identical winners.
   const latest=parseSummary(await read("get_event_offline_summary_v2"),c.event_id);
@@ -102,7 +102,7 @@ function makeRequest(c:FixtureContext,s:Summary,operation:Operation,now:string,c
     (!needsAck||operation.acknowledge&&why)&&(operation.why===""||why)) {
     return request("confirm_offline_reconciliation_v2",{p_acknowledge_unused:operation.acknowledge,p_reason:optionalReason(operation.why)});
   }
-  if(operation.kind==="finalize"&&s.can_finalize) return request("finalize_event_v2",{});
+  if(operation.kind==="finalize"&&c.obligation_version!==2&&s.can_finalize) return request("finalize_event_v2",{});
   return null;
 }
 function validReceipt(c:FixtureContext,req:Request,data:unknown):Row|null {
@@ -173,6 +173,7 @@ export function createManager(c:FixtureContext,t:Transport,session:SessionState,
     try{snapshot=await readSnapshot(scope,t,offsets);return snapshot;}catch{return null;}finally{busy=false;}
   }
   async function dispatch(req:Request):Promise<string> {
+    if(scope.obligation_version===2&&req.name==="finalize_event_v2") return "A2 finalization is unavailable until W2.";
     if(session.dispatching) return "Original request still in flight. Wait for its outcome; no replacement allowed.";
     session.dispatching=true;
     const priorUnresolved=session.pendingOutcome!==null;

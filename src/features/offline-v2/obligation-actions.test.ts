@@ -1,0 +1,104 @@
+import { beforeEach,describe,it,expect,vi } from "vitest";
+import { createClient } from "@/lib/supabase/server";
+import { createRegisteredEvent,mutateRegisteredEvent,loadObligationPreview,savePopulation } from "./entry-actions";
+import { registeredOrganizerRpc } from "./registered-transport";
+import { managedEntry } from "./entry-server";
+import { organizerContext } from "./entry-contract";
+import { context,ORG,ACTOR,EVENT,IN,OUT } from "./test-fixtures";
+import type { Audience,ObligationIntent } from "./obligation-contract";
+vi.mock("@/lib/supabase/server",()=>({createClient:vi.fn()}));
+vi.mock("next/cache",()=>({revalidatePath:vi.fn()}));
+const population=[{program_code:"BSN",year_level:3}];
+const audience:Audience={regular:{mode:"selected",pairs:population},officer:{mode:"all_eligible",pairs:[]}};
+const rule={regular_required:true,regular_rate_centavos:0,officer_required:false,officer_rate_centavos:0};
+const draft={...context,obligation_version:2,audience,state:"DRAFT",roster_frozen_at:null,opened_at:null,sync_deadline:null,
+  checkpoints:context.checkpoints.map(x=>({...x,...rule})),roster_count:null,active_assignment_count:0,prepared_assignment_count:0,
+  capabilities:{can_edit:true,can_freeze:true,can_assign:true,can_open:false}};
+const frozen={...draft,roster_frozen_at:context.starts_at,roster_count:1,capabilities:{...draft.capabilities,can_edit:false,can_freeze:false,can_open:true}};
+const intent:ObligationIntent={obligationVersion:2,actorId:ACTOR,organizationId:ORG,requestId:IN,title:draft.title,startsAt:draft.starts_at,endsAt:draft.ends_at,audience};
+const token="a".repeat(64);
+const preview={policy_version:2,obligation_version:2,event_id:EVENT,preview_token:token,total:1,items:[{student_id:"00001",student_name:"Synthetic",program_code:"BSN",year_level:3,category:"regular"}],
+  checkpoints:draft.checkpoints,regular_count:1,officer_count:0,unresolved_officer_count:0,can_freeze:true};
+const ok=(data:unknown)=>({data,error:null}),denied={data:null,error:{code:"42501"}};
+const rpc=vi.fn<(name:string,args?:unknown)=>Promise<{data:unknown;error:{code:string}|null}>>();
+const getUser=vi.fn(async()=>({data:{user:{id:ACTOR,email:"head@hnu.edu.ph"}},error:null}));
+let detail:unknown,enabled:boolean,admin:boolean,pop:typeof population,previewResponse:unknown;
+beforeEach(()=>{
+  vi.resetAllMocks();detail=draft;enabled=true;admin=false;pop=population;previewResponse=preview;
+  getUser.mockResolvedValue({data:{user:{id:ACTOR,email:"head@hnu.edu.ph"}},error:null});
+  vi.mocked(createClient).mockResolvedValue({auth:{getUser},rpc} as unknown as Awaited<ReturnType<typeof createClient>>);
+  rpc.mockImplementation(async(name)=>{
+    switch(name){
+      case "hnu_verified_user":return ok(true);
+      case "is_platform_admin":return ok(admin);
+      case "get_organization_population_v2":return ok({obligation_version:2,organization_id:ORG,pairs:pop});
+      case "list_managed_events_obligations_v2":return ok({policy_version:2,obligation_version:2,organization_id:ORG,creation_enabled:enabled,total:0,items:[]});
+      case "get_managed_event_obligations_v2":return ok(detail);
+      case "create_event_obligations_v2":return ok({policy_version:2,obligation_version:2,event_id:EVENT,organization_id:ORG,created_by:ACTOR,request_id:IN,state:"DRAFT",created_at:draft.starts_at,replayed:true});
+      case "preview_event_obligations_v2":return ok(previewResponse);
+      case "get_event_unresolved_officers_v2":return ok({policy_version:2,obligation_version:2,event_id:EVENT,preview_token:token,total:0,items:[]});
+      case "freeze_event_obligations_v2":detail=frozen;return ok({policy_version:2,obligation_version:2,event_id:EVENT,roster_frozen_at:frozen.roster_frozen_at,roster_count:1});
+      case "set_organization_population_v2":pop=[];return ok({obligation_version:2,organization_id:ORG,pairs:pop});
+      default:return denied;
+    }
+  });
+});
+function form(fields:Record<string,string>) {const f=new FormData();for(const [k,v] of Object.entries(fields))f.set(k,v);return f;}
+const freeze=()=>form({confirm_freeze:"yes",confirm_reconciled:"yes",preview_token:token});
+describe("A2 scoped RPC actions",()=>{
+  it("uses exact creation intent, including replay after gate/population changes",async()=>{
+    enabled=false;pop=[];
+    expect((await createRegisteredEvent(intent,false)).status).toBe("rejected");
+    expect((await createRegisteredEvent(intent,true)).status).toBe("confirmed");
+    expect(rpc).toHaveBeenCalledWith("create_event_obligations_v2",{p_organization_id:ORG,p_request_id:IN,p_title:intent.title,p_starts_at:intent.startsAt,p_ends_at:intent.endsAt,p_audience:audience});
+    expect(rpc.mock.calls.some(([n])=>n==="create_event_v2")).toBe(false);
+  });
+  it("never falls back on denied A2 scope or changed actor",async()=>{
+    expect(await managedEntry(OUT,EVENT,ACTOR,2)).toBeNull();
+    expect(await managedEntry(ORG,EVENT,OUT,2)).toBeNull();
+    expect((await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,freeze(),2,"admin")).status).toBe("error");
+    expect(rpc.mock.calls.some(([n])=>n==="freeze_event_obligations_v2"||n==="get_managed_event_v2")).toBe(false);
+  });
+  it("requires original preview token and diagnostics scope on every page",async()=>{
+    expect(await loadObligationPreview(ORG,EVENT,ACTOR,"head",100,0,null)).toBeNull();
+    expect((await loadObligationPreview(ORG,EVENT,ACTOR,"head",0,0,token))?.preview.total).toBe(1);
+    expect(rpc).toHaveBeenCalledWith("get_event_unresolved_officers_v2",{p_event_id:EVENT,p_expected_token:token,p_limit:100,p_offset:0});
+    expect(await loadObligationPreview(ORG,EVENT,ACTOR,"head",0,0,"b".repeat(64))).toBeNull();
+  });
+  it("freezes exact current token and confirms authoritative receipt",async()=>{
+    expect((await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,freeze(),2,"head")).status).toBe("success");
+    expect(rpc).toHaveBeenCalledWith("freeze_event_obligations_v2",{p_event_id:EVENT,p_expected_token:token});
+    expect(rpc.mock.calls.some(([n])=>n==="freeze_event_roster_v2")).toBe(false);
+  });
+  it("denies stale preview, unresolved officers and missing confirmation",async()=>{
+    const missing=freeze();missing.delete("preview_token");
+    expect((await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,missing,2,"head")).status).toBe("error");
+    previewResponse={...preview,can_freeze:false};
+    expect((await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,freeze(),2,"head")).status).toBe("error");
+    expect(rpc.mock.calls.some(([n])=>n==="freeze_event_obligations_v2")).toBe(false);
+  });
+  it("retains unknown create after account change during response",async()=>{
+    const original=rpc.getMockImplementation()!;
+    rpc.mockImplementation(async(name,args)=>{
+      const result=await original(name,args);
+      if(name==="create_event_obligations_v2")getUser.mockResolvedValue({data:{user:{id:OUT,email:"other@hnu.edu.ph"}},error:null});
+      return result;
+    });
+    expect((await createRegisteredEvent(intent,true)).status).toBe("unconfirmed");
+  });
+  it("requires administrator and exact reviewed population before replacement",async()=>{
+    const f=form({confirm_population:"yes",population:""});
+    expect((await savePopulation(ORG,ACTOR,population,{status:"idle",message:""},f)).status).toBe("error");
+    admin=true;
+    expect((await savePopulation(ORG,ACTOR,[],{status:"idle",message:""},f)).status).toBe("error");
+    expect((await savePopulation(ORG,ACTOR,population,{status:"idle",message:""},f)).status).toBe("success");
+    expect(rpc.mock.calls.filter(([n])=>n==="set_organization_population_v2")).toEqual([["set_organization_population_v2",{p_organization_id:ORG,p_pairs:[]}]]);
+  });
+  it("blocks legacy coverage, finalization and results even for an authorized A2 manager",async()=>{
+    detail={...frozen,state:"OPEN",opened_at:context.starts_at,capabilities:{...frozen.capabilities,can_open:false}};
+    const c=organizerContext((await managedEntry(ORG,EVENT,ACTOR,2))!.detail)!;
+    for(const name of ["get_event_checkpoint_coverage_v2","get_event_finalized_results_v2","finalize_event_v2"])
+      expect(await registeredOrganizerRpc(c,name,{p_event_id:EVENT})).toEqual(denied);
+    expect(rpc.mock.calls.some(([n])=>["get_event_checkpoint_coverage_v2","get_event_finalized_results_v2","finalize_event_v2"].includes(n))).toBe(false);
+  });
+});

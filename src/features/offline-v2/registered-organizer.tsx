@@ -9,7 +9,7 @@ import { registeredOrganizerContext, registeredOrganizerRpc } from "./registered
 import { isOrganizerWrite, scopedOrganizerArgs } from "./organizer-rpc-contract";
 
 function recover(context:FixtureContext) {
-  const key="dash:entry:organizer:"+context.actor_id+":"+context.organization_id+":"+context.event_id;
+  const key="dash:entry:organizer:"+context.actor_id+":"+context.organization_id+":"+context.event_id+(context.obligation_version===2?":obligations-2":"");
   const session=fixtureSession(context,"new-fixture");
   let prior:string|null=null;
   try {

@@ -7,6 +7,9 @@ import { getVerifiedSession, sameVerifiedSession } from "@/lib/auth";
 import { AssignMembershipForm, MembershipEditor } from "./membership-forms";
 import { isUuid } from "./validation";
 import { isRevision, authorityKey, type Authority } from "./membership-contract";
+import type { Pair } from "@/features/offline-v2/obligation-contract";
+import { scopedPopulation } from "@/features/offline-v2/entry-server";
+import { PopulationPanel } from "@/features/offline-v2/obligation-fields";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +48,7 @@ export default async function OrganizationDetailsPage({
   let membershipError = false;
   let permissionError = false;
   let authority: Authority | null = null;
+  let population:Pair[]|null=null;
 
   try {
     const supabase = auth.client;
@@ -80,6 +84,9 @@ export default async function OrganizationDetailsPage({
     organizationError = true;
   }
 
+  if(authority&&!organizationError) {
+    population=await scopedPopulation({client:auth.client,actor:auth.actor,email:auth.email},id);
+  }
   if (!await sameVerifiedSession(auth)) return (
     <main role="alert" className="p-6">Organization details are unavailable. Please try again.</main>
   );
@@ -111,6 +118,7 @@ export default async function OrganizationDetailsPage({
                 View organization events
               </Link>
             </div>
+            {authority&&<Card><CardHeader><CardTitle>Academic population</CardTitle></CardHeader><CardContent><PopulationPanel key={authorityKey(id,authority)} org={id} actor={auth.actor} population={population} editable={authority.mode==="admin"&&organization.active}/></CardContent></Card>}
             <div className={authority ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(19rem,0.85fr)]" : "space-y-6"}>
               <Card>
                 <CardHeader><CardTitle>Members</CardTitle></CardHeader>

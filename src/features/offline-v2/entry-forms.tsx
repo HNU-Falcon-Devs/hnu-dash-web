@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useActionState, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useState, useActionState, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { EventFields } from "@/app/organizations/[id]/events/event-form";
@@ -8,7 +8,9 @@ import { formatManila, validateDraftEvent } from "@/app/organizations/[id]/event
 import { createRegisteredEvent, mutateRegisteredEvent, type SetupKind, type SetupState } from "./entry-actions";
 import { uuid } from "./contract";
 import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/checkpoints/validation";
-import { ENTRY_PAGE_SIZE, parseIntent, type CreationIntent, type ManagedEvent } from "./entry-contract";
+import { ENTRY_PAGE_SIZE, parseIntent } from "./entry-contract";
+import { draftObligation, parseObligationIntent, isObligationIntent, isObligationEvent, ruleForm, type EntryIntent, type EntryEvent, type Pair } from "./obligation-contract";
+import { AudienceFields } from "./obligation-fields";
 
 const initial:SetupState={status:"idle",message:""};
 const field="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950";
@@ -32,45 +34,56 @@ function writeIntent(key:string,value:string|null) {
   else window.sessionStorage.setItem(key,value);
   window.dispatchEvent(new Event(intentChanged));
 }
-function restore(raw:string|null,actor:string,org:string):CreationIntent|null {
+function restore(raw:string|null,actor:string,org:string):EntryIntent|null {
   if(!raw) return null;
-  try { return parseIntent(JSON.parse(raw),actor,org); }
+  try { const value=JSON.parse(raw);return value?.obligationVersion===2?parseObligationIntent(value,actor,org):parseIntent(value,actor,org); }
   catch { return null; }
 }
 
-export function RegisteredCreateForm({actor,organizationId,enabled}:{
-  actor:string;organizationId:string;enabled:boolean;
+export function RegisteredCreateForm({actor,organizationId,enabled,version=1,population=null}:{
+  actor:string;organizationId:string;enabled:boolean;version?:1|2;population?:Pair[]|null;
 }) {
   // Only normalized event setup and a random request UUID are retained; no student,
   // token, credential or evidence data. A new account has a separate storage key.
   const key="dash:entry:create:"+actor+":"+organizationId;
   const raw=useSyncExternalStore(subscribe,()=>readIntent(key),()=>initialStorage);
-  const intent=restore(raw,actor,organizationId);
+  const storedIntent=restore(raw,actor,organizationId);
+  const intent=storedIntent&&(isObligationIntent(storedIntent)?2:1)===version?storedIntent:null;
+  const foreignIntent=storedIntent!==null&&intent===null;
   const active=useRef(true);
   const locked=useRef(false);
   const feedback=useRef<HTMLParagraphElement>(null);
-  useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
+  useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
   const [state,action,pending]=useActionState(async (_prior:SetupState, form:FormData):Promise<SetupState>=>{
     if(locked.current) return {status:"error",message:"Creation request already in flight."};
     locked.current=true;
     try {
       const stored=readIntent(key);
       const saved=restore(stored,actor,organizationId);
+      if(saved&&(isObligationIntent(saved)?2:1)!==version)return {status:"error",message:"Reconcile the original request in its own obligation version."};
       const retry=saved!==null;
       let original=saved;
       if(stored!==null&&!saved) return {status:"error",message:"Stored creation intent is unavailable or invalid. Resolve it before another request."};
       if(retry) {
         if(form.get("retry_exact")!=="yes") return {status:"error",message:"An unresolved original request exists. Retry its exact payload explicitly."};
       } else {
-        if(!enabled||form.get("retry_exact")==="yes") return {status:"error",message:"New creation is disabled or the original request is unavailable."};
-        const parsed=validateDraftEvent(form);
-        if(!parsed.input) return {status:"error",message:parsed.message};
-        original=parseIntent({...parsed.input,actorId:actor,organizationId,requestId:crypto.randomUUID()},actor,organizationId);
+        if(!enabled||!active.current||form.get("retry_exact")==="yes") return {status:"error",message:"New creation is disabled or the original request is unavailable."};
+        const scope={actorId:actor,organizationId,requestId:crypto.randomUUID()};
+        if(version===2) {
+          const parsed=population?draftObligation(form,population):null;
+          if(!parsed)return {status:"error",message:"Choose a valid schedule and audience from the current population."};
+          original=parseObligationIntent({...parsed,...scope,obligationVersion:2},actor,organizationId);
+        } else {
+          const parsed=validateDraftEvent(form);
+          if(!parsed.input) return {status:"error",message:parsed.message};
+          original=parseIntent({...parsed.input,...scope},actor,organizationId);
+        }
         if(!original) return {status:"error",message:"Invalid creation intent."};
         // Persist before dispatch. A lost Server Action response cannot create a new request ID.
         writeIntent(key,JSON.stringify(original));
       }
       if(!original) return {status:"error",message:"Original request unavailable."};
+      if(!active.current)return {status:"error",message:"Scope changed; retain original request for reconciliation."};
       const result=await createRegisteredEvent(original,retry);
       if(!active.current) return {status:"error",message:"Scope changed. Restore the original account to reconcile its request."};
       const current=restore(readIntent(key),actor,organizationId);
@@ -92,18 +105,19 @@ export function RegisteredCreateForm({actor,organizationId,enabled}:{
   const ready=raw!==initialStorage&&raw!==storageFailure;
   return <section className="space-y-3">
     {!enabled&&<p role="status">New policy-2 creation is disabled by the Backend. Existing registered events and exact creation recovery remain available.</p>}
-    {raw===storageFailure||ready&&raw!==null&&!intent
+    {foreignIntent?<p role="status">An unresolved request belongs to the other obligation version. Reconcile it there before creating any new event.</p>:raw===storageFailure||ready&&raw!==null&&!intent
       ? <p role="alert">Creation intent storage is unavailable or invalid. No new request will be sent. Resolve the original workflow with support.</p>
-      : <form action={action} aria-label="Create draft event" className="space-y-4" aria-busy={pending}>
+      : <form action={action} aria-label={version===2?"Create A2 draft event":"Create draft event"} className="space-y-4" aria-busy={pending}>
         {intent ? <fieldset disabled={pending} className="space-y-3">
           <legend>Unresolved original creation request</legend>
-          <p>{intent.title} · {formatManila(intent.startsAt)} – {formatManila(intent.endsAt)} · Years {intent.yearLevels.join(", ")}</p>
+          <p>{intent.title} · {formatManila(intent.startsAt)} – {formatManila(intent.endsAt)} · {isObligationIntent(intent)?"Audience "+JSON.stringify(intent.audience):"Years "+intent.yearLevels.join(", ")}</p>
           <p>Request: {intent.requestId}. Only this original payload can be retried, even if creation is now disabled.</p>
           <label className="flex gap-2"><input type="checkbox" name="retry_exact" value="yes" required/> Retry this exact original request.</label>
           <Button type="submit" isLoading={pending}>Retry original creation</Button>
         </fieldset> : enabled&&<fieldset disabled={!ready||pending} className="space-y-4">
-          <EventFields/>
-          <Button type="submit" isLoading={pending}>Create draft event</Button>
+          <EventFields includeYears={version===1} idPrefix={version===2?"create-a2":undefined}/>
+          {version===2&&population&&<AudienceFields population={population}/>}
+          <Button type="submit" isLoading={pending}>{version===2?"Create A2 draft event":"Create draft event"}</Button>
         </fieldset>}
         {state.message&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite">{state.message}</p>}
       </form>}
@@ -128,14 +142,17 @@ export function RegisteredSetupBoundary({children}:{children:ReactNode}) {
 }
 
 export function RegisteredSetupForm({event,kind,label,children,checkpointId,assignmentId,staffOffset,variant="primary"}:{
-  event:ManagedEvent;kind:SetupKind;label:string;children?:ReactNode;checkpointId?:string;
+  event:EntryEvent;kind:SetupKind;label:string;children?:ReactNode;checkpointId?:string;
   assignmentId?:string;staffOffset?:number;variant?:"primary"|"danger";
 }) {
   const lock=useRef(false);
   const feedback=useRef<HTMLParagraphElement>(null);
   const boundary=useContext(SetupBoundary);
   const isCreate=kind==="create-checkpoint";
-  const key="dash:entry:checkpoint:"+event.actor_id+":"+event.organization_id+":"+event.event_id;
+  const a2=isObligationEvent(event);
+  const live=useRef(false);
+  useLayoutEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
+  const key="dash:entry:checkpoint:"+event.actor_id+":"+event.organization_id+":"+event.event_id+(a2?":obligations-2":"");
   const raw=useSyncExternalStore(subscribe,()=>isCreate?readIntent(key):null,()=>isCreate?initialStorage:null);
   const storedId=uuid(raw)?raw:null;
   const observed=event.checkpoints.find(p=>p.checkpoint_id===storedId);
@@ -151,7 +168,7 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
         if(saved!==null&&(event.checkpoints.some(p=>p.checkpoint_id===saved)||form.get("retry_checkpoint")!=="yes"))
           return {status:"error",message:"Review the authoritative checkpoint and reconcile its original identifier.",reloadRequired:true};
         const parsed=validateCheckpoint(form,event);
-        if(!parsed.input||parsed.input.sort_order<0) {
+        if(!parsed.input||parsed.input.sort_order<0||a2&&!ruleForm(form)) {
           reload=false;
           return {status:"error",message:parsed.message??"Sort order must be nonnegative."};
         }
@@ -161,7 +178,8 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
       } else if(checkpointId) form.set("checkpoint_id",checkpointId);
       if(assignmentId) form.set("assignment_id",assignmentId);
       if(staffOffset!==undefined) form.set("staff_offset",String(staffOffset));
-      const result=await mutateRegisteredEvent(kind,event.organization_id,event.event_id,event.actor_id,form);
+      const result=a2?await mutateRegisteredEvent(kind,event.organization_id,event.event_id,event.actor_id,form,2,event.role):await mutateRegisteredEvent(kind,event.organization_id,event.event_id,event.actor_id,form);
+      if(!live.current)return {status:"error",message:"Scope changed. Reload and reconcile original outcome.",reloadRequired:true};
       if(isCreate&&result.status==="success"&&readIntent(key)===form.get("checkpoint_id")) writeIntent(key,null);
       reload=result.reloadRequired===true;
       return result;
@@ -179,6 +197,7 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
         {isCreate&&storedId&&<><p role="alert">Original checkpoint {storedId} was not found in the refreshed event. Reconcile the outcome before explicitly submitting this same identifier.</p>
           <label className="flex gap-2"><input type="checkbox" name="retry_checkpoint" value="yes" required/> I reviewed current checkpoints and confirm creating with the original identifier.</label></>}
         {children}
+        {a2&&<label className="flex gap-2"><input type="checkbox" name="confirm_reconciled" value="yes" required/> I reviewed current setup and reconciled any earlier unconfirmed operation.</label>}
         <Button type="submit" variant={variant} isLoading={pending}>{label}</Button>
       </>}
     </fieldset>}
@@ -187,7 +206,7 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
   </form>;
 }
 
-export function RegisteredOpenForm({event}:{event:ManagedEvent}) {
+export function RegisteredOpenForm({event}:{event:EntryEvent}) {
   return <RegisteredSetupForm event={event} kind="open" label="Open policy-2 event" variant="danger">
     <p>Opening is irreversible and does not freeze the roster, create preparations, close the event or finalize attendance.</p>
     <label className="flex gap-2"><input type="checkbox" name="confirm_open" value="yes" required/> I confirm opening this event with the frozen roster and checkpoints.</label>
@@ -197,7 +216,7 @@ export function RegisteredOpenForm({event}:{event:ManagedEvent}) {
     </>}
   </RegisteredSetupForm>;
 }
-export function RegisteredAssignForm({event,candidates}:{event:ManagedEvent;candidates:{user_id:string}[]}) {
+export function RegisteredAssignForm({event,candidates}:{event:EntryEvent;candidates:{user_id:string}[]}) {
   return <RegisteredSetupForm event={event} kind="assign" label="Assign event Staff">
     <label className="block">Assign active organization Staff
       <select name="staff_user_id" required defaultValue="" className={field}>
