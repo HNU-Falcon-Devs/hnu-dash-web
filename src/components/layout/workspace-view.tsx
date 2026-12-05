@@ -27,7 +27,7 @@ export function WorkspaceView({ identity }: { identity?: AccountIdentity | null 
                 </div>
               ) : (
                 <div>
-                  <p className="text-sm text-dash-muted">Student identity not linked. Your verified HNU account and any separately assigned organization permissions remain available.</p>
+                  <p className="text-sm text-dash-muted">Student identity not linked. Linking is checked automatically at sign-in. If your roster record was added later or the check could not complete, you can recheck here. Your verified HNU account and any separately assigned organization permissions remain available.</p>
                   <IdentityLinkForm key={identity.actor} actor={identity.actor} />
                 </div>
               )}

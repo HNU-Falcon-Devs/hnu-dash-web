@@ -9,8 +9,8 @@ export function IdentityLinkForm({ actor }: { actor: string }) {
   return (
     <form action={action} className="mt-3 space-y-2">
       <input type="hidden" name="confirm_identity" value="yes" readOnly />
-      <Button type="submit" isLoading={pending}>
-        {pending ? "Checking student identity…" : "Check my student identity"}
+      <Button type="submit" variant="outline" isLoading={pending}>
+        {pending ? "Checking student identity…" : "Recheck student identity"}
       </Button>
       {pending ? <p role="status" className="text-sm text-dash-muted">Checking your current verified account.</p> :
         state !== "idle" && <p role={state === "unavailable" ? "alert" : "status"} className="text-sm text-dash-muted">

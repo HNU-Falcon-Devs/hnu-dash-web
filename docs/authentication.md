@@ -73,7 +73,7 @@ continues to govern data access. No user-controlled claims or role metadata
 grant administrative rights.
 
 The session uses Supabase SSR PKCE code exchange and cookie storage. Next.js
-Proxy refreshes tokens; Sign out revokes the Supabase session. The home page and operational routes remain protected by verified HNU identity and Backend authorization. Home consumes A1a's caller-only account projection; an explicit student identity check uses the current caller only, never a supplied student ID.
+Proxy refreshes tokens; Sign out revokes the Supabase session. The home page and operational routes remain protected by verified HNU identity and Backend authorization. After successful verified OAuth exchange, the callback makes one bounded best-effort caller-only A1a link attempt on the same verified cookie-backed account, then redirects Home. Home reads the authoritative account projection without writes. An unconfirmed link does not block a still-verified sign-in; a recheck is available only for recovery when no link is confirmed. Identity writes require HTTPS to Supabase or an explicitly local loopback HTTP endpoint for synthetic development. No supplied student ID or role grant.
 
 ## Live verification checklist (not replaceable with unit tests)
 
@@ -87,7 +87,7 @@ Proxy refreshes tokens; Sign out revokes the Supabase session. The home page and
    hosted Auth logs); existing unauthorized sessions must fail the server-side
    `hnu_verified_user` check.
 6. Independently confirm no administrator row or organization membership is
-   granted to a newly created account; signup never grants a student link by itself. A separate explicit caller-only A1a check may link an authoritative matching student.
+   granted to a newly created account; signup never grants a student link by itself. Verify that successful verified sign-in automatically links an exact authoritative roster match and Home displays only the own projection; repeated Home reads do not write. An unmatched, ambiguous or unavailable link must not block independent authorized roles. Verify deliberate recovery after a later synthetic roster import.
 7. Confirm Backend RLS denies writes to administrative and roster operations
    for a newly created ordinary user. Do not write real student data to tests.
 8. Check the provider's account email and confirmation timestamp. If a valid

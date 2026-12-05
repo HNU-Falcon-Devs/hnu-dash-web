@@ -2,13 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { getVerifiedSession, sameVerifiedSession } from "@/lib/auth";
+import { isIdentityTransportSafe } from "@/lib/supabase/env";
 
 export type LinkState = "idle" | "checked" | "not_linked" | "unavailable";
 
 export async function onboardIdentity(expectedActor: string, _previous: LinkState, form: FormData): Promise<LinkState> {
   const session = await getVerifiedSession();
   if (session.status !== "authenticated" || session.actor !== expectedActor ||
-      form.get("confirm_identity") !== "yes" || !await sameVerifiedSession(session)) return "unavailable";
+      form.get("confirm_identity") !== "yes" || !isIdentityTransportSafe() || !await sameVerifiedSession(session)) return "unavailable";
   try {
     const result = await session.client.rpc("onboard_student_identity");
     if (!await sameVerifiedSession(session) || result.error || !result.data ||

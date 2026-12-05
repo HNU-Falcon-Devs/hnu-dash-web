@@ -32,6 +32,14 @@ describe("A1a own identity projection", () => {
     expect(JSON.stringify(result)).not.toContain("Foreign data");
   });
 
+  it("loads the linked projection after sign-in and never writes on Home reads or refresh", async () => {
+    const linked = { ...projection, student: { student_id: "00001", full_name: "Synthetic Student", program_code: "BSIT", year_level: 2 } };
+    rpc.mockResolvedValue({ data: linked, error: null });
+    expect(await loadHomeIdentity()).toMatchObject({ status: "authenticated", identity: { student: linked.student } });
+    expect(await loadHomeIdentity()).toMatchObject({ status: "authenticated", identity: { student: linked.student } });
+    expect(rpc.mock.calls).toEqual([["my_account_identity"], ["my_account_identity"]]);
+  });
+
   it("accepts a linked student's exact own projection", () => {
     const linked = { ...projection, student: { student_id: "00001", full_name: "Synthetic Student", program_code: "BSIT", year_level: 2 } };
     expect(parseIdentity(linked, actor, email)).toEqual(linked);

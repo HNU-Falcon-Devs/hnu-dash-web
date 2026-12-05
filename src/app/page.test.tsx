@@ -23,6 +23,7 @@ describe("protected home page", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Attendance workspace" })).toBeInTheDocument();
     expect(screen.getByText("Synthetic Student")).toBeInTheDocument();
     expect(screen.getByText(/Student ID: 00001/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Recheck student identity" })).not.toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(within(screen.getByRole("main")).getByText(/Synthetic evaluation only/)).toBeInTheDocument();
@@ -47,7 +48,8 @@ describe("protected home page", () => {
     render(<Providers>{await Home()}</Providers>);
     expect(screen.getByText("Platform administrator")).toBeInTheDocument();
     expect(screen.getByText(/Student identity not linked/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Check my student identity" })).toBeInTheDocument();
+    expect(screen.getByText(/Linking is checked automatically at sign-in/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Recheck student identity" })).toBeInTheDocument();
     expect(screen.getByText(/Organization Head/)).toBeInTheDocument();
     expect(screen.getByText(/Officer \(Staff\)/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Synthetic Org A" })).toHaveAttribute("href", "/organizations/00000000-0000-4000-8000-000000000002");
@@ -58,7 +60,7 @@ describe("protected home page", () => {
     vi.mocked(loadHomeIdentity).mockResolvedValue({ status: "authenticated", email: "student@hnu.edu.ph", identity: null });
     render(<Providers>{await Home()}</Providers>);
     expect(screen.getByRole("alert")).toHaveTextContent("Account details unavailable");
-    expect(screen.queryByRole("button", { name: "Check my student identity" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Recheck student identity" })).not.toBeInTheDocument();
     expect(screen.queryByText("Platform administrator")).not.toBeInTheDocument();
   });
 
