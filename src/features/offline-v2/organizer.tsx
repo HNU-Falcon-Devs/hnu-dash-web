@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
-import { BASIS, LOSS, PAGE_SIZE, addHours, changedWindows, normalizeWindows, overlaps, utc, withinBounds,
+import { BASIS, LOSS, PAGE_SIZE, addHours, changedWindows, normalizeWindows, overlaps, utc, withinBounds, formatCentavos, sameTime,
   type Claim, type FixtureContext, type Preparation, type Window } from "./contract";
 import { firstPage, type Manager, type Operation, type PageOffsets } from "./manager";
 
@@ -157,12 +157,13 @@ function Organizer({manager,registered=false}:{manager:Manager;registered?:boole
     void run(()=>manager.submit(operation,true));
   }
   const s=view?.summary;
-  const blocked=busy||manager.session.pending!==null||manager.session.lost;
+  const blocked=busy||manager.session.pending!==null||manager.session.lost||manager.session.finalization!==undefined;
   return <section aria-label={registered?"Registered policy-2 organizer":"Synthetic successor organizer"} className="space-y-4">
     <Card><CardHeader><CardTitle>{c.title} — {registered?"Policy 2 organizer":"Policy 2 fixture"}</CardTitle></CardHeader><CardContent className="space-y-3">
       <p>{registered?"Registered event, synthetic acceptance only. No institutional attendance or activation approval.":"Fixture-only. Not an operational event route or institutional attendance."} The Backend owns all authorization and state.</p>
       <Button type="button" size="sm" disabled={busy} onClick={()=>refresh(offsets)}>Refresh authoritative evidence</Button>
       <p ref={statusRef} tabIndex={-1} role="status" aria-live="polite">{busy?"Loading scoped evidence…":message}</p>
+      {!view&&!busy&&<p role="alert">Scoped evidence unavailable. Refresh before any new action; no results are inferred.</p>}
       {manager.session.lost&&<p role="alert">Session state lost. Reconcile with support before any new action.</p>}
       {manager.session.pending&&<div>
         <p role="alert">{manager.session.pendingOutcome==="conflict"
@@ -211,8 +212,8 @@ function Organizer({manager,registered=false}:{manager:Manager;registered?:boole
             kind:"confirm",acknowledge:checked(data,"acknowledge"),why:value(data,"why")
           })}><p>Confirmation is separate from finalization. Accounted losses are not completed synchronization.</p><Acknowledge/>
             <Reason required={s.unused_assignments>0||s.known_preparations===0}/></ExplicitForm>}
-        {c.obligation_version!==2&&s.event_state==="SYNCING"&&s.can_finalize&&<ExplicitForm label="Finalize event manually" disabled={blocked}
-          onSubmit={()=>submit({kind:"finalize"})}><p>Irreversible synthetic prototype results. Backend rechecks readiness and confirmation.</p></ExplicitForm>}
+        {s.event_state==="SYNCING"&&s.can_finalize&&<ExplicitForm label="Finalize event manually" disabled={blocked}
+          onSubmit={()=>submit({kind:"finalize"})}><p>Irreversible synthetic prototype results. Backend rechecks readiness and confirmation. {c.obligation_version===2&&"All eligible winners, including optional evidence, materialize; only required checkpoints determine attendance and original assessment."}</p></ExplicitForm>}
         <p>Evidence ready: {s.evidence_ready?"Yes":"No"}; reconciliation confirmed: {s.reconciliation_confirmed?"Yes":"No"}.</p>
       </CardContent></Card>
       <Card><CardHeader><CardTitle>Preparation accounting</CardTitle></CardHeader><CardContent className="space-y-3">
@@ -241,18 +242,23 @@ function Organizer({manager,registered=false}:{manager:Manager;registered?:boole
         <Pager name="claims" offset={offsets.claims} length={view.claims.length} disabled={busy}
           go={claims=>refresh({...offsets,claims})}/>
       </CardContent></Card>
-      {c.obligation_version===2?<p role="status">A2 coverage, finalization and results are unavailable until W2.</p>:<Card><CardHeader><CardTitle>{s.event_state==="FINALIZED"?"Materialized checkpoint evidence":"Provisional checkpoint coverage"}</CardTitle></CardHeader><CardContent className="space-y-3">
+      <Card><CardHeader><CardTitle>{s.event_state==="FINALIZED"?"Materialized checkpoint evidence":"Provisional checkpoint coverage"}</CardTitle></CardHeader><CardContent className="space-y-3">
         <p>Pages are independent reads and may change before confirmation. Missing provisional evidence is not finalized absence.</p>
         {!view.coverage.length&&<p role="status">No coverage rows on this page.</p>}
-        {view.coverage.map(row=><p key={row.student_id+":"+row.checkpoint_id}>{row.student_id} · {row.checkpoint_label} ·
-          {row.provisional_capture_id?row.validated_capture_at:"No winner"} · {row.final_receipt_id??"No final receipt"}</p>)}
+        {view.coverage.map(row=><div key={row.student_id+":"+row.checkpoint_id}><p>{row.student_id} · {row.checkpoint_label} ·
+          {row.provisional_capture_id?row.validated_capture_at:"No winner"} · {row.final_receipt_id??"No final receipt"}</p>
+          {row.obligation_version===2&&<p>{row.category} · {row.required?"Required":"Optional"} · Frozen rate {formatCentavos(row.rate_centavos!)} · {row.finalized?
+            (row.required&&!row.final_receipt_id?"Missed required checkpoint":"No required miss")+" · Original missed amount "+formatCentavos(row.missed_centavos!):"Missed amount pending finalization"}</p>}
+        </div>)}
         <Pager name="coverage" offset={offsets.coverage} length={view.coverage.length} disabled={busy}
           go={coverage=>refresh({...offsets,coverage})}/>
-      </CardContent></Card>}
-      {c.obligation_version!==2&&s.event_state==="FINALIZED"&&<Card><CardHeader><CardTitle>Finalized synthetic results</CardTitle></CardHeader><CardContent className="space-y-3">
+      </CardContent></Card>
+      {s.event_state==="FINALIZED"&&<Card><CardHeader><CardTitle>Finalized synthetic results</CardTitle></CardHeader><CardContent className="space-y-3">
         <p>Backend finalized {s.finalized_records} records at {s.finalized_at} by {s.finalized_by}.</p>
         {!view.results.length&&<p role="status">No results on this page.</p>}
-        {view.results.map(row=><p key={row.student_id}>{row.student_id} · {row.status} · {row.accepted_checkpoint_count}/{row.required_checkpoint_count}</p>)}
+        {c.obligation_version===2&&<p>Original Backend assessment, not a balance or settlement status. Required counts exclude optional winners. Checkpoint breakdown is paginated above.</p>}
+        {manager.session.finalization&&sameTime(manager.session.finalization.receipt.finalized_at,s.finalized_at)&&manager.session.finalization.receipt.finalized_by===s.finalized_by&&manager.session.finalization.receipt.record_count===s.finalized_records&&manager.session.finalization.receipt.winner_count===s.provisional_winners&&<p>Original finalization receipt: {String(manager.session.finalization.receipt.finalized_at)} · {String(manager.session.finalization.receipt.finalized_by)} · {String(manager.session.finalization.receipt.winner_count)} winners · {String(manager.session.finalization.receipt.record_count)} records.</p>}
+        {view.results.map(row=><p key={row.student_id}>{row.student_id} · {row.status} · {row.accepted_checkpoint_count}/{row.required_checkpoint_count}{row.obligation_version===2&&" required · "+row.category+" · Original assessment "+formatCentavos(row.assessed_centavos!)}</p>)}
         <Pager name="results" offset={offsets.results} length={view.results.length} disabled={busy}
           go={results=>refresh({...offsets,results})}/>
       </CardContent></Card>}

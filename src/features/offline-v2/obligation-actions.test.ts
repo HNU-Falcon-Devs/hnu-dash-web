@@ -152,3 +152,23 @@ describe("A2 scoped RPC actions",()=>{
     expect(rpc.mock.calls.some(([n])=>["get_event_checkpoint_coverage_v2","get_event_finalized_results_v2","finalize_event_v2"].includes(n))).toBe(false);
   });
 });
+
+it("admits only scoped version-specific W2 RPCs and rejects stale frozen rules",async()=>{
+  detail={...frozen,state:"OPEN",opened_at:context.starts_at,capabilities:{...frozen.capabilities,can_open:false}};
+  const c=organizerContext((await managedEntry(ORG,EVENT,ACTOR,2))!.detail)!;
+  const names=["get_event_checkpoint_coverage_obligations_v2","get_event_finalized_results_obligations_v2","finalize_event_obligations_v2"];
+  const original=rpc.getMockImplementation()!;
+  rpc.mockImplementation(async(name,args)=>names.includes(name)?ok([]):original(name,args));
+  const page={p_event_id:EVENT,p_limit:200,p_offset:0};
+  for(const name of names) {
+    const args=name.startsWith("finalize")?{p_event_id:EVENT}:page;
+    expect(await registeredOrganizerRpc(c,name,args)).toEqual(ok([]));
+    expect(await registeredOrganizerRpc(c,name,{...args,p_event_id:OUT})).toEqual(denied);
+    expect(await registeredOrganizerRpc(c,name,{...args,actor_id:ACTOR})).toEqual(denied);
+  }
+  expect(await registeredOrganizerRpc(c,names[0],{...page,p_limit:201})).toEqual(denied);
+  expect(await registeredOrganizerRpc(c,"unknown_rpc",{p_event_id:EVENT})).toEqual(denied);
+  expect(await registeredOrganizerRpc({...c,roster_count:2},names[0],page)).toEqual(denied);
+  expect(await registeredOrganizerRpc({...c,checkpoints:c.checkpoints.map(w=>({...w,regular_rate_centavos:1}))},names[0],page)).toEqual(denied);
+  expect(rpc.mock.calls.filter(([name])=>names.includes(name))).toHaveLength(3);
+});

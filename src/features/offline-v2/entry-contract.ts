@@ -93,7 +93,7 @@ export function parseManaged(value: unknown, org: string, event: string, actor: 
 }
 export function organizerContext(e: ManagedBase & { obligation_version?: 2 }): FixtureContext | null {
   const context: FixtureContext = {
-    policy_version: 2, ...(e.obligation_version === 2 ? { obligation_version: 2 as const } : {}), event_id: e.event_id, organization_id: e.organization_id, actor_id: e.actor_id,
+    policy_version: 2, ...(e.obligation_version === 2 ? { obligation_version: 2 as const, roster_count:e.roster_count??undefined } : {}), event_id: e.event_id, organization_id: e.organization_id, actor_id: e.actor_id,
     role: e.role, title: e.title, starts_at: e.starts_at, ends_at: e.ends_at,
     closed_at: e.closed_at, checkpoints: e.checkpoints,
   };

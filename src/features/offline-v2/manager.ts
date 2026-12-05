@@ -2,6 +2,7 @@ import { addHours, BASIS, basisReference, bool, changedWindows, compareText, com
   LOSS, normalizeWindows, obj, oneOf, overlaps, PAGE_SIZE, parseAccounting, parseClaim, parseCoverage,
   parsePage, parsePreparation, parseResult, parseSummary, reason, sameTime, utc, uuid, validContext, withinBounds,
   type Claim, type FixtureContext, type Preparation, type Summary, type Window, type Row } from "./contract";
+import { finalizationName, scopedOrganizerArgs } from "./organizer-rpc-contract";
 
 export type Rpc = (name: string, args: Row) => Promise<{data: unknown; error: {code?: string}|null}>;
 export type Transport = { verify: (context: FixtureContext) => Promise<boolean>; rpc: Rpc };
@@ -30,13 +31,14 @@ export async function readSnapshot(c:FixtureContext,t:Transport,offsets:PageOffs
     return r.data;
   }
   const s=parseSummary(await read("get_event_offline_summary_v2"),c.event_id);
-  if (!s) return null;
+  if (!s||c.obligation_version===2&&(s.provisional_winners>c.roster_count!*c.checkpoints.length||
+    s.event_state==="FINALIZED"&&s.finalized_records!==c.roster_count)) return null;
   const page=(offset:number)=>({p_limit:PAGE_SIZE,p_offset:offset});
   const [p,q,v,f]=await Promise.all([
     read("get_event_offline_preparations_v2",page(offsets.preparations)),
     read("get_event_offline_claims_v2",{...page(offsets.claims),p_exceptions_only:offsets.exceptionsOnly}),
-    c.obligation_version===2?Promise.resolve([]):read("get_event_checkpoint_coverage_v2",page(offsets.coverage)),
-    c.obligation_version!==2&&s.event_state==="FINALIZED"?read("get_event_finalized_results_v2",page(offsets.results)):Promise.resolve([])
+    read(c.obligation_version===2?"get_event_checkpoint_coverage_obligations_v2":"get_event_checkpoint_coverage_v2",page(offsets.coverage)),
+    s.event_state==="FINALIZED"?read(c.obligation_version===2?"get_event_finalized_results_obligations_v2":"get_event_finalized_results_v2",page(offsets.results)):Promise.resolve([])
   ]);
   const preparations=parsePage(p,parsePreparation,r=>r.assignment_id,(a,b)=>compareTime(a.assigned_at,b.assigned_at)||compareText(a.assignment_id,b.assignment_id));
   const claims=parsePage(q,r=>parseClaim(r,c),r=>r.capture_id,(a,b)=>compareTime(a.received_at,b.received_at)||compareText(a.capture_id,b.capture_id));
@@ -49,7 +51,30 @@ export async function readSnapshot(c:FixtureContext,t:Transport,offsets:PageOffs
     claims.some(r=>offsets.exceptionsOnly&&r.initial_disposition!=="exception"||
       s.event_state!=="FINALIZED"&&r.final_receipt_id!==null||
       s.event_state==="FINALIZED"&&(r.disposition==="exception"||r.provisional_winner!==(r.final_receipt_id!==null)))||
-    (c.obligation_version!==2&&s.event_state==="FINALIZED"&&results.length!==Math.max(0,Math.min(PAGE_SIZE,s.finalized_records!-offsets.results)))) return null;
+    (s.event_state==="FINALIZED"&&results.length!==Math.max(0,Math.min(PAGE_SIZE,s.finalized_records!-offsets.results)))) return null;
+  if(c.obligation_version===2) {
+    const total=c.roster_count!*c.checkpoints.length;
+    if(coverage.length!==Math.max(0,Math.min(PAGE_SIZE,total-offsets.coverage)))return null;
+    // Every participant has every frozen checkpoint, including optional ones.
+    // Verify page position and category coherence without deriving assessments.
+    const ordered=[...c.checkpoints].sort((a,b)=>a.sort_order-b.sort_order||compareText(a.checkpoint_id,b.checkpoint_id));
+    const categories=new Map<string,string>();
+    for(const [i,row] of coverage.entries()) {
+      const index=(offsets.coverage+i)%ordered.length;
+      const prev=coverage[i-1];
+      if(row.checkpoint_id!==ordered[index].checkpoint_id||prev&&(index===0?prev.student_id===row.student_id:prev.student_id!==row.student_id)||
+        categories.has(row.student_id)&&categories.get(row.student_id)!==row.category)return null;
+      categories.set(row.student_id,row.category!);
+    }
+    if(results.some(row=>categories.has(row.student_id)&&categories.get(row.student_id)!==row.category))return null;
+    for(const row of results) {
+      const studentRows=coverage.filter(p=>p.student_id===row.student_id);
+      if(studentRows.length===ordered.length&&row.accepted_checkpoint_count!==studentRows.filter(p=>p.required&&p.final_receipt_id!==null).length)return null;
+    }
+    if(new Set(coverage.flatMap(row=>row.provisional_capture_id?[row.provisional_capture_id]:[])).size!==coverage.filter(row=>row.provisional_capture_id!==null).length||
+      new Set(coverage.flatMap(row=>row.final_receipt_id?[row.final_receipt_id]:[])).size!==coverage.filter(row=>row.final_receipt_id!==null).length)return null;
+    if(offsets.coverage===0&&coverage.length===total&&coverage.filter(row=>row.provisional_capture_id!==null).length!==s.provisional_winners)return null;
+  }
   // Separate Backend calls are not an atomic snapshot. A changed summary
   // invalidates the view; even equal summaries cannot prove identical winners.
   const latest=parseSummary(await read("get_event_offline_summary_v2"),c.event_id);
@@ -102,10 +127,10 @@ function makeRequest(c:FixtureContext,s:Summary,operation:Operation,now:string,c
     (!needsAck||operation.acknowledge&&why)&&(operation.why===""||why)) {
     return request("confirm_offline_reconciliation_v2",{p_acknowledge_unused:operation.acknowledge,p_reason:optionalReason(operation.why)});
   }
-  if(operation.kind==="finalize"&&c.obligation_version!==2&&s.can_finalize) return request("finalize_event_v2",{});
+  if(operation.kind==="finalize"&&s.can_finalize) return request(finalizationName(c.obligation_version),{});
   return null;
 }
-function validReceipt(c:FixtureContext,req:Request,data:unknown):Row|null {
+export function validReceipt(c:FixtureContext,req:Request,data:unknown):Row|null {
   const r=obj(data),a=req.args,s=req.before;
   if(!r||r.policy_version!==2||!bool(r.replayed)) return null;
   const actor=(at:string,by:string)=>instant(r[at])&&uuid(r[by])&&(r.replayed||r[by]===c.actor_id);
@@ -147,8 +172,10 @@ function validReceipt(c:FixtureContext,req:Request,data:unknown):Row|null {
         r.acknowledged_unused!==a.p_acknowledge_unused||r.reason!==a.p_reason) return null;
       break;
     case "finalize_event_v2":
-      if(!event||r.event_state!=="FINALIZED"||!actor("finalized_at","finalized_by")||
-        !count(r.winner_count)||!count(r.record_count)||r.record_count===0) return null;
+    case "finalize_event_obligations_v2":
+      if(req.name!==finalizationName(c.obligation_version)||!event||r.event_state!=="FINALIZED"||!actor("finalized_at","finalized_by")||
+        !count(r.winner_count)||!count(r.record_count)||r.record_count===0||
+        (c.obligation_version===2?(!s.can_finalize||r.obligation_version!==2||Object.keys(r).length!==9||r.record_count!==c.roster_count||r.winner_count!==s.provisional_winners):Object.hasOwn(r,"obligation_version"))) return null;
       break;
     default:return null;
   }
@@ -156,7 +183,11 @@ function validReceipt(c:FixtureContext,req:Request,data:unknown):Row|null {
 }
 
 type PendingOutcome = "ambiguous"|"conflict"|"denied";
-export type SessionState={ pending:Request|null; pendingOutcome:PendingOutcome|null; dispatching:boolean; receipt:Row|null; closureReceipt:Row|null; closedAt:string|null; lost:boolean };
+function matchesFinalization(s:Summary,receipt:Row) {
+  return s.event_state==="FINALIZED"&&sameTime(s.finalized_at,receipt.finalized_at)&&
+    s.finalized_by===receipt.finalized_by&&s.finalized_records===receipt.record_count&&s.provisional_winners===receipt.winner_count;
+}
+export type SessionState={ finalization?:{request:Request;receipt:Row}; pending:Request|null; pendingOutcome:PendingOutcome|null; dispatching:boolean; receipt:Row|null; closureReceipt:Row|null; closedAt:string|null; lost:boolean };
 // Keep this instance above the mounted panel. An unknown/lost session must be
 // explicitly marked lost by the harness; never create a replacement request.
 export function fixtureSession(c:FixtureContext,mode:"new-fixture"|"lost-session"):SessionState {
@@ -170,10 +201,10 @@ export function createManager(c:FixtureContext,t:Transport,session:SessionState,
   async function refresh(offsets:PageOffsets=firstPage):Promise<Snapshot|null> {
     if(busy) return null;
     busy=true;snapshot=null;
-    try{snapshot=await readSnapshot(scope,t,offsets);return snapshot;}catch{return null;}finally{busy=false;}
+    try{snapshot=await readSnapshot(scope,t,offsets);if(snapshot&&session.finalization&&!matchesFinalization(snapshot.summary,session.finalization.receipt))snapshot=null;return snapshot;}catch{return null;}finally{busy=false;}
   }
   async function dispatch(req:Request):Promise<string> {
-    if(scope.obligation_version===2&&req.name==="finalize_event_v2") return "A2 finalization is unavailable until W2.";
+    if(!scopedOrganizerArgs(req.name,req.args,scope.event_id,scope.obligation_version))return "Request version or scope unavailable. Retain original request for reconciliation.";
     if(session.dispatching) return "Original request still in flight. Wait for its outcome; no replacement allowed.";
     session.dispatching=true;
     const priorUnresolved=session.pendingOutcome!==null;
@@ -224,14 +255,20 @@ export function createManager(c:FixtureContext,t:Transport,session:SessionState,
       const receipt=validReceipt(scope,req,result.data);
       if(!receipt) return "Malformed acknowledgement. Exact retry only.";
       if(req.name==="close_event_v2") {session.closedAt=receipt.closed_at as string;session.closureReceipt=receipt;}
+      if(req.name==="finalize_event_obligations_v2") {
+        const original=session.finalization;
+        if(original&&(!sameTime(original.receipt.finalized_at,receipt.finalized_at)||
+          ["event_id","finalized_by","record_count","winner_count","obligation_version"].some(k=>original.receipt[k]!==receipt[k])))
+          return "Finalization receipt conflicts with original acknowledgement. Exact retry or support only.";
+        session.finalization??={request:structuredClone(req),receipt:structuredClone(receipt)};
+        // Persist the first validated receipt even if refresh or later replay fails.
+        persist?.(session);
+      }
       session.receipt=receipt;
       // Even successful receipts are historical. Always read current state.
       snapshot=await readSnapshot(scope,t,firstPage);
       if(!snapshot) return unavailable+" Exact retry remains available.";
-      if(req.name==="finalize_event_v2"&&(snapshot.summary.event_state!=="FINALIZED"||
-        !sameTime(snapshot.summary.finalized_at,receipt.finalized_at)||
-        snapshot.summary.finalized_by!==receipt.finalized_by||snapshot.summary.finalized_records!==receipt.record_count||
-        snapshot.summary.provisional_winners!==receipt.winner_count)) {
+      if(req.name===finalizationName(scope.obligation_version)&&!matchesFinalization(snapshot.summary,receipt)) {
         snapshot=null;return "Finalized receipt and authoritative summary disagree. Exact retry only.";
       }
       if(req.name==="close_event_v2"&&!["SYNCING","FINALIZED"].includes(snapshot.summary.event_state)||
@@ -254,7 +291,7 @@ export function createManager(c:FixtureContext,t:Transport,session:SessionState,
     context:scope,session,refresh,
     current:()=>snapshot,
     async submit(operation:Operation,confirmed:boolean,now=new Date().toISOString()):Promise<string> {
-      if(busy||session.pending||session.lost||!confirmed||!instant(now)||!snapshot) return "Action blocked. Confirm and refresh evidence; unresolved requests cannot be replaced.";
+      if(busy||session.pending||session.lost||session.finalization||!confirmed||!instant(now)||!snapshot) return "Action blocked. Confirm and refresh evidence; unresolved requests cannot be replaced.";
       const previous=snapshot;
       busy=true;snapshot=null;
       try {
@@ -276,7 +313,7 @@ export function createManager(c:FixtureContext,t:Transport,session:SessionState,
       }
       // A remounted panel may share this session while its previous manager
       // is still awaiting evidence or a write. Never replace its pending intent.
-      if(session.pending||session.dispatching||session.lost) return "Action blocked. Unresolved requests cannot be replaced.";
+      if(session.pending||session.dispatching||session.lost||session.finalization) return "Action blocked. Unresolved requests cannot be replaced.";
       const req=makeRequest(scope,snapshot.summary,operation,now,session.closedAt);
       if(!req) return "Invalid operation or current lifecycle does not permit it.";
       session.pending=req;session.pendingOutcome=null;session.receipt=null;

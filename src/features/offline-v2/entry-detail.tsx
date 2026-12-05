@@ -154,7 +154,6 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
               </>}
             </>}
           </CardContent></Card>
-          {a2&&<p role="status">A2 coverage, finalization and results remain unavailable until W2.</p>}
           {organizer?<RegisteredOrganizerMount key={scope+":"+organizer.starts_at+":"+organizer.ends_at} context={organizer}/>:
             d.state!=="DRAFT"?<p role="alert">Organizer context unavailable. No successor operations are enabled.</p>:
             <p>Organizer closure and reconciliation become available after opening.</p>}

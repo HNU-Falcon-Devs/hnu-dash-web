@@ -1,6 +1,6 @@
 "use server";
 
-import { sameTime, validContext, type FixtureContext, type Row } from "./contract";
+import { sameTime, validContext, validCategoryRules, type FixtureContext, type Row } from "./contract";
 import { organizerContext } from "./entry-contract";
 import { managedEntry, sameEntryIdentity } from "./entry-server";
 import { scopedOrganizerArgs } from "./organizer-rpc-contract";
@@ -13,11 +13,13 @@ async function verifiedOrganizer(expected:FixtureContext) {
   if(!actual||actual.obligation_version!==expected.obligation_version||actual.role!==expected.role||actual.title!==expected.title||
     !sameTime(actual.starts_at,expected.starts_at)||!sameTime(actual.ends_at,expected.ends_at)||
     (expected.closed_at!==null&&!sameTime(expected.closed_at,actual.closed_at))||
-    actual.checkpoints.length!==expected.checkpoints.length||
+    actual.roster_count!==expected.roster_count||actual.checkpoints.length!==expected.checkpoints.length||
     !actual.checkpoints.every((p,i)=>{
       const q=expected.checkpoints[i];
       return p.checkpoint_id===q.checkpoint_id&&p.label===q.label&&p.direction===q.direction&&
-        p.sort_order===q.sort_order&&sameTime(p.opens_at,q.opens_at)&&sameTime(p.closes_at,q.closes_at);
+        p.sort_order===q.sort_order&&sameTime(p.opens_at,q.opens_at)&&sameTime(p.closes_at,q.closes_at)&&
+        (expected.obligation_version!==2||validCategoryRules(p)&&validCategoryRules(q)&&p.regular_required===q.regular_required&&
+          p.regular_rate_centavos===q.regular_rate_centavos&&p.officer_required===q.officer_required&&p.officer_rate_centavos===q.officer_rate_centavos);
     })) return null;
   return {...scope,actual};
 }
@@ -29,8 +31,8 @@ export async function registeredOrganizerRpc(expected:FixtureContext,name:string
   try {
     const scoped=await verifiedOrganizer(expected);
     if(!scoped) return {data:null,error:{code:"42501"}};
-    const input=scopedOrganizerArgs(name,args,scoped.actual.event_id);
-    if(!input||expected.obligation_version===2&&["get_event_checkpoint_coverage_v2","get_event_finalized_results_v2","finalize_event_v2"].includes(name)||name==="extend_event_sync_deadline_v2"&&scoped.actual.role==="admin")
+    const input=scopedOrganizerArgs(name,args,scoped.actual.event_id,scoped.actual.obligation_version);
+    if(!input||name==="extend_event_sync_deadline_v2"&&scoped.actual.role==="admin")
       return {data:null,error:{code:"42501"}};
     // All lifecycle authorization, current readiness, write parameters and
     // transaction semantics remain independently enforced by Backend RPCs.
