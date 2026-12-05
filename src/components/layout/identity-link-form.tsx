@@ -8,7 +8,8 @@ export function IdentityLinkForm({ actor }: { actor: string }) {
   const [state, action, pending] = useActionState(onboardIdentity.bind(null, actor), "idle" as LinkState);
   return (
     <form action={action} className="mt-3 space-y-2">
-      <Button type="submit" name="confirm_identity" value="yes" isLoading={pending}>
+      <input type="hidden" name="confirm_identity" value="yes" readOnly />
+      <Button type="submit" isLoading={pending}>
         {pending ? "Checking student identity…" : "Check my student identity"}
       </Button>
       {pending ? <p role="status" className="text-sm text-dash-muted">Checking your current verified account.</p> :

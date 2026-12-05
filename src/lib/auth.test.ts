@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getAuthState } from "./auth";
+import { getAuthState, getVerifiedSession, sameVerifiedSession } from "./auth";
 import { isSupabaseConfigured } from "./supabase/env";
 import { createClient } from "./supabase/server";
 
@@ -49,5 +49,38 @@ describe("server authentication gate", () => {
   it("fails closed when authorization cannot be checked", async () => {
     rpc.mockResolvedValue({ data: null, error: { message: "unavailable" } });
     expect(await getAuthState()).toEqual({ status: "error" });
+  });
+});
+
+describe("verified session fence", () => {
+  it("rechecks identity and Backend verification on the original client", async () => {
+    const session = await getVerifiedSession();
+    if (session.status !== "authenticated") throw new Error("Expected verified fixture");
+    expect(await sameVerifiedSession(session)).toBe(true);
+    expect(createClient).toHaveBeenCalledTimes(1);
+    expect(getUser).toHaveBeenCalledTimes(2);
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    null,
+    { id: "00000000-0000-4000-8000-000000000002", email: "student@hnu.edu.ph" },
+    { id: "00000000-0000-4000-8000-000000000001", email: "changed@hnu.edu.ph" },
+  ])("rejects absent or changed caller before a scoped RPC", async user => {
+    const session = await getVerifiedSession();
+    if (session.status !== "authenticated") throw new Error("Expected verified fixture");
+    rpc.mockClear();
+    getUser.mockResolvedValue({ data: { user }, error: null });
+    expect(await sameVerifiedSession(session)).toBe(false);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("denies a formerly verified caller after Backend verification fails", async () => {
+    const session = await getVerifiedSession();
+    if (session.status !== "authenticated") throw new Error("Expected verified fixture");
+    rpc.mockResolvedValueOnce({ data: false, error: null });
+    expect(await sameVerifiedSession(session)).toBe(false);
+    rpc.mockRejectedValueOnce(new Error("unavailable"));
+    expect(await sameVerifiedSession(session)).toBe(false);
   });
 });
