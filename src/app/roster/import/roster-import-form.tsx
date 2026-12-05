@@ -7,14 +7,15 @@ import { MAX_CSV_BYTES, parseRosterCsv, type StudentRow, type RosterPreview } fr
 
 const initial: ImportState = { status: "idle", message: "" };
 
-function ImportSubmission({ rows }: { rows: StudentRow[] }) {
+function ImportSubmission({ rows, expectedActor }: { rows: StudentRow[]; expectedActor: string }) {
   const [state, action, pending] = useActionState(importRoster, initial);
   return (
     <form action={action} aria-label="Confirm roster import" className="space-y-4">
+      <input type="hidden" name="expected_actor" value={expectedActor} readOnly />
       <input type="hidden" name="rows" value={JSON.stringify(rows)} readOnly />
       <p className="text-sm text-slate-700 dark:text-slate-300">
         Importing an existing student ID <strong>updates that student&apos;s name, program, and year level</strong>.
-        Only proceed after verifying the source file and institutional approval.
+        The authoritative email may be added but cannot replace an existing different email. This does not bind accounts, activate students, or delete omitted records. Use synthetic data only until institutional approval.
       </p>
       <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" name="confirm_import" value="yes" required
@@ -34,7 +35,7 @@ function ImportSubmission({ rows }: { rows: StudentRow[] }) {
   );
 }
 
-export function RosterImportForm() {
+export function RosterImportForm({ expectedActor }: { expectedActor: string }) {
   const [preview, setPreview] = useState<RosterPreview | null>(null);
   const [fileName, setFileName] = useState("");
   const [version, setVersion] = useState(0);
@@ -69,7 +70,7 @@ export function RosterImportForm() {
           onChange={event => void readFile(event.currentTarget.files?.[0])}
           className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-emerald-50 file:px-3 file:py-1 file:text-emerald-800 dark:border-slate-700 dark:bg-slate-900 dark:file:bg-emerald-950 dark:file:text-emerald-200" />
         <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-          Columns in exact order: <code>student_id,full_name,program_code,year_level</code>.
+          Columns in exact order: <code>student_id,full_name,program_code,year_level,institutional_email</code>.
           Up to 1,000 records. The CSV stays in this browser until you confirm import.
         </p>
       </div>
@@ -91,13 +92,14 @@ export function RosterImportForm() {
             <div>
               <h3 className="mb-2 text-sm font-semibold">Record preview ({preview.rows.length} valid rows)</h3>
               <div className="max-h-80 overflow-auto rounded-lg border border-slate-200 dark:border-slate-700">
-                <table className="w-full min-w-[34rem] text-left text-xs sm:text-sm">
+                <table className="w-full min-w-[48rem] text-left text-xs sm:text-sm">
                   <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800">
                     <tr>
                       <th scope="col" className="px-3 py-2">Student ID</th>
                       <th scope="col" className="px-3 py-2">Full name</th>
                       <th scope="col" className="px-3 py-2">Program</th>
                       <th scope="col" className="px-3 py-2">Year</th>
+                      <th scope="col" className="px-3 py-2">Institutional email</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -107,6 +109,7 @@ export function RosterImportForm() {
                         <td className="px-3 py-2 whitespace-pre-wrap">{row.full_name}</td>
                         <td className="px-3 py-2">{row.program_code}</td>
                         <td className="px-3 py-2">{row.year_level}</td>
+                        <td className="px-3 py-2 break-all">{row.institutional_email}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -115,7 +118,7 @@ export function RosterImportForm() {
             </div>
           )}
           {preview.errors.length === 0 && preview.rows.length > 0 && (
-            <ImportSubmission key={version} rows={preview.rows} />
+            <ImportSubmission key={version} rows={preview.rows} expectedActor={expectedActor} />
           )}
         </div>
       )}

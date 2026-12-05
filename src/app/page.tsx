@@ -1,12 +1,12 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/app-shell";
-import { getAuthState } from "@/lib/auth";
+import { loadHomeIdentity } from "@/lib/account-identity";
 
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
-  const auth = await getAuthState();
+  const auth = await loadHomeIdentity();
   if (auth.status === "signed-out") redirect("/login");
   if (auth.status === "denied") redirect("/login?error=access_denied");
 
@@ -26,5 +26,5 @@ export default async function Home() {
     );
   }
 
-  return <AppShell userEmail={auth.email} />;
+  return <AppShell userEmail={auth.email} identity={auth.identity} />;
 }

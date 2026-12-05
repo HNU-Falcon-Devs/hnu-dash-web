@@ -73,8 +73,7 @@ continues to govern data access. No user-controlled claims or role metadata
 grant administrative rights.
 
 The session uses Supabase SSR PKCE code exchange and cookie storage. Next.js
-Proxy refreshes tokens; Sign out revokes the Supabase session. The home page
-is protected; other navigation areas are still presentation-only.
+Proxy refreshes tokens; Sign out revokes the Supabase session. The home page and operational routes remain protected by verified HNU identity and Backend authorization. Home consumes A1a's caller-only account projection; an explicit student identity check uses the current caller only, never a supplied student ID.
 
 ## Live verification checklist (not replaceable with unit tests)
 
@@ -88,7 +87,7 @@ is protected; other navigation areas are still presentation-only.
    hosted Auth logs); existing unauthorized sessions must fail the server-side
    `hnu_verified_user` check.
 6. Independently confirm no administrator row or organization membership is
-   granted to a newly created account; signup never binds student IDs.
+   granted to a newly created account; signup never grants a student link by itself. A separate explicit caller-only A1a check may link an authoritative matching student.
 7. Confirm Backend RLS denies writes to administrative and roster operations
    for a newly created ordinary user. Do not write real student data to tests.
 8. Check the provider's account email and confirmation timestamp. If a valid

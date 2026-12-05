@@ -1,15 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { importRoster, type ImportState } from "./actions";
-import { getAuthState } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { getVerifiedSession, sameVerifiedSession, type VerifiedSession } from "@/lib/auth";
 
-vi.mock("@/lib/auth", () => ({ getAuthState: vi.fn() }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/auth", () => ({ getVerifiedSession: vi.fn(), sameVerifiedSession: vi.fn() }));
+const actor = "00000000-0000-4000-8000-000000000001";
 
 const idle: ImportState = { status: "idle", message: "" };
 const rows = [
-  { student_id: "00001", full_name: "Synthetic Example", program_code: "BSIT", year_level: 2 },
-  { student_id: "A-002", full_name: "Second Example", program_code: "BSIT", year_level: 4 },
+  { student_id: "00001", full_name: "Synthetic Example", program_code: "BSIT", year_level: 2, institutional_email: "synthetic1@hnu.edu.ph" },
+  { student_id: "A-002", full_name: "Second Example", program_code: "BSIT", year_level: 4, institutional_email: "synthetic2@hnu.edu.ph" },
 ];
 
 const rpc = vi.fn();
@@ -18,14 +17,15 @@ const client = { rpc };
 function fields(value: unknown = rows, confirmed = true) {
   const form = new FormData();
   form.set("rows", JSON.stringify(value));
+  form.set("expected_actor", actor);
   if (confirmed) form.set("confirm_import", "yes");
   return form;
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(getAuthState).mockResolvedValue({ status: "authenticated", email: "admin@hnu.edu.ph" });
-  vi.mocked(createClient).mockResolvedValue(client as unknown as Awaited<ReturnType<typeof createClient>>);
+  vi.mocked(getVerifiedSession).mockResolvedValue({ status: "authenticated", actor, email: "admin@hnu.edu.ph", client } as unknown as VerifiedSession);
+  vi.mocked(sameVerifiedSession).mockResolvedValue(true);
   rpc.mockImplementation(async (name: string) => name === "is_platform_admin"
     ? { data: true, error: null }
     : { data: 2, error: null });
@@ -35,7 +35,7 @@ describe("admin-only roster import Server Action", () => {
   it("calls the approved atomic RPC with only normalized rows and returns its confirmed count", async () => {
     const result = await importRoster(idle, fields());
     expect(rpc).toHaveBeenCalledWith("is_platform_admin");
-    expect(rpc).toHaveBeenCalledWith("import_students", { rows });
+    expect(rpc).toHaveBeenCalledWith("import_student_identities", { rows });
     expect(result).toEqual({
       status: "success", message: "Backend confirmed 2 student records imported or updated.", importedCount: 2,
     });
@@ -44,9 +44,8 @@ describe("admin-only roster import Server Action", () => {
 
   it.each(["signed-out", "denied", "error", "unconfigured"] as const)(
     "rejects %s HNU session before invoking Supabase", async status => {
-      vi.mocked(getAuthState).mockResolvedValueOnce({ status });
+      vi.mocked(getVerifiedSession).mockResolvedValueOnce({ status });
       expect((await importRoster(idle, fields())).status).toBe("error");
-      expect(createClient).not.toHaveBeenCalled();
       expect(rpc).not.toHaveBeenCalled();
     },
   );
@@ -55,27 +54,28 @@ describe("admin-only roster import Server Action", () => {
     rpc.mockResolvedValue({ data: false, error: null });
     const result = await importRoster(idle, fields());
     expect(result.message).toContain("Only platform administrators");
-    expect(rpc).not.toHaveBeenCalledWith("import_students", expect.anything());
+    expect(rpc).not.toHaveBeenCalledWith("import_student_identities", expect.anything());
   });
 
   it("fails closed when administrator verification fails or throws", async () => {
     rpc.mockResolvedValueOnce({ data: null, error: { code: "42501", message: "private" } });
     expect((await importRoster(idle, fields())).message).toContain("Could not verify");
-    expect(rpc).not.toHaveBeenCalledWith("import_students", expect.anything());
+    expect(rpc).not.toHaveBeenCalledWith("import_student_identities", expect.anything());
     rpc.mockRejectedValueOnce(new Error("backend unavailable"));
     expect((await importRoster(idle, fields())).message).toContain("Import failed");
-    expect(rpc).not.toHaveBeenCalledWith("import_students", expect.anything());
+    expect(rpc).not.toHaveBeenCalledWith("import_student_identities", expect.anything());
   });
 
   it("requires server-side confirmation even for a tampered form", async () => {
     const result = await importRoster(idle, fields(rows, false));
     expect(result.message).toContain("Confirm");
-    expect(rpc).not.toHaveBeenCalledWith("import_students", expect.anything());
+    expect(rpc).not.toHaveBeenCalledWith("import_student_identities", expect.anything());
   });
 
   it("blocks invalid JSON, malformed records, duplicates and batches over 1,000", async () => {
     const badJson = new FormData();
     badJson.set("confirm_import", "yes");
+    badJson.set("expected_actor", actor);
     badJson.set("rows", "{oops");
     expect((await importRoster(idle, badJson)).status).toBe("error");
     for (const input of [
@@ -83,9 +83,11 @@ describe("admin-only roster import Server Action", () => {
       [{ ...rows[0], year_level: 7 }],
       [{ ...rows[0], program_code: "bsit" }],
       [rows[0], { ...rows[0] }],
+      [rows[0], { ...rows[1], institutional_email: " SYNTHETIC1@HNU.EDU.PH " }],
+      [{ ...rows[0], institutional_email: "outside@example.com" }],
       Array.from({ length: 1001 }, (_, i) => ({ ...rows[0], student_id: String(i) })),
     ]) expect((await importRoster(idle, fields(input))).status).toBe("error");
-    expect(rpc).not.toHaveBeenCalledWith("import_students", expect.anything());
+    expect(rpc).not.toHaveBeenCalledWith("import_student_identities", expect.anything());
   });
 
   it("reports Backend atomic rejection without exposing SQL or claiming partial success", async () => {
@@ -113,6 +115,24 @@ describe("admin-only roster import Server Action", () => {
     rpc.mockImplementationOnce(async () => ({ data: true, error: null }));
     rpc.mockImplementationOnce(async () => ({ data: 1, error: null }));
     expect((await importRoster(idle, fields())).message).toContain("Unexpected Backend import count");
+  });
+
+  it("rejects a stale actor and a changed session before dispatch", async () => {
+    const stale = fields();
+    stale.set("expected_actor", "another-account");
+    expect((await importRoster(idle, stale)).status).toBe("error");
+    expect(rpc).not.toHaveBeenCalled();
+    vi.mocked(sameVerifiedSession).mockResolvedValueOnce(false);
+    expect((await importRoster(idle, fields())).status).toBe("error");
+    expect(rpc).not.toHaveBeenCalledWith("import_student_identities", expect.anything());
+  });
+
+  it("does not publish success for a changed session after dispatch", async () => {
+    vi.mocked(sameVerifiedSession).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const result = await importRoster(idle, fields());
+    expect(result.status).toBe("error");
+    expect(result.message).toContain("unconfirmed");
+    expect(rpc).toHaveBeenCalledWith("import_student_identities", { rows });
   });
 
   it("never accesses the protected students table directly", async () => {

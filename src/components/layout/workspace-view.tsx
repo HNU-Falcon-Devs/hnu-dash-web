@@ -1,6 +1,8 @@
 import Link from 'next/link';
+import type { AccountIdentity } from '@/lib/account-identity';
+import { IdentityLinkForm } from './identity-link-form';
 
-export function WorkspaceView() {
+export function WorkspaceView({ identity }: { identity?: AccountIdentity | null }) {
   return (
     <div id="dashboard" className="mx-auto max-w-[55rem] space-y-6 lg:py-6">
       <div>
@@ -11,6 +13,40 @@ export function WorkspaceView() {
         <svg className="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z M12 9v5 M12 17h.01" /></svg>
         <span>Synthetic evaluation only. Not approved for institutional attendance.</span>
       </p>
+      {identity !== undefined && (
+        <section aria-labelledby="account-identity" className="space-y-3 rounded-lg border border-dash-border bg-dash-surface p-4 sm:p-6">
+          <h3 id="account-identity" className="text-lg font-semibold">Your account</h3>
+          {identity === null ? (
+            <p role="alert" className="text-sm text-dash-muted">Account details unavailable. <Link href="/" className="underline dash-focus">Retry</Link>. Existing scoped routes remain available.</p>
+          ) : (
+            <>
+              {identity.student ? (
+                <div className="space-y-1 break-words">
+                  <p className="font-medium">{identity.student.full_name}</p>
+                  <p className="text-sm text-dash-muted">Student ID: {identity.student.student_id} · {identity.student.program_code} · Year {identity.student.year_level}</p>
+                </div>
+              ) : (
+                <div>
+                  <p className="text-sm text-dash-muted">Student identity not linked. Your verified HNU account and any separately assigned organization permissions remain available.</p>
+                  <IdentityLinkForm key={identity.actor} actor={identity.actor} />
+                </div>
+              )}
+              {identity.platformAdmin && <p className="text-sm font-medium">Platform administrator</p>}
+              <h4 className="text-sm font-semibold">Organization affiliations</h4>
+              {identity.affiliations.length ? (
+                <ul className="space-y-2 text-sm">
+                  {identity.affiliations.map(affiliation => (
+                    <li key={affiliation.organization_id} className="flex flex-wrap items-baseline gap-x-2 break-words">
+                      {affiliation.name ? <Link className="dash-focus underline text-dash-secondary" href={`/organizations/${affiliation.organization_id}`}>{affiliation.name}</Link> : <span>Organization name unavailable</span>}
+                      <span className="text-dash-muted">— {affiliation.role === "leader" ? "Organization Head" : "Officer (Staff)"}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm text-dash-muted">No active organization affiliations.</p>}
+            </>
+          )}
+        </section>
+      )}
       <div className="divide-y divide-dash-border rounded-[10px] border border-dash-border bg-dash-surface px-4 sm:px-6">
         <section aria-labelledby="workspace-events" className="flex flex-col gap-4 py-6 min-[72rem]:flex-row min-[72rem]:items-center min-[72rem]:justify-between">
           <div className="flex min-w-0 items-start gap-4">

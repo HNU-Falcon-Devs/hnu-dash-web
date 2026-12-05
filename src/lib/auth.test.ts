@@ -16,7 +16,7 @@ beforeEach(() => {
     auth: { getUser }, rpc,
   } as unknown as Awaited<ReturnType<typeof createClient>>);
   getUser.mockResolvedValue({
-    data: { user: { email: "student@hnu.edu.ph" } }, error: null,
+    data: { user: { id: "00000000-0000-4000-8000-000000000001", email: "student@hnu.edu.ph" } }, error: null,
   });
   rpc.mockResolvedValue({ data: true, error: null });
 });

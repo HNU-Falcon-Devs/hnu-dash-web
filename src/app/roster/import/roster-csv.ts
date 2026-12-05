@@ -1,4 +1,6 @@
-export const ROSTER_HEADERS = ["student_id", "full_name", "program_code", "year_level"] as const;
+import { normalizedEmail } from "@/app/organizations/[id]/membership-contract";
+
+export const ROSTER_HEADERS = ["student_id", "full_name", "program_code", "year_level", "institutional_email"] as const;
 export const MAX_ROSTER_ROWS = 1000;
 export const MAX_CSV_BYTES = 1_000_000;
 
@@ -7,6 +9,7 @@ export type StudentRow = {
   full_name: string;
   program_code: string;
   year_level: number;
+  institutional_email: string;
 };
 
 export type RosterPreview = {
@@ -31,6 +34,7 @@ export function validateRosterRows(input: unknown, lineNumbers?: number[]): Rost
   }
 
   const seen = new Set<string>();
+  const seenEmails = new Set<string>();
   for (let index = 0; index < input.length; index++) {
     const line = lineNumbers?.[index] ?? index + 2;
     const value = input[index];
@@ -40,8 +44,8 @@ export function validateRosterRows(input: unknown, lineNumbers?: number[]): Rost
     }
     const record = value as Record<string, unknown>;
     const keys = Object.keys(record);
-    if (keys.length !== 4 || ROSTER_HEADERS.some(key => !keys.includes(key))) {
-      validationError(errors, `Line ${line}: expected exactly four student fields.`);
+    if (keys.length !== ROSTER_HEADERS.length || ROSTER_HEADERS.some(key => !keys.includes(key))) {
+      validationError(errors, `Line ${line}: expected exactly five student fields.`);
       continue;
     }
 
@@ -49,6 +53,7 @@ export function validateRosterRows(input: unknown, lineNumbers?: number[]): Rost
     const fullName = typeof record.full_name === "string" ? record.full_name.trim() : "";
     const programCode = typeof record.program_code === "string" ? record.program_code.trim() : "";
     const year = record.year_level;
+    const email = normalizedEmail(record.institutional_email);
     let valid = true;
     if (!/^[A-Za-z0-9-]{1,64}$/.test(studentId)) {
       validationError(errors, `Line ${line}: student ID must use 1–64 letters, numbers or hyphens.`);
@@ -71,8 +76,18 @@ export function validateRosterRows(input: unknown, lineNumbers?: number[]): Rost
       valid = false;
     }
     seen.add(studentId);
-    if (valid) rows.push({ student_id: studentId, full_name: fullName,
-      program_code: programCode, year_level: year as number });
+    if (email === null) {
+      validationError(errors, `Line ${line}: institutional email must be a valid @hnu.edu.ph address.`);
+      valid = false;
+    } else {
+      if (seenEmails.has(email)) {
+        validationError(errors, `Line ${line}: duplicate institutional email within this import.`);
+        valid = false;
+      }
+      seenEmails.add(email);
+    }
+    if (valid && email !== null) rows.push({ student_id: studentId, full_name: fullName,
+      program_code: programCode, year_level: year as number, institutional_email: email });
   }
 
   if (errors.length === 30) errors.push("Further errors may exist; correct the file and validate again.");
@@ -135,6 +150,9 @@ function splitCsv(text: string): CsvRecord[] {
 }
 
 export function parseRosterCsv(text: string): RosterPreview {
+  if (new TextEncoder().encode(text).length > MAX_CSV_BYTES) {
+    return { rows: [], validCount: 0, errors: ["File exceeds the 1 MB import preview limit."] };
+  }
   let records: CsvRecord[];
   try {
     records = splitCsv(text);
@@ -162,6 +180,7 @@ export function parseRosterCsv(text: string): RosterPreview {
       full_name: values[1],
       program_code: values[2],
       year_level: /^[1-6]$/.test(year) ? Number(year) : year,
+      institutional_email: values[4],
     };
   });
 

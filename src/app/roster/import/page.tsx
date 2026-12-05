@@ -2,14 +2,13 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { getAuthState } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { getVerifiedSession, sameVerifiedSession } from "@/lib/auth";
 import { RosterImportForm } from "./roster-import-form";
 
 export const dynamic = "force-dynamic";
 
 export default async function RosterImportPage() {
-  const auth = await getAuthState();
+  const auth = await getVerifiedSession();
   if (auth.status === "signed-out") redirect("/login");
   if (auth.status === "denied") redirect("/login?error=access_denied");
   if (auth.status !== "authenticated") {
@@ -19,9 +18,9 @@ export default async function RosterImportPage() {
   let authorized = false;
   let roleError = false;
   try {
-    const client = await createClient();
+    const client = auth.client;
     const { data, error } = await client.rpc("is_platform_admin");
-    roleError = Boolean(error);
+    roleError = Boolean(error) || !await sameVerifiedSession(auth);
     authorized = !roleError && data === true;
   } catch {
     roleError = true;
@@ -52,7 +51,7 @@ export default async function RosterImportPage() {
           <>
             <Card>
               <CardHeader><CardTitle>Upload, validate, and preview CSV</CardTitle></CardHeader>
-              <CardContent><RosterImportForm /></CardContent>
+              <CardContent><RosterImportForm key={auth.actor} expectedActor={auth.actor} /></CardContent>
             </Card>
             <Card>
               <CardHeader><CardTitle>Roster readiness</CardTitle></CardHeader>

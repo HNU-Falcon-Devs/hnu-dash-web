@@ -1,7 +1,6 @@
 "use server";
 
-import { getAuthState } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { getVerifiedSession, sameVerifiedSession } from "@/lib/auth";
 import { MAX_CSV_BYTES, validateRosterRows } from "./roster-csv";
 
 export type ImportState = {
@@ -15,11 +14,14 @@ export async function importRoster(
 ): Promise<ImportState> {
   try {
     // Recheck at submission time. The database RPC independently enforces admin access.
-    const auth = await getAuthState();
+    const auth = await getVerifiedSession();
     if (auth.status !== "authenticated") {
       return { status: "error", message: "Your verified HNU session is not authorized. Sign in again." };
     }
-    const supabase = await createClient();
+    if (formData.get("expected_actor") !== auth.actor) {
+      return { status: "error", message: "Your account changed. Reload the import page and review the file again." };
+    }
+    const supabase = auth.client;
     const { data: isAdmin, error: roleError } = await supabase.rpc("is_platform_admin");
     if (roleError) {
       return { status: "error", message: "Could not verify administrator permissions. Try again." };
@@ -32,7 +34,7 @@ export async function importRoster(
     }
 
     const serialized = formData.get("rows");
-    if (typeof serialized !== "string" || serialized.length > MAX_CSV_BYTES) {
+    if (typeof serialized !== "string" || new TextEncoder().encode(serialized).length > MAX_CSV_BYTES) {
       return { status: "error", message: "Invalid or oversized roster submission." };
     }
 
@@ -44,13 +46,19 @@ export async function importRoster(
       return { status: "error", message: "Roster validation failed. Correct the CSV and preview it again." };
     }
 
-    const { data, error } = await supabase.rpc("import_students", { rows: validation.rows });
+    if (!await sameVerifiedSession(auth)) {
+      return { status: "error", message: "Your session changed or could not be verified. Reload the import page." };
+    }
+    const { data, error } = await supabase.rpc("import_student_identities", { rows: validation.rows });
+    if (!await sameVerifiedSession(auth)) {
+      return { status: "error", message: "Import outcome unconfirmed for this session. Reload and verify before retrying." };
+    }
     if (error) {
       if (error.code === "42501") {
         return { status: "error", message: "The Backend denied this import. Check administrator access." };
       }
       if (error.code === "22023" || error.code === "23505" || error.code === "23514") {
-        return { status: "error", message: "The Backend rejected the roster batch. No partial import was committed." };
+        return { status: "error", message: "The Backend rejected the roster batch (invalid data or identity conflict). No partial import was committed." };
       }
       return { status: "error", message: "Import failed. The Backend did not confirm any imported records." };
     }
