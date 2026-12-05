@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { uuid, parsePreparation, parsePage, compareTime, compareText } from "./contract";
 import { parseManaged, parseManagedList, parseRoster, ENTRY_PAGE_SIZE, type ManagedBase } from "./entry-contract";
 import { parseObligationEvent, parseObligationList, parseObligationRoster, parsePopulation, parsePreview, parseDiagnostics, previewToken,
-  isObligationEvent, type EntryEvent } from "./obligation-contract";
+  isObligationEvent, reviewedObligationSetup, type EntryEvent } from "./obligation-contract";
 
 export async function entryIdentity() {
   const client = await createClient();
@@ -90,16 +90,22 @@ export function canFreeze(e: ManagedBase) {
   return e.capabilities.can_freeze && e.checkpoints.length > 0;
 }
 
-export async function previewEntry(context:NonNullable<Awaited<ReturnType<typeof managedEntry>>>,offset:number,diagnosticOffset:number,token:string|null) {
+export async function previewEntry(context:NonNullable<Awaited<ReturnType<typeof managedEntry>>>,offset:number,diagnosticOffset:number,token:string|null,reviewedSetup:string) {
   try {
     const {detail:d,client}=context;
-    if(!isObligationEvent(d)||!d.capabilities.can_edit||!validEntryOffset(offset)||!validEntryOffset(diagnosticOffset)||
+    if(!isObligationEvent(d)||!d.capabilities.can_edit||reviewedObligationSetup(d)!==reviewedSetup||!validEntryOffset(offset)||!validEntryOffset(diagnosticOffset)||
       (token!==null&&!previewToken(token))||((offset>0||diagnosticOffset>0)&&token===null)) return null;
     const response=await client.rpc("preview_event_obligations_v2",{p_event_id:d.event_id,p_limit:ENTRY_PAGE_SIZE,p_offset:offset,p_expected_token:token});
     const preview=response.error?null:parsePreview(response.data,d,offset,token);
     if(!preview||!await sameEntryIdentity(context)) return null;
     const diagnosticResponse=await client.rpc("get_event_unresolved_officers_v2",{p_event_id:d.event_id,p_expected_token:preview.preview_token,p_limit:ENTRY_PAGE_SIZE,p_offset:diagnosticOffset});
     const diagnostics=diagnosticResponse.error?null:parseDiagnostics(diagnosticResponse.data,d.event_id,preview.preview_token,preview.unresolved_officer_count,diagnosticOffset);
-    return diagnostics&&await sameEntryIdentity(context)?{preview,diagnostics,offset,diagnosticOffset}:null;
+    if(!diagnostics||!await sameEntryIdentity(context))return null;
+    // Observe drift across the preview and diagnostic calls. These separate
+    // reads cannot establish an atomic snapshot or rule out ABA.
+    const latest=await managedEntry(d.organization_id,d.event_id,d.actor_id,2,context);
+    if(!latest||!isObligationEvent(latest.detail)||!latest.detail.capabilities.can_edit||
+      reviewedObligationSetup(latest.detail)!==reviewedSetup)return null;
+    return {preview,diagnostics,offset,diagnosticOffset,reviewedSetup};
   } catch {return null;}
 }

@@ -4,11 +4,17 @@ import { Button } from "@/components/ui/button";
 import { loadObligationPreview } from "./entry-actions";
 import { RegisteredSetupForm } from "./entry-forms";
 import { ENTRY_PAGE_SIZE } from "./entry-contract";
-import type { ObligationEvent } from "./obligation-contract";
+import { reviewedObligationSetup, type ObligationEvent } from "./obligation-contract";
 import { RuleSummary } from "./obligation-fields";
 
 type PreviewPage=NonNullable<Awaited<ReturnType<typeof loadObligationPreview>>>;
 export function ObligationPreview({event}:{event:ObligationEvent}) {
+  const reviewedSetup=reviewedObligationSetup(event);
+  // A meaningfully changed displayed setup discards all previous page state,
+  // confirmations and late asynchronous responses from the old mount.
+  return <ReviewedPreview key={reviewedSetup} event={event} reviewedSetup={reviewedSetup}/>;
+}
+function ReviewedPreview({event,reviewedSetup}:{event:ObligationEvent;reviewedSetup:string}) {
   const [page,setPage]=useState<PreviewPage|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
   const live=useRef(false),lock=useRef(false);
   useLayoutEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
@@ -16,10 +22,12 @@ export function ObligationPreview({event}:{event:ObligationEvent}) {
     if(lock.current)return;
     lock.current=true;setBusy(true);setError("");
     try {
-      const next=await loadObligationPreview(event.organization_id,event.event_id,event.actor_id,event.role,offset,diagnosticOffset,token);
+      const next=await loadObligationPreview(event.organization_id,event.event_id,event.actor_id,event.role,offset,diagnosticOffset,token,reviewedSetup);
       if(!live.current)return;
-      setPage(next);
-      if(!next)setError("Preview is stale or unavailable. Reload the event, refresh preview and explicitly reconfirm.");
+      const matching=next?.reviewedSetup===reviewedSetup&&
+        (token===null||next.preview.preview_token===token)&&next.offset===offset&&next.diagnosticOffset===diagnosticOffset?next:null;
+      setPage(matching);
+      if(!matching)setError("Preview is stale or unavailable. Reload the event, review setup, refresh preview and explicitly reconfirm.");
     } catch {if(live.current){setPage(null);setError("Preview unavailable. Reload and refresh before freezing.");}}
     finally {lock.current=false;if(live.current)setBusy(false);}
   }
@@ -53,6 +61,7 @@ export function ObligationPreview({event}:{event:ObligationEvent}) {
       </>}
       {p.can_freeze?<RegisteredSetupForm key={p.preview_token} event={event} kind="freeze" label="Freeze obligations permanently" variant="danger">
         <input type="hidden" name="preview_token" value={p.preview_token}/>
+        <input type="hidden" name="reviewed_setup" value={page.reviewedSetup}/>
         <label className="flex gap-2"><input type="checkbox" name="confirm_freeze" value="yes" required/> I reviewed this preview and confirm the irreversible roster and checkpoint obligation freeze. This does not open the event.</label>
       </RegisteredSetupForm>:<p role="status">Freeze blocked by Backend readiness. Resolve outstanding setup and refresh preview.</p>}
     </fieldset>}

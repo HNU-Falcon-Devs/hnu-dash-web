@@ -129,6 +129,17 @@ export function parseObligationList(v:unknown,org:string,offset:number) {
   }
   return {items,total:r.total,creation_enabled:r.creation_enabled};
 }
+// Canonical reviewed configuration, not a credential or Backend snapshot token.
+// Explicit fields avoid unrelated lifecycle data and JSON property-order differences.
+export function reviewedObligationSetup(e:ObligationEvent):string {
+  return JSON.stringify({
+    policy_version:e.policy_version,obligation_version:e.obligation_version,
+    actor_id:e.actor_id,organization_id:e.organization_id,event_id:e.event_id,role:e.role,
+    title:e.title,starts_at:utc(e.starts_at),ends_at:utc(e.ends_at),audience:audience(e.audience),
+    checkpoints:e.checkpoints.map(p=>({checkpoint_id:p.checkpoint_id,label:p.label,direction:p.direction,
+      sort_order:p.sort_order,opens_at:utc(p.opens_at),closes_at:utc(p.closes_at),...rules(p)})),
+  });
+}
 export const previewToken=(v:unknown):v is string=>typeof v==="string"&&/^[0-9a-f]{64}$/.test(v);
 function pageRows(v:unknown,total:number,offset:number,frozen?:string):Participant[]|null {
   if(!Array.isArray(v)||v.length!==Math.max(0,Math.min(ENTRY_PAGE_SIZE,total-offset))) return null;

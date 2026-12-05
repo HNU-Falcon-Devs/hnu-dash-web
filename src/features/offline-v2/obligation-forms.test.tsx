@@ -1,11 +1,11 @@
 import { beforeEach,describe,it,expect,vi } from "vitest";
-import { fireEvent,render,screen,waitFor,within } from "@testing-library/react";
+import { act,fireEvent,render,screen,waitFor,within } from "@testing-library/react";
 import { RegisteredCreateForm,RegisteredSetupBoundary } from "./entry-forms";
 import { ObligationPreview } from "./obligation-preview";
 import { PopulationPanel } from "./obligation-fields";
 import { createRegisteredEvent,loadObligationPreview,mutateRegisteredEvent,savePopulation } from "./entry-actions";
 import { context,ORG,EVENT,ACTOR,IN,OUT } from "./test-fixtures";
-import type { Audience,ObligationEvent,ObligationIntent,Preview } from "./obligation-contract";
+import { reviewedObligationSetup, type Audience,type ObligationEvent,type ObligationIntent,type Preview } from "./obligation-contract";
 vi.mock("./entry-actions",()=>({createRegisteredEvent:vi.fn(),loadObligationPreview:vi.fn(),mutateRegisteredEvent:vi.fn(),savePopulation:vi.fn()}));
 const population=[{program_code:"BSN",year_level:3}];
 const audience:Audience={regular:{mode:"selected",pairs:population},officer:{mode:"all_eligible",pairs:[]}};
@@ -16,6 +16,7 @@ const intent:ObligationIntent={obligationVersion:2,actorId:ACTOR,organizationId:
 const key="dash:entry:create:"+ACTOR+":"+ORG, token="a".repeat(64);
 const preview:Preview={preview_token:token,total:101,items:[{student_id:"00001",student_name:"Synthetic",program_code:"BSN",year_level:3,category:"regular"}],
   checkpoints:[point],regular_count:101,officer_count:0,unresolved_officer_count:0,can_freeze:true};
+const reviewedSetup=reviewedObligationSetup(event);
 beforeEach(()=>{vi.resetAllMocks();sessionStorage.clear();});
 describe("A2 setup interaction",()=>{
   it("retains exact A2 intent across version forms and gate/population changes",async()=>{
@@ -49,7 +50,7 @@ describe("A2 setup interaction",()=>{
     expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(original);
   });
   it("pages only under original token and removes stale freeze confirmation",async()=>{
-    vi.mocked(loadObligationPreview).mockResolvedValueOnce({preview,diagnostics:[],offset:0,diagnosticOffset:0}).mockResolvedValueOnce(null);
+    vi.mocked(loadObligationPreview).mockResolvedValueOnce({preview,diagnostics:[],offset:0,diagnosticOffset:0,reviewedSetup}).mockResolvedValueOnce(null);
     render(<RegisteredSetupBoundary><ObligationPreview event={event}/></RegisteredSetupBoundary>);
     expect(screen.queryByRole("button",{name:"Freeze obligations permanently"})).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
@@ -57,20 +58,20 @@ describe("A2 setup interaction",()=>{
     expect(screen.getByText(/101 eligible participants/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button",{name:"Next participants"}));
     await screen.findByText(/Preview is stale or unavailable/);
-    expect(loadObligationPreview).toHaveBeenNthCalledWith(2,ORG,EVENT,ACTOR,"head",100,0,token);
+    expect(loadObligationPreview).toHaveBeenNthCalledWith(2,ORG,EVENT,ACTOR,"head",100,0,token,reviewedSetup);
     expect(screen.queryByRole("button",{name:"Freeze obligations permanently"})).not.toBeInTheDocument();
     expect(mutateRegisteredEvent).not.toHaveBeenCalled();
     expect(sessionStorage.length).toBe(0);
   });
   it("renders unresolved officer diagnostics and never offers freeze",async()=>{
-    vi.mocked(loadObligationPreview).mockResolvedValue({preview:{...preview,can_freeze:false,unresolved_officer_count:1},diagnostics:[{user_id:OUT,reason:"ambiguous_auth"}],offset:0,diagnosticOffset:0});
+    vi.mocked(loadObligationPreview).mockResolvedValue({preview:{...preview,can_freeze:false,unresolved_officer_count:1},diagnostics:[{user_id:OUT,reason:"ambiguous_auth"}],offset:0,diagnosticOffset:0,reviewedSetup});
     render(<ObligationPreview event={event}/>);
     fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
     await screen.findByText(/ambiguous auth/);
     expect(screen.queryByRole("button",{name:"Freeze obligations permanently"})).not.toBeInTheDocument();
   });
   it("requires explicit reviewed token freeze and reconciliation acknowledgement",async()=>{
-    vi.mocked(loadObligationPreview).mockResolvedValue({preview,diagnostics:[],offset:0,diagnosticOffset:0});
+    vi.mocked(loadObligationPreview).mockResolvedValue({preview,diagnostics:[],offset:0,diagnosticOffset:0,reviewedSetup});
     vi.mocked(mutateRegisteredEvent).mockResolvedValue({status:"error",message:"Preview stale",reloadRequired:true});
     render(<RegisteredSetupBoundary><ObligationPreview event={event}/></RegisteredSetupBoundary>);
     fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
@@ -82,9 +83,37 @@ describe("A2 setup interaction",()=>{
     const args=vi.mocked(mutateRegisteredEvent).mock.calls[0];
     expect(args.slice(0,4)).toEqual(["freeze",ORG,EVENT,ACTOR]);
     expect(args[4].get("preview_token")).toBe(token);
+    expect(args[4].get("reviewed_setup")).toBe(reviewedSetup);
     expect(args.slice(5)).toEqual([2,"head"]);
     await waitFor(()=>expect(screen.getByRole("button",{name:"Reload event"})).toBeInTheDocument());
     expect(screen.getByRole("button",{name:"Refresh obligation preview"})).toBeDisabled();
+  });
+  it("discards mismatched setup responses even when the token is valid",async()=>{
+    vi.mocked(loadObligationPreview).mockResolvedValue({preview,diagnostics:[],offset:0,diagnosticOffset:0,reviewedSetup:"other"});
+    render(<ObligationPreview event={event}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
+    await screen.findByText(/Preview is stale or unavailable/);
+    expect(screen.queryByRole("form",{name:"Freeze obligations permanently"})).not.toBeInTheDocument();
+  });
+  it("resets preview and confirmation on setup change, ignoring old in-flight responses",async()=>{
+    const page={preview,diagnostics:[],offset:0,diagnosticOffset:0,reviewedSetup};
+    let resolve!:(value:typeof page)=>void;
+    vi.mocked(loadObligationPreview).mockResolvedValueOnce(page).mockImplementationOnce(()=>new Promise(r=>{resolve=r;}));
+    const view=render(<ObligationPreview event={event}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
+    const form=await screen.findByRole("form",{name:"Freeze obligations permanently"});
+    fireEvent.click(within(form).getByLabelText(/I reviewed this preview/));
+    expect(within(form).getByLabelText(/I reviewed this preview/)).toBeChecked();
+    fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
+    const changed={...event,title:"Changed title"};
+    view.rerender(<ObligationPreview event={changed}/>);
+    await act(async()=>resolve(page));
+    expect(screen.queryByRole("form",{name:"Freeze obligations permanently"})).not.toBeInTheDocument();
+    vi.mocked(loadObligationPreview).mockResolvedValue({...page,reviewedSetup:reviewedObligationSetup(changed)});
+    fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
+    const next=await screen.findByRole("form",{name:"Freeze obligations permanently"});
+    expect(within(next).getByLabelText(/I reviewed this preview/)).not.toBeChecked();
+    expect(loadObligationPreview).toHaveBeenLastCalledWith(ORG,EVENT,ACTOR,"head",0,0,null,reviewedObligationSetup(changed));
   });
   it("population read-only for Head, explicit replacement for Admin",()=>{
     const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable={false}/>);

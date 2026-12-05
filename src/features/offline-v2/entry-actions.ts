@@ -5,7 +5,7 @@ import { count, instant, obj, sameTime, uuid, type Row } from "./contract";
 import { creationReceipt, parseIntent, parseManagedList, ENTRY_PAGE_SIZE } from "./entry-contract";
 import { entryIdentity, managedEntry, entryStaff, canFreeze, sameEntryIdentity, scopedPopulation, previewEntry } from "./entry-server";
 import { audience, draftObligation, isObligationEvent, isObligationIntent, obligationReceipt, parseObligationIntent, parseObligationList,
-  parsePopulation, pairs, populationText, previewToken, ruleForm, rules, type EntryIntent, type Pair } from "./obligation-contract";
+  parsePopulation, pairs, populationText, previewToken, reviewedObligationSetup, ruleForm, rules, type EntryIntent, type Pair } from "./obligation-contract";
 import { validateDraftEvent } from "@/app/organizations/[id]/events/validation";
 import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/checkpoints/validation";
 
@@ -121,8 +121,11 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
         if(a2) {
           const token=form.get("preview_token");
           if(!previewToken(token)) return bad("Refresh the obligation preview and explicitly reconfirm the exact token.");
-          const current=await previewEntry(context,0,0,token);
-          if(!current?.preview.can_freeze) return bad("Preview is stale, unavailable or blocked by unresolved officers. Refresh and reconfirm.");
+          const reviewedSetup=form.get("reviewed_setup");
+          if(typeof reviewedSetup!=="string"||!isObligationEvent(d)||reviewedObligationSetup(d)!==reviewedSetup)
+            return bad("Reviewed event setup changed or is unavailable. Reload the event, review setup and refresh the preview.");
+          const current=await previewEntry(context,0,0,token,reviewedSetup);
+          if(!current?.preview.can_freeze) return bad("Preview or reviewed setup is stale, unavailable or blocked by unresolved officers. Reload, review and reconfirm.");
           previewCount=current.preview.total;
           name="freeze_event_obligations_v2";args={...base,p_expected_token:token};
         } else {name="freeze_event_roster_v2";args=base;}
@@ -191,9 +194,9 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
   } catch { return bad(unresolved); }
 }
 
-export async function loadObligationPreview(org:string,event:string,actor:string,role:string,offset:number,diagnosticOffset:number,token:string|null) {
+export async function loadObligationPreview(org:string,event:string,actor:string,role:string,offset:number,diagnosticOffset:number,token:string|null,reviewedSetup:string) {
   const scope=await managedEntry(org,event,actor,2);
-  return scope&&scope.detail.role===role?previewEntry(scope,offset,diagnosticOffset,token):null;
+  return scope&&scope.detail.role===role?previewEntry(scope,offset,diagnosticOffset,token,reviewedSetup):null;
 }
 export async function savePopulation(org:string,actor:string,expected:Pair[],_prior:SetupState,form:FormData):Promise<SetupState> {
   try {

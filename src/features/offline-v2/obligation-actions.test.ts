@@ -5,13 +5,13 @@ import { registeredOrganizerRpc } from "./registered-transport";
 import { managedEntry } from "./entry-server";
 import { organizerContext } from "./entry-contract";
 import { context,ORG,ACTOR,EVENT,IN,OUT } from "./test-fixtures";
-import type { Audience,ObligationIntent } from "./obligation-contract";
+import { reviewedObligationSetup, type ObligationEvent, type Audience,type ObligationIntent } from "./obligation-contract";
 vi.mock("@/lib/supabase/server",()=>({createClient:vi.fn()}));
 vi.mock("next/cache",()=>({revalidatePath:vi.fn()}));
 const population=[{program_code:"BSN",year_level:3}];
 const audience:Audience={regular:{mode:"selected",pairs:population},officer:{mode:"all_eligible",pairs:[]}};
 const rule={regular_required:true,regular_rate_centavos:0,officer_required:false,officer_rate_centavos:0};
-const draft={...context,obligation_version:2,audience,state:"DRAFT",roster_frozen_at:null,opened_at:null,sync_deadline:null,
+const draft:ObligationEvent={...context,obligation_version:2,audience,state:"DRAFT",roster_frozen_at:null,opened_at:null,sync_deadline:null,
   checkpoints:context.checkpoints.map(x=>({...x,...rule})),roster_count:null,active_assignment_count:0,prepared_assignment_count:0,
   capabilities:{can_edit:true,can_freeze:true,can_assign:true,can_open:false}};
 const frozen={...draft,roster_frozen_at:context.starts_at,roster_count:1,capabilities:{...draft.capabilities,can_edit:false,can_freeze:false,can_open:true}};
@@ -44,7 +44,8 @@ beforeEach(()=>{
   });
 });
 function form(fields:Record<string,string>) {const f=new FormData();for(const [k,v] of Object.entries(fields))f.set(k,v);return f;}
-const freeze=()=>form({confirm_freeze:"yes",confirm_reconciled:"yes",preview_token:token});
+const reviewedSetup=reviewedObligationSetup(draft);
+const freeze=()=>form({confirm_freeze:"yes",confirm_reconciled:"yes",preview_token:token,reviewed_setup:reviewedSetup});
 describe("A2 scoped RPC actions",()=>{
   it("uses exact creation intent, including replay after gate/population changes",async()=>{
     enabled=false;pop=[];
@@ -60,10 +61,59 @@ describe("A2 scoped RPC actions",()=>{
     expect(rpc.mock.calls.some(([n])=>n==="freeze_event_obligations_v2"||n==="get_managed_event_v2")).toBe(false);
   });
   it("requires original preview token and diagnostics scope on every page",async()=>{
-    expect(await loadObligationPreview(ORG,EVENT,ACTOR,"head",100,0,null)).toBeNull();
-    expect((await loadObligationPreview(ORG,EVENT,ACTOR,"head",0,0,token))?.preview.total).toBe(1);
+    expect(await loadObligationPreview(ORG,EVENT,ACTOR,"head",100,0,null,reviewedSetup)).toBeNull();
+    expect((await loadObligationPreview(ORG,EVENT,ACTOR,"head",0,0,token,reviewedSetup))?.preview.total).toBe(1);
     expect(rpc).toHaveBeenCalledWith("get_event_unresolved_officers_v2",{p_event_id:EVENT,p_expected_token:token,p_limit:100,p_offset:0});
-    expect(await loadObligationPreview(ORG,EVENT,ACTOR,"head",0,0,"b".repeat(64))).toBeNull();
+    expect(await loadObligationPreview(ORG,EVENT,ACTOR,"head",0,0,"b".repeat(64),reviewedSetup)).toBeNull();
+  });
+  it.each([
+    ["title",{title:"Changed title"}],
+    ["schedule",{starts_at:"2026-12-31T23:00:00Z"}],
+    ["audience",{audience:{regular:{mode:"disabled",pairs:[]},officer:{mode:"all_eligible",pairs:[]}}}],
+  ])("rejects changed %s before preview and freeze with unchanged checkpoints",async(_name,change)=>{
+    detail={...draft,...change};
+    expect(await loadObligationPreview(ORG,EVENT,ACTOR,"head",0,0,null,reviewedSetup)).toBeNull();
+    expect(await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,freeze(),2,"head")).toMatchObject({status:"error",reloadRequired:true});
+    expect(rpc.mock.calls.some(([n])=>n==="preview_event_obligations_v2"||n==="freeze_event_obligations_v2")).toBe(false);
+  });
+  it.each(["preview_event_obligations_v2","get_event_unresolved_officers_v2"])("rejects setup drift during %s, including during freeze revalidation",async(changedAt)=>{
+    const original=rpc.getMockImplementation()!;
+    rpc.mockImplementation(async(name,args)=>{
+      const result=await original(name,args);
+      if(name===changedAt)detail={...draft,title:"Concurrent title"};
+      return result;
+    });
+    expect(await loadObligationPreview(ORG,EVENT,ACTOR,"head",0,0,null,reviewedSetup)).toBeNull();
+    detail=draft;
+    expect(await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,freeze(),2,"head")).toMatchObject({status:"error",reloadRequired:true});
+    expect(rpc.mock.calls.some(([n])=>n==="freeze_event_obligations_v2")).toBe(false);
+  });
+  it("retains canonical setup and token across participant and diagnostic pagination",async()=>{
+    const original=rpc.getMockImplementation()!;
+    const row=preview.items[0];
+    const participants=Array.from({length:101},(_,i)=>({...row,student_id:String(i+1).padStart(5,"0")}));
+    const officers=Array.from({length:101},(_,i)=>({user_id:"33333333-3333-4333-8333-"+String(i+1).padStart(12,"0"),reason:"unverified"}));
+    rpc.mockImplementation(async(name,args)=>{
+      const input=args as {p_offset:number;p_expected_token:string|null};
+      if(name==="preview_event_obligations_v2")return ok({...preview,total:101,regular_count:101,unresolved_officer_count:101,can_freeze:false,items:participants.slice(input.p_offset,input.p_offset+100)});
+      if(name==="get_event_unresolved_officers_v2")return ok({policy_version:2,obligation_version:2,event_id:EVENT,preview_token:token,total:101,items:officers.slice(input.p_offset,input.p_offset+100)});
+      return original(name,args);
+    });
+    expect(await loadObligationPreview(ORG,EVENT,ACTOR,"head",0,0,null,reviewedSetup)).toMatchObject({reviewedSetup,preview:{preview_token:token,items:participants.slice(0,100)},diagnostics:officers.slice(0,100)});
+    expect(await loadObligationPreview(ORG,EVENT,ACTOR,"head",100,100,token,reviewedSetup)).toMatchObject({reviewedSetup,offset:100,diagnosticOffset:100,preview:{preview_token:token,items:participants.slice(100)},diagnostics:officers.slice(100)});
+    expect(rpc).toHaveBeenCalledWith("preview_event_obligations_v2",{p_event_id:EVENT,p_limit:100,p_offset:100,p_expected_token:token});
+    expect(rpc).toHaveBeenCalledWith("get_event_unresolved_officers_v2",{p_event_id:EVENT,p_limit:100,p_offset:100,p_expected_token:token});
+  });
+  it("requires reviewed setup and preserves stale token rejection at freeze",async()=>{
+    const missing=freeze();missing.delete("reviewed_setup");
+    expect(await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,missing,2,"head")).toMatchObject({status:"error",reloadRequired:true});
+    const stale=freeze();stale.set("preview_token","b".repeat(64));
+    expect(await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,stale,2,"head")).toMatchObject({status:"error",reloadRequired:true});
+    expect(rpc.mock.calls.some(([n])=>n==="freeze_event_obligations_v2")).toBe(false);
+    const original=rpc.getMockImplementation()!;
+    rpc.mockImplementation(async(name,args)=>name==="freeze_event_obligations_v2"?{data:null,error:{code:"55000"}}:original(name,args));
+    expect(await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,freeze(),2,"head")).toMatchObject({status:"error",reloadRequired:true});
+    expect(rpc.mock.calls.filter(([n])=>n==="freeze_event_obligations_v2")).toEqual([["freeze_event_obligations_v2",{p_event_id:EVENT,p_expected_token:token}]]);
   });
   it("freezes exact current token and confirms authoritative receipt",async()=>{
     expect((await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,freeze(),2,"head")).status).toBe("success");
