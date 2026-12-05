@@ -3,11 +3,10 @@ import { notFound, redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { getAuthState } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { getVerifiedSession, sameVerifiedSession } from "@/lib/auth";
 import { AssignMembershipForm, MembershipEditor } from "./membership-forms";
 import { isUuid } from "./validation";
-import { isRevision } from "./membership-contract";
+import { isRevision, authorityKey, type Authority } from "./membership-contract";
 
 export const dynamic = "force-dynamic";
 
@@ -25,10 +24,11 @@ export default async function OrganizationDetailsPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = await params;
-  if (!isUuid(id)) notFound();
+  const { id: rawId } = await params;
+  if (!isUuid(rawId)) notFound();
+  const id = rawId.toLowerCase();
 
-  const auth = await getAuthState();
+  const auth = await getVerifiedSession();
   if (auth.status === "signed-out") redirect("/login");
   if (auth.status === "denied") redirect("/login?error=access_denied");
   if (auth.status !== "authenticated") {
@@ -44,10 +44,10 @@ export default async function OrganizationDetailsPage({
   let organizationError = false;
   let membershipError = false;
   let permissionError = false;
-  let isAdmin = false;
+  let authority: Authority | null = null;
 
   try {
-    const supabase = await createClient();
+    const supabase = auth.client;
     const org = await supabase.from("organizations")
       .select("id,name,slug,active")
       .eq("id", id)
@@ -56,6 +56,7 @@ export default async function OrganizationDetailsPage({
     organizationError = Boolean(org.error);
     if (!organizationError && org.data) {
       organization = org.data as Organization;
+      if (organization.id !== id) throw new Error("Organization scope mismatch");
 
       const [members, admin] = await Promise.all([
         supabase.from("organization_memberships")
@@ -65,20 +66,30 @@ export default async function OrganizationDetailsPage({
         supabase.rpc("is_platform_admin"),
       ]);
       membershipError = Boolean(members.error);
-      if (!membershipError) memberships = (members.data ?? []) as Membership[];
-      permissionError = Boolean(admin.error);
-      isAdmin = !permissionError && admin.data === true;
+      if (!membershipError) memberships = ((members.data ?? []) as Membership[]).filter(row => row.organization_id === id && isUuid(row.user_id));
+      permissionError = Boolean(admin.error) || typeof admin.data !== "boolean";
+      if (!permissionError && admin.data === true) authority = { actorId: auth.actor, mode: "admin" };
+      else if (!permissionError && !membershipError && organization.active === true) {
+        const own = memberships.filter(m => m.user_id === auth.actor);
+        if (own.length === 1 && own[0].role === "leader" && own[0].active === true && isRevision(own[0].revision)) {
+          authority = { actorId: auth.actor, mode: "head", headRevision: own[0].revision };
+        }
+      }
     }
   } catch {
     organizationError = true;
   }
 
+  if (!await sameVerifiedSession(auth)) return (
+    <main role="alert" className="p-6">Organization details are unavailable. Please try again.</main>
+  );
+  if (organizationError) authority = null;
   if (!organizationError && !organization) notFound();
 
   return (
     <AppShell userEmail={auth.email} activePath="/organizations">
       <div className="mx-auto max-w-6xl space-y-6">
-        <Link href="/organizations" className="text-sm font-medium text-emerald-700 underline dark:text-emerald-400">
+        <Link href="/organizations" className="text-sm font-medium text-dash-secondary underline dash-focus">
           All organizations
         </Link>
         {organizationError || !organization ? (
@@ -96,11 +107,11 @@ export default async function OrganizationDetailsPage({
               </div>
               <p className="mt-1 text-sm text-slate-500 dark:text-slate-400 break-all">{organization.slug}</p>
               <Link href={`/organizations/${id}/events`}
-                className="mt-3 inline-block text-sm font-semibold text-emerald-700 underline dark:text-emerald-400">
+                className="mt-3 inline-block text-sm font-semibold text-dash-secondary underline dash-focus">
                 View organization events
               </Link>
             </div>
-            <div className={isAdmin ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(19rem,0.85fr)]" : "space-y-6"}>
+            <div className={authority ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(19rem,0.85fr)]" : "space-y-6"}>
               <Card>
                 <CardHeader><CardTitle>Members</CardTitle></CardHeader>
                 <CardContent>
@@ -124,7 +135,7 @@ export default async function OrganizationDetailsPage({
                               {membership.active ? "Active" : "Inactive"}
                             </Badge>
                           </div>
-                          {isAdmin && (isRevision(membership.revision) ? <MembershipEditor organizationId={id} userId={membership.user_id}
+                          {authority && (authority.mode === "admin" || (membership.role === "staff" && membership.user_id !== auth.actor)) && (isRevision(membership.revision) ? <MembershipEditor key={authorityKey(id, authority) + ":" + membership.user_id} authority={authority} organizationId={id} userId={membership.user_id}
                             role={membership.role} active={membership.active} revision={membership.revision} /> : <p role="alert">Membership revision unavailable. Editing is disabled.</p>)}
                         </li>
                       ))}
@@ -132,15 +143,15 @@ export default async function OrganizationDetailsPage({
                   )}
                 </CardContent>
               </Card>
-              {isAdmin && (
+              {authority && (
                 <Card>
-                  <CardHeader><CardTitle>Assign member</CardTitle></CardHeader>
-                  <CardContent><AssignMembershipForm key={id} organizationId={id} organizationName={organization.name} /></CardContent>
+                  <CardHeader><CardTitle>{authority.mode === "head" ? "Assign officer" : "Assign member"}</CardTitle></CardHeader>
+                  <CardContent><AssignMembershipForm key={authorityKey(id, authority)} authority={authority} organizationId={id} organizationName={organization.name} /></CardContent>
                 </Card>
               )}
             </div>
             {permissionError && <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">
-              Could not verify administrator permissions. Membership changes are unavailable.
+              Could not verify administrator permissions or delegated authority. Membership changes are unavailable.
             </p>}
           </>
         )}

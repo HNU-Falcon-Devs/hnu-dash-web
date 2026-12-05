@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { MAX_ROSTER_ROWS, parseRosterCsv, validateRosterRows } from "./roster-csv";
 
-const header = "student_id,full_name,program_code,year_level";
+const header = "student_id,full_name,program_code,year_level,institutional_email";
 const record = (id: string, name = "Synthetic Student", program = "BSIT", year = "3") =>
-  `${id},${name},${program},${year}`;
+  `${id},${name},${program},${year},synthetic-${id.replace(/[^A-Za-z0-9-]/g, "").slice(0, 30) || "empty"}@hnu.edu.ph`;
 
 describe("CSV parsing and preview", () => {
   it("accepts correct headers and preserves leading-zero identifiers", () => {
@@ -11,15 +11,15 @@ describe("CSV parsing and preview", () => {
     expect(result.errors).toEqual([]);
     expect(result.validCount).toBe(2);
     expect(result.rows).toEqual([
-      { student_id: "00001", full_name: "Synthetic Student", program_code: "BSIT", year_level: 3 },
-      { student_id: "A-002", full_name: "Second Student", program_code: "BSIT", year_level: 1 },
+      { student_id: "00001", full_name: "Synthetic Student", program_code: "BSIT", year_level: 3, institutional_email: "synthetic-00001@hnu.edu.ph" },
+      { student_id: "A-002", full_name: "Second Student", program_code: "BSIT", year_level: 1, institutional_email: "synthetic-a-002@hnu.edu.ph" },
     ]);
   });
 
   it("supports BOM, CRLF, quoted commas, escaped quotes and multiline names", () => {
-    const text = "\uFEFF" + header + '\r\n"0003","Doe, Jane",BSIT,2\r\n' +
-      '"0004","Ana ""The Tester"" Cruz",BSIT,3\r\n' +
-      '"0005","Row\nWith newline",BSIT,4\r\n';
+    const text = "\uFEFF" + header + '\r\n"0003","Doe, Jane",BSIT,2,synthetic3@hnu.edu.ph\r\n' +
+      '"0004","Ana ""The Tester"" Cruz",BSIT,3,synthetic4@hnu.edu.ph\r\n' +
+      '"0005","Row\nWith newline",BSIT,4,synthetic5@hnu.edu.ph\r\n';
     const result = parseRosterCsv(text);
     expect(result.errors).toEqual([]);
     expect(result.rows[0].full_name).toBe("Doe, Jane");
@@ -42,11 +42,11 @@ describe("CSV parsing and preview", () => {
       header + '\n00001,"Test"junk,BSIT,1',
     ]) expect(parseRosterCsv(text).errors[0]).toMatch(/quote|quoted/i);
     expect(parseRosterCsv(header + "\n00001,Test,BSIT").errors[0]).toMatch(/invalid student record/);
-    expect(parseRosterCsv(header + "\n00001,Test,BSIT,1,extra").errors[0]).toMatch(/invalid student record/);
+    expect(parseRosterCsv(header + "\n00001,Test,BSIT,1,synthetic@hnu.edu.ph,extra").errors[0]).toMatch(/invalid student record/);
   });
 
   it("reports duplicate IDs after whitespace normalization without listing identifiers in errors", () => {
-    const result = parseRosterCsv(`${header}\n${record("00001")}\n 00001 ,Second Student,BSIT,4\n`);
+    const result = parseRosterCsv(`${header}\n${record("00001")}\n 00001 ,Second Student,BSIT,4,second@hnu.edu.ph\n`);
     expect(result.validCount).toBe(1);
     expect(result.errors.some(e => e.includes("duplicate student ID"))).toBe(true);
     expect(JSON.stringify(result.errors)).not.toContain("00001");
@@ -83,13 +83,24 @@ describe("CSV parsing and preview", () => {
 });
 
 describe("server-side RPC payload validation", () => {
-  const good = { student_id: "00001", full_name: "Test Person", program_code: "BSIT", year_level: 2 };
+  const good = { student_id: "00001", full_name: "Test Person", program_code: "BSIT", year_level: 2, institutional_email: "synthetic@hnu.edu.ph" };
 
   it("revalidates an independently forged payload and normalizes trimming", () => {
     const result = validateRosterRows([{ ...good, student_id: " 00001 ", full_name: " Test Person " }]);
     expect(result.errors).toEqual([]);
     expect(result.rows[0].student_id).toBe("00001");
     expect(result.rows[0].full_name).toBe("Test Person");
+  });
+
+  it("normalizes only approved email syntax and rejects duplicate normalized emails", () => {
+    const valid = validateRosterRows([{ ...good, institutional_email: " SYNTHETIC@HNU.EDU.PH " }]);
+    expect(valid.rows[0].institutional_email).toBe("synthetic@hnu.edu.ph");
+    for (const institutional_email of ["", "x@example.com", "x..y@hnu.edu.ph", "x@hnu.edu.ph.evil", "é@hnu.edu.ph"]) {
+      expect(validateRosterRows([{ ...good, institutional_email }]).errors[0]).toContain("institutional email");
+    }
+    const duplicate = validateRosterRows([good, { ...good, student_id: "00002", institutional_email: "SYNTHETIC@HNU.EDU.PH" }]);
+    expect(duplicate.errors[0]).toContain("duplicate institutional email");
+    expect(JSON.stringify(duplicate.errors)).not.toContain("synthetic@");
   });
 
   it("rejects non-arrays, bad fields, extra keys, nonnumeric years and duplicate IDs", () => {

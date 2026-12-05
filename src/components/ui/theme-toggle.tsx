@@ -6,6 +6,12 @@ import { cn } from '@/utils/cn';
 
 export function ThemeToggle({ className }: { className?: string }) {
   const { theme, setTheme } = useTheme();
+  const [storageError, setStorageError] = React.useState(false);
+  function choose(value: Theme) {
+    const saved = setTheme(value);
+    setStorageError(!saved);
+    return saved;
+  }
 
   const options: { value: Theme; label: string; icon: React.ReactNode }[] = [
     {
@@ -92,17 +98,18 @@ export function ThemeToggle({ className }: { className?: string }) {
     }
 
     event.preventDefault();
-    event.currentTarget.parentElement
-      ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[nextIndex]
-      ?.focus();
-    setTheme(options[nextIndex].value);
+    if (choose(options[nextIndex].value)) {
+      event.currentTarget.parentElement
+        ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[nextIndex]
+        ?.focus();
+    }
   };
 
   return (
+    <div className={cn('space-y-2', className)}>
     <div
       className={cn(
-        'inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200/80 dark:bg-slate-800/80 dark:border-slate-700/80',
-        className
+        'inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-dash-control bg-dash-elevated p-1'
       )}
       role="radiogroup"
       aria-label="Theme selection"
@@ -117,21 +124,23 @@ export function ThemeToggle({ className }: { className?: string }) {
             aria-label={opt.label}
             aria-checked={isActive}
             tabIndex={isActive ? 0 : -1}
-            onClick={() => setTheme(opt.value)}
+            onClick={() => choose(opt.value)}
             onKeyDown={(event) => handleKeyDown(event, index)}
             className={cn(
-              'flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600',
+              'dash-focus flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium motion-safe:transition-colors cursor-pointer',
               isActive
-                ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-700 dark:text-white'
-                : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                ? 'border border-dash-control bg-dash-surface text-foreground font-semibold'
+                : 'border border-transparent text-dash-muted hover:bg-dash-surface hover:text-foreground'
             )}
             title={`Switch to ${opt.label} mode`}
           >
             {opt.icon}
-            <span className="hidden md:inline">{opt.label}</span>
+            <span>{opt.label}</span>
           </button>
         );
       })}
+    </div>
+    {storageError && <p role="alert" className="text-sm text-dash-error-fg">Appearance preference could not be saved. The current choice is unchanged.</p>}
     </div>
   );
 }
