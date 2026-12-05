@@ -2,11 +2,13 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Providers } from "@/components/providers";
 import { getAuthState } from "@/lib/auth";
+import { loadHomeIdentity } from "@/lib/account-identity";
 import Home from "../page";
 import LoginPage from "../login/page";
 import SettingsPage from "./page";
 
 vi.mock("@/lib/auth", () => ({ getAuthState: vi.fn() }));
+vi.mock("@/lib/account-identity", () => ({ loadHomeIdentity: vi.fn() }));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((to: string) => { throw new Error(`Redirect to ${to}`); }),
   useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }),
@@ -34,6 +36,7 @@ describe("authenticated appearance settings", () => {
     expect(document.documentElement).not.toHaveClass("dark");
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
     vi.mocked(getAuthState).mockResolvedValue(verified);
+    vi.mocked(loadHomeIdentity).mockResolvedValue({ ...verified, identity: null });
     view.rerender(<Providers>{await Home()}</Providers>);
     expect(document.documentElement).toHaveClass("dark");
     expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
@@ -61,6 +64,7 @@ describe("authenticated appearance settings", () => {
     const view = render(<Providers>{await SettingsPage()}</Providers>);
     expect(document.documentElement).toHaveClass("dark");
     vi.mocked(getAuthState).mockResolvedValue({ status: "error" });
+    vi.mocked(loadHomeIdentity).mockResolvedValue({ status: "error" });
     view.rerender(<Providers>{await Home()}</Providers>);
     expect(document.documentElement).not.toHaveClass("dark");
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
