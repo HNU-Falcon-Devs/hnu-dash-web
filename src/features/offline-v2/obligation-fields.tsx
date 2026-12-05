@@ -76,3 +76,10 @@ export function ObligationRuleFields({value}:{value?:Rules}) {
 export function RuleSummary({point}:{point:Rules}) {
   return <p className="text-sm">Regular: {point.regular_required?"required":"optional"} · {point.regular_rate_centavos} centavos; Officer: {point.officer_required?"required":"optional"} · {point.officer_rate_centavos} centavos.</p>;
 }
+
+export function AudienceSummary({value}:{value:Audience}) {
+  return <div className="space-y-1 text-sm">{(["regular","officer"] as const).map(category=><p key={category} className="break-words">
+    <span className="capitalize font-medium">{category}: </span>{value[category].mode==="disabled"?"Disabled":value[category].mode==="all_eligible"?"All eligible officers within population":
+      value[category].pairs.map(pair=>pair.program_code+" Year "+pair.year_level).join("; ")}
+  </p>)}</div>;
+}

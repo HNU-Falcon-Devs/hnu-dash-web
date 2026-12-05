@@ -33,7 +33,7 @@ export async function createRegisteredEvent(raw: EntryIntent, retry: boolean): P
       p_organization_id:intent.organizationId,p_limit:ENTRY_PAGE_SIZE,p_offset:0,
     });
     const gate=list.error?null:a2?parseObligationList(list.data,intent.organizationId,0):parseManagedList(list.data,intent.organizationId,0);
-    if(!gate) return {status:"unconfirmed",message:unavailable};
+    if(!gate||!await sameEntryIdentity(auth)) return {status:"unconfirmed",message:unavailable};
     if(!gate.creation_enabled&&!retry) return {status:"rejected",message:"New policy-2 creation is disabled for this organization."};
     // The Backend's admission gate and actor/request receipt are authoritative,
     // including exact replay when creation has since been disabled.
@@ -164,6 +164,7 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
     }
     if(!await sameEntryIdentity(context)) return bad(unavailable);
     const result=await client.rpc(name,args);
+    if(!await sameEntryIdentity(context))return bad(unresolved);
     if(result.error) {
       refresh(org,event);
       if(kind==="open"&&result.error.code==="22023")
@@ -177,6 +178,11 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
       (versioned?receipt.obligation_version!==2:receipt.obligation_version!==undefined)||!verify(receipt)) return bad(unresolved);
     const latest=await managedEntry(org,event,actor,version,context);
     if(!latest||latest.detail.role!==d.role) return bad(unresolved);
+    if(a2&&kind==="edit"&&(!isObligationEvent(latest.detail)||latest.detail.title!==args.p_title||
+      !sameTime(latest.detail.starts_at,args.p_starts_at)||!sameTime(latest.detail.ends_at,args.p_ends_at)||
+      JSON.stringify(latest.detail.audience)!==JSON.stringify(args.p_audience)))return bad(unresolved);
+    if(a2&&(kind==="create-checkpoint"||kind==="update-checkpoint")&&!latest.detail.checkpoints.some(p=>verify(p)))return bad(unresolved);
+    if(a2&&kind==="delete-checkpoint"&&latest.detail.checkpoints.some(p=>p.checkpoint_id===checkpoint))return bad(unresolved);
     // Immutable lifecycle receipts must agree with the authoritative current event.
     if(kind==="freeze"&&(!sameTime(latest.detail.roster_frozen_at,receipt.roster_frozen_at)||latest.detail.roster_count!==receipt.roster_count)||
        kind==="open"&&(!sameTime(latest.detail.opened_at,receipt.opened_at)||latest.detail.state==="DRAFT")) return bad(unresolved);

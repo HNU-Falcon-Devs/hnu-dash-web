@@ -11,7 +11,7 @@ import { entryOffset, ENTRY_PAGE_SIZE, organizerContext } from "./entry-contract
 import { RegisteredSetupForm, RegisteredOpenForm, RegisteredAssignForm, EntryPager, RegisteredSetupBoundary } from "./entry-forms";
 import { RegisteredOrganizerMount } from "./registered-organizer";
 import { isObligationEvent, routeObligation, rules } from "./obligation-contract";
-import { AudienceFields, ObligationRuleFields, RuleSummary } from "./obligation-fields";
+import { AudienceFields, AudienceSummary, ObligationRuleFields, RuleSummary } from "./obligation-fields";
 import { ObligationPreview } from "./obligation-preview";
 
 export type EntryQuery=Record<string,string|string[]|undefined>;
@@ -59,6 +59,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
           <div className="flex flex-wrap gap-2"><Badge variant="outline">Policy 2</Badge><Badge variant="outline">Obligation version {version}</Badge><Badge variant={d.state==="DRAFT"?"warning":"default"}>{d.state}</Badge>
             <Badge variant={d.roster_frozen_at?"success":"outline"}>{d.roster_frozen_at?"Frozen roster":"Roster not frozen"}</Badge></div>
           <p>{formatManila(d.starts_at)} – {formatManila(d.ends_at)} (Asia/Manila) {isObligationEvent(d)?" · Category-based audience":" · Years "+d.target_year_levels.join(", ")}</p>
+          {isObligationEvent(d)&&<AudienceSummary value={d.audience}/>}
           <nav aria-label="Policy-2 event management" className="flex flex-wrap gap-4 text-sm">
             <Link href={href("checkpoints")} className="underline" aria-current={section==="checkpoints"?"page":undefined}>Event configuration &amp; checkpoints</Link>
             <Link href={href("roster")} className="underline" aria-current={section==="roster"?"page":undefined}>Manage roster</Link>

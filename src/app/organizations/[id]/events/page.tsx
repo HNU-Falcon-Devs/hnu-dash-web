@@ -3,8 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { getAuthState } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { getVerifiedSession, sameVerifiedSession } from "@/lib/auth";
 import { isUuid, formatManila } from "./validation";
 import { EditDraftEventForm } from "./event-form";
 import { entryList, obligationList } from "@/features/offline-v2/entry-server";
@@ -30,7 +29,7 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
   const obligationOffset = entryOffset(query.obligation_page);
   if (!isUuid(id)) notFound();
 
-  const auth = await getAuthState();
+  const auth = await getVerifiedSession();
   if (auth.status === "signed-out") redirect("/login");
   if (auth.status === "denied") redirect("/login?error=access_denied");
   if (auth.status !== "authenticated") {
@@ -46,7 +45,7 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
   let canManage = false;
 
   try {
-    const supabase = await createClient();
+    const supabase = auth.client;
     const org = await supabase.from("organizations").select("id,name,slug")
       .eq("id", id).maybeSingle();
     organizationError = Boolean(org.error);
@@ -70,9 +69,12 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
     organizationError = true;
   }
   if (!organizationError && !organization) notFound();
-  const successor = !organizationError && organization && canManage ? await entryList(id,successorOffset) : null;
-  const a2 = !organizationError && organization && canManage ? await obligationList(id,obligationOffset) : null;
-  const scopedA2=a2&&(a2.email===undefined||a2.email===auth.email)&&(!successor||successor.actor===a2.actor)?a2:null;
+  const identity={client:auth.client,actor:auth.actor,email:auth.email};
+  const historical = !organizationError && organization && canManage ? await entryList(id,successorOffset,identity) : null;
+  const successor=historical?.actor===auth.actor?historical:null;
+  const a2 = !organizationError && organization && canManage ? await obligationList(id,obligationOffset,identity) : null;
+  const scopedA2=a2?.actor===auth.actor&&a2.email===auth.email?a2:null;
+  if(!await sameVerifiedSession(auth))return <main role="alert" className="p-8 text-center">Events are unavailable. Account scope changed.</main>;
   const root = `/organizations/${id}/events`;
   const legacyHref = root+`?obligation_page=${obligationOffset/ENTRY_PAGE_SIZE+1}&entry_page=${successorOffset/ENTRY_PAGE_SIZE+1}&legacy_page=`;
   const successorHref = root+`?obligation_page=${obligationOffset/ENTRY_PAGE_SIZE+1}&legacy_page=${legacyOffset/ENTRY_PAGE_SIZE+1}&entry_page=`;

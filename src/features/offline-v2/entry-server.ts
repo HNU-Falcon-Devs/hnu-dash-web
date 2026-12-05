@@ -32,10 +32,10 @@ export async function scopedPopulation(auth:EntryIdentity,org:string) {
     return population!==null&&await sameEntryIdentity(auth)?population:null;
   } catch {return null;}
 }
-export async function obligationList(org:string,offset:number) {
+export async function obligationList(org:string,offset:number,existing?:EntryIdentity) {
   try {
     if(!uuid(org)||!validEntryOffset(offset)) return null;
-    const auth=await entryIdentity();if(!auth) return null;
+    const auth=existing??await entryIdentity();if(!auth) return null;
     const result=await auth.client.rpc("list_managed_events_obligations_v2",{p_organization_id:org,p_limit:ENTRY_PAGE_SIZE,p_offset:offset});
     const list=result.error?null:parseObligationList(result.data,org,offset);
     if(!list||!await sameEntryIdentity(auth)) return null;
@@ -43,10 +43,10 @@ export async function obligationList(org:string,offset:number) {
     return await sameEntryIdentity(auth)?{...list,actor:auth.actor,email:auth.email,population}:null;
   } catch {return null;}
 }
-export async function entryList(org: string, offset: number) {
+export async function entryList(org: string, offset: number, existing?:EntryIdentity) {
   try {
     if (!uuid(org)||!validEntryOffset(offset)) return null;
-    const auth = await entryIdentity();
+    const auth = existing??await entryIdentity();
     if (!auth) return null;
     const result = await auth.client.rpc("list_managed_events_v2", {
       p_organization_id:org,p_limit:ENTRY_PAGE_SIZE,p_offset:offset,

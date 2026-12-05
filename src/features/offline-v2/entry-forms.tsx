@@ -10,7 +10,7 @@ import { uuid } from "./contract";
 import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/checkpoints/validation";
 import { ENTRY_PAGE_SIZE, parseIntent } from "./entry-contract";
 import { draftObligation, parseObligationIntent, isObligationIntent, isObligationEvent, ruleForm, type EntryIntent, type EntryEvent, type Pair } from "./obligation-contract";
-import { AudienceFields } from "./obligation-fields";
+import { AudienceFields, AudienceSummary } from "./obligation-fields";
 
 const initial:SetupState={status:"idle",message:""};
 const field="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950";
@@ -110,7 +110,8 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
       : <form action={action} aria-label={version===2?"Create A2 draft event":"Create draft event"} className="space-y-4" aria-busy={pending}>
         {intent ? <fieldset disabled={pending} className="space-y-3">
           <legend>Unresolved original creation request</legend>
-          <p>{intent.title} · {formatManila(intent.startsAt)} – {formatManila(intent.endsAt)} · {isObligationIntent(intent)?"Audience "+JSON.stringify(intent.audience):"Years "+intent.yearLevels.join(", ")}</p>
+          <p>{intent.title} · {formatManila(intent.startsAt)} – {formatManila(intent.endsAt)}</p>
+          {isObligationIntent(intent)?<AudienceSummary value={intent.audience}/>:<p>Years {intent.yearLevels.join(", ")}</p>}
           <p>Request: {intent.requestId}. Only this original payload can be retried, even if creation is now disabled.</p>
           <label className="flex gap-2"><input type="checkbox" name="retry_exact" value="yes" required/> Retry this exact original request.</label>
           <Button type="submit" isLoading={pending}>Retry original creation</Button>
