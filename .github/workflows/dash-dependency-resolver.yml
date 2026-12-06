@@ -38,8 +38,7 @@ jobs:
             echo "AUDIT $name exit=$rc"
             node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(!a.metadata?.vulnerabilities || a.error) throw Error("invalid audit"); console.log(JSON.stringify({metadata:a.metadata.vulnerabilities,vulnerabilities:a.vulnerabilities}))' "$OUT/$name.json"
           }
-          audit baseline-full
-          audit baseline-prod --omit=dev
+          echo 'Baseline audits recorded in run 47623588123'
           npm view 'cross-spawn@^7.0.6' version --json
           npm view 'minimatch@^10.2.2' version --json
           npm view 'typescript-eslint@^8.56.0' version --json
@@ -47,9 +46,10 @@ jobs:
           npm update cross-spawn --package-lock-only --ignore-scripts --no-audit --no-fund
           cmp package.json "$OUT/baseline-package.json"
           cp package-lock.json "$OUT/cross-lock.json"
-          audit cross-full
-          audit cross-prod --omit=dev
-          npm update minimatch --package-lock-only --ignore-scripts --no-audit --no-fund
+          echo 'Cross-only audits recorded in run 47623588123'
+          npm view @typescript-eslint/typescript-estree@8.72.2 dependencies.minimatch --json
+          npm view @typescript-eslint/typescript-estree@8.73.0 dependencies.minimatch --json
+          npm update typescript-eslint minimatch --package-lock-only --ignore-scripts --no-audit --no-fund
           cmp package.json "$OUT/baseline-package.json"
           cp package-lock.json "$OUT/targeted-lock.json"
           audit targeted-full
