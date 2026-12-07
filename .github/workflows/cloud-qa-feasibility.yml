@@ -1,0 +1,116 @@
+name: DASH cloud QA feasibility
+on:
+  push:
+    branches: [qa/cloud-browser-feasibility]
+    paths: [.github/workflows/cloud-qa-feasibility.yml]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI: true
+      NEXT_TELEMETRY_DISABLED: 1
+      NEXT_PUBLIC_SUPABASE_URL: ""
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ""
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 0c140553550a03661f891e0c3044f3bd94a8dd28
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Verify candidate and environment
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0c140553550a03661f891e0c3044f3bd94a8dd28
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          npm --version
+          python3 --version
+          mkdir -p "$RUNNER_TEMP/dash-browser-qa"
+          if test -c /dev/kvm; then
+            ls -l /dev/kvm
+            echo "KVM device present (no emulator execution)"
+          else
+            echo "KVM device absent (no emulator execution)"
+          fi
+          test -z "$NEXT_PUBLIC_SUPABASE_URL"
+          test -z "$NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"
+      - name: Build exact candidate
+        run: |
+          npm ci
+          npm run build
+      - name: Install isolated browser tool
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dash-browser-venv"
+          "$RUNNER_TEMP/dash-browser-venv/bin/pip" install playwright==1.58.0
+          "$RUNNER_TEMP/dash-browser-venv/bin/playwright" install --with-deps chromium
+      - name: Exercise actual signed-out UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          export QA_OUT="$RUNNER_TEMP/dash-browser-qa"
+          npm run start -- --hostname 127.0.0.1 --port 3100 > "$QA_OUT/server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:3100/login >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:3100/login >/dev/null
+          "$RUNNER_TEMP/dash-browser-venv/bin/python" - <<'PY'
+          import json, os, pathlib
+          from playwright.sync_api import sync_playwright, expect
+          out = pathlib.Path(os.environ["QA_OUT"])
+          report = []
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              print("Chromium", browser.version, flush=True)
+              for label, width, height, scheme in [
+                  ("desktop-light", 1280, 900, "light"),
+                  ("desktop-dark", 1280, 900, "dark"),
+                  ("compact-light", 320, 640, "light"),
+                  ("compact-dark", 360, 640, "dark"),
+              ]:
+                  context = browser.new_context(viewport={"width": width, "height": height}, color_scheme=scheme)
+                  # Block browser requests to anything except the ephemeral local app.
+                  context.route("**/*", lambda route: route.continue_() if route.request.url.startswith("http://127.0.0.1:3100/") else route.abort())
+                  page = context.new_page()
+                  errors = []
+                  page.on("pageerror", lambda err: errors.append(str(err)))
+                  try:
+                      response = page.goto("http://127.0.0.1:3100/login?error=access_denied", wait_until="networkidle")
+                      assert response and response.ok
+                      expect(page.get_by_role("heading", name="Sign in")).to_be_visible()
+                      expect(page.get_by_role("alert")).to_contain_text("verified @hnu.edu.ph")
+                      button = page.get_by_role("button", name="Continue with Google")
+                      expect(button).to_be_visible()
+                      page.keyboard.press("Tab")
+                      expect(button).to_be_focused()
+                      actual = page.evaluate("({width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,scheme:getComputedStyle(document.documentElement).colorScheme,focus:getComputedStyle(document.activeElement).outlineStyle})")
+                      assert actual["scrollWidth"] <= actual["width"], actual
+                      assert actual["focus"] != "none", actual
+                      page.screenshot(path=str(out / (label + ".png")), full_page=True, animations="disabled")
+                      assert not errors, errors
+                      report.append({"scenario":label,"viewport":[width,height],"mode":scheme,"result":"PASS","observed":actual})
+                      print(json.dumps(report[-1]), flush=True)
+                  except Exception as exc:
+                      page.screenshot(path=str(out / (label + "-failure.png")), full_page=True)
+                      report.append({"scenario":label,"result":"FAIL","error":str(exc)})
+                      raise
+                  finally:
+                      (out / "results.json").write_text(json.dumps(report,indent=2))
+                      context.close()
+              browser.close()
+          PY
+      - name: Upload synthetic QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dash-browser-feasibility
+          path: ${{ runner.temp }}/dash-browser-qa/
+          retention-days: 7
+          if-no-files-found: error
