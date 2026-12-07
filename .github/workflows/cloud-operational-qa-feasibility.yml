@@ -1,0 +1,219 @@
+name: DASH operational Web QA feasibility
+on:
+  push:
+    branches: [qa/cloud-browser-feasibility]
+    paths: [.github/workflows/cloud-operational-qa-feasibility.yml]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: true
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 0c140553550a03661f891e0c3044f3bd94a8dd28
+          path: web
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: HNU-Falcon-Devs/hnu-dash-backend
+          ref: 293fa514b13a8a6ebb00dc8c5325d5c51a5b0b2d
+          path: backend
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Verify isolated source tuple and install
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git -C web rev-parse HEAD)" = 0c140553550a03661f891e0c3044f3bd94a8dd28
+          test "$(git -C backend rev-parse HEAD)" = 293fa514b13a8a6ebb00dc8c5325d5c51a5b0b2d
+          mkdir -p "$RUNNER_TEMP/dash-operational-qa"
+          { git -C web rev-parse HEAD HEAD^{tree}; git -C backend rev-parse HEAD HEAD^{tree}; node --version; cat /etc/os-release; } | tee "$RUNNER_TEMP/dash-operational-qa/revision.txt"
+          test ! -e backend/supabase/.temp/project-ref
+          (cd backend && npm ci --no-audit --no-fund)
+          (cd web && npm ci --no-audit --no-fund)
+          python3 -m venv "$RUNNER_TEMP/dash-browser-venv"
+          "$RUNNER_TEMP/dash-browser-venv/bin/pip" install playwright==1.58.0
+          "$RUNNER_TEMP/dash-browser-venv/bin/playwright" install --with-deps chromium
+      - name: Start disposable backend and exercise A2 draft setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export QA_OUT="$RUNNER_TEMP/dash-operational-qa"
+          export QA_PRIVATE="$(mktemp -d "$RUNNER_TEMP/dash-private.XXXXXX")"
+          cleanup() {
+            if test -n "${server_pid:-}"; then kill "$server_pid" 2>/dev/null || true; fi
+            (cd backend && npm run supabase -- stop --no-backup > /dev/null 2>&1) || true
+            rm -rf "$QA_PRIVATE"
+          }
+          trap cleanup EXIT
+          # All credentials, startup logs, and cookie material stay outside artifacts.
+          if ! (cd backend && npm run supabase -- start > "$QA_PRIVATE/supabase-start.log" 2>&1); then
+            echo "BLOCKED: local Supabase startup failed"; exit 1
+          fi
+          (cd backend && ./node_modules/.bin/supabase status -o json > "$QA_PRIVATE/status.json" 2>"$QA_PRIVATE/status.err")
+          export NEXT_PUBLIC_SUPABASE_URL="$(jq -er .API_URL "$QA_PRIVATE/status.json")"
+          export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$(jq -er '.ANON_KEY // .PUBLISHABLE_KEY' "$QA_PRIVATE/status.json")"
+          case "$NEXT_PUBLIC_SUPABASE_URL" in
+            http://127.0.0.1:54321|http://localhost:54321) ;;
+            *) echo "BLOCKED: unexpected API endpoint"; exit 1 ;;
+          esac
+          test "$(docker exec supabase_db_hnu-dash-backend psql -X -qAt -U postgres -d postgres -c 'select count(*) from supabase_migrations.schema_migrations')" = 17
+          test "$(docker exec supabase_db_hnu-dash-backend psql -X -qAt -U postgres -d postgres -c 'select count(*) from auth.users')" = 0
+          echo "Disposable database: 17 migrations, zero initial Auth users"
+          (cd web && npm run build)
+          cat > web/.cloud-auth-qa.mjs <<'JS'
+          import { createServerClient } from '@supabase/ssr';
+          import { randomBytes, randomUUID } from 'node:crypto';
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          const dir = process.env.QA_PRIVATE;
+          const cfg = JSON.parse(readFileSync(dir+'/status.json','utf8'));
+          const url=process.env.NEXT_PUBLIC_SUPABASE_URL, anon=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+          const service=cfg.SERVICE_ROLE_KEY||cfg.SECRET_KEY;
+          if (!service || service===anon) throw Error('local key separation missing');
+          const org=randomUUID();
+          async function actor(label) {
+            const email='cloudqa-'+label+'-'+randomBytes(5).toString('hex')+'@hnu.edu.ph';
+            const password=randomBytes(24).toString('hex')+'Aa1!';
+            const res=await fetch(url+'/auth/v1/admin/users',{method:'POST',headers:{apikey:service,Authorization:'Bearer '+service,'Content-Type':'application/json'},body:JSON.stringify({email,password,email_confirm:true}),signal:AbortSignal.timeout(15000)});
+            if (!res.ok) throw Error('synthetic actor creation failed');
+            const user=await res.json();
+            if (!/^[0-9a-f-]{36}$/i.test(user.id)) throw Error('unexpected actor id');
+            const jar=new Map();
+            const client=createServerClient(url,anon,{cookies:{
+              getAll:()=>[...jar.values()].map(({name,value})=>({name,value})),
+              setAll:items=>{for(const item of items){if(item.options?.maxAge===0)jar.delete(item.name);else jar.set(item.name,item);}}
+            }});
+            const signed=await client.auth.signInWithPassword({email,password});
+            if(signed.error || signed.data.user?.id!==user.id || !jar.size) throw Error('genuine Auth cookie session failed');
+            const verified=await client.rpc('hnu_verified_user');
+            if(verified.error || verified.data!==true) throw Error('verified identity failed');
+            return {id:user.id,email,cookies:[...jar.values()].map(({name,value})=>({name,value,domain:'127.0.0.1',path:'/'}))};
+          }
+          try {
+            const head=await actor('head'), ordinary=await actor('ordinary');
+            execFileSync('docker',['exec','-i','supabase_db_hnu-dash-backend','psql','-X','-q','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],{input:`insert into public.organizations(id,slug,name) values ('${org}','cloud-qa-org','Synthetic Cloud QA Organization'); insert into public.organization_memberships(organization_id,user_id,role,granted_by) values ('${org}','${head.id}','leader','${head.id}'); insert into offline_b1_private.entry_enabled_organizations values ('${org}'); insert into offline_b1_private.a2_enabled_organizations values ('${org}'); insert into offline_b1_private.a2_population(organization_id,program_code,year_level) values ('${org}','BSIT',1);`,stdio:['pipe','pipe','pipe'],timeout:15000});
+            writeFileSync(dir+'/sessions.json',JSON.stringify({head,ordinary,org}),{mode:0o600});
+            console.log('Synthetic Auth-issued SSR cookie sessions prepared; one Head and one unaffiliated actor');
+          } catch {
+            console.error('BLOCKED: synthetic fixture or genuine Auth session bootstrap failed');
+            process.exitCode=1;
+          }
+          JS
+          (cd web && node .cloud-auth-qa.mjs)
+          (cd web && exec npm run start -- --hostname 127.0.0.1 --port 3100) > "$QA_PRIVATE/web-server.log" 2>&1 &
+          server_pid=$!
+          for i in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:3100/login >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:3100/login >/dev/null
+          "$RUNNER_TEMP/dash-browser-venv/bin/python" - <<'PY'
+          import json, os, pathlib, subprocess, re
+          from playwright.sync_api import sync_playwright, expect
+          out=pathlib.Path(os.environ['QA_OUT'])
+          sessions=json.loads((pathlib.Path(os.environ['QA_PRIVATE'])/'sessions.json').read_text())
+          app='http://127.0.0.1:3100'
+          api=os.environ['NEXT_PUBLIC_SUPABASE_URL']
+          org=sessions['org']
+          assert re.fullmatch(r'[0-9a-f-]{36}',org)
+          root=app+'/organizations/'+org+'/events'
+          title='Synthetic cloud A2 draft'
+          report=[]
+          def db(query):
+              return subprocess.run(['docker','exec','-i','supabase_db_hnu-dash-backend','psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],input=query,text=True,capture_output=True,check=True,timeout=15).stdout.strip()
+          def check(label,condition):
+              if not condition: raise AssertionError(label)
+              report.append({'scenario':label,'result':'PASS'})
+              (out/'results.json').write_text(json.dumps(report,indent=2))
+              print(json.dumps(report[-1]),flush=True)
+          def count_events():
+              return db("select count(*) from public.events where organization_id='"+org+"';")
+          with sync_playwright() as p:
+              browser=p.chromium.launch()
+              print('Chromium',browser.version,flush=True)
+              def actor(label):
+                  ctx=browser.new_context(viewport={'width':1280,'height':900},color_scheme='light')
+                  ctx.route('**/*',lambda r:r.continue_() if any(r.request.url.startswith(x+'/') for x in [app,api]) else r.abort())
+                  ctx.add_cookies(sessions[label]['cookies'])
+                  return ctx
+              stage='initial fixture'
+              try:
+                  check('no preexisting event',count_events()=='0')
+                  with actor('head') as ctx:
+                      page=ctx.new_page()
+                      errors=[]
+                      page.on('pageerror',lambda e:errors.append('page exception'))
+                      stage='A2 draft creation UI'
+                      page.goto(root)
+                      expect(page.get_by_role('heading',name='Synthetic Cloud QA Organization — Events')).to_be_visible()
+                      form=page.get_by_role('form',name='Create A2 draft event')
+                      expect(form.get_by_role('button',name='Create A2 draft event')).to_be_enabled()
+                      form.get_by_label('Event title').fill(title)
+                      form.get_by_label('Starts (Philippine time)').fill('2040-01-01T09:00')
+                      form.get_by_label('Ends (Philippine time)').fill('2040-01-01T12:00')
+                      form.get_by_label('BSIT Year 1').check()
+                      form.get_by_role('button',name='Create A2 draft event').click()
+                      expect(form.get_by_role('status')).to_contain_text('Backend confirmed the original draft receipt',timeout=20000)
+                      stage='independent creation readback'
+                      raw=db("select json_build_object('id',e.id,'title',e.title,'state',e.state,'policy',e.policy_version,'frozen',e.roster_frozen_at,'audience',a.audience,'schedule',e.starts_at='2040-01-01T01:00:00Z'::timestamptz and e.ends_at='2040-01-01T04:00:00Z'::timestamptz) from public.events e join offline_b1_private.a2_events a on a.event_id=e.id where e.organization_id='"+org+"';")
+                      event=json.loads(raw)
+                      assert re.fullmatch(r'[0-9a-f-]{36}',event['id'])
+                      check('one persisted A2 draft with exact audience and Manila schedule',count_events()=='1' and event['title']==title and event['state']=='DRAFT' and event['policy']==2 and event['frozen'] is None and event['schedule'] is True and event['audience']=={'regular':{'mode':'selected','pairs':[{'program_code':'BSIT','year_level':1}]},'officer':{'mode':'disabled','pairs':[]}})
+                      stage='checkpoint configuration UI'
+                      page.reload()
+                      nav=page.get_by_role('navigation',name=title+' management')
+                      nav.get_by_role('link',name='View checkpoints and edit draft').click()
+                      expect(page.get_by_role('heading',name=title+' — checkpoints')).to_be_visible()
+                      cp=page.get_by_role('form',name='Create checkpoint')
+                      cp.get_by_label('Label',exact=True).fill('Synthetic Morning IN')
+                      cp.get_by_label('Direction').select_option('IN')
+                      cp.get_by_label('Sort order').fill('1')
+                      cp.get_by_label('Opens (Philippine time)').fill('2040-01-01T09:00')
+                      cp.get_by_label('Closes (Philippine time)').fill('2040-01-01T10:00')
+                      cp.get_by_label('regular requirement',exact=True).select_option('true')
+                      cp.get_by_label('regular rate (centavos)',exact=True).fill('5000')
+                      cp.get_by_label('I reviewed current setup and reconciled any earlier unconfirmed operation.').check()
+                      cp.get_by_role('button',name='Create checkpoint').click()
+                      expect(cp.get_by_role('status')).to_contain_text('Backend confirmed the operation',timeout=20000)
+                      stage='independent checkpoint readback'
+                      eid=event['id']
+                      check('one checkpoint with exact required rule and rate',db("select count(*)=1 and bool_and(c.label='Synthetic Morning IN' and c.direction='IN' and c.sort_order=1 and c.opens_at='2040-01-01T01:00:00Z'::timestamptz and c.closes_at='2040-01-01T02:00:00Z'::timestamptz and r.regular_required and r.regular_rate_centavos=5000 and not r.officer_required and r.officer_rate_centavos=0) from public.event_checkpoints c join offline_b1_private.a2_checkpoint_rules r on r.event_id=c.event_id and r.checkpoint_id=c.id where c.event_id='"+eid+"';")=='t')
+                      page.reload()
+                      expect(page.get_by_role('heading',name='Synthetic Morning IN IN')).to_be_visible()
+                      check('Head reload shows persisted checkpoint',not errors)
+                  stage='ordinary direct route denial'
+                  with actor('ordinary') as ctx:
+                      page=ctx.new_page()
+                      page.goto(root+'/'+event['id']+'/checkpoints?policy=2&obligation=2')
+                      expect(page.get_by_text('Registered policy-2 event is unavailable or access is denied.',exact=False)).to_be_visible()
+                      expect(page.get_by_role('form',name='Create checkpoint')).to_have_count(0)
+                      expect(page.get_by_role('form',name='Save draft changes')).to_have_count(0)
+                      check('ordinary direct event route denied',count_events()=='1')
+                  stage='final readback'
+                  check('draft remains unfrozen and unopened',db("select count(*)=1 and bool_and(state='DRAFT' and roster_frozen_at is null) from public.events where organization_id='"+org+"';")=='t')
+              except Exception:
+                  report.append({'scenario':stage,'result':'FAIL'})
+                  (out/'results.json').write_text(json.dumps(report,indent=2))
+                  print(json.dumps(report[-1]),flush=True)
+                  raise SystemExit(1)
+              finally:
+                  browser.close()
+          assert len(report)==6 and all(r['result']=='PASS' for r in report), 'operational probe incomplete'
+          PY
+      - name: Upload nonsecret QA receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dash-operational-browser-feasibility
+          path: ${{ runner.temp }}/dash-operational-qa/
+          retention-days: 7
+          if-no-files-found: error
