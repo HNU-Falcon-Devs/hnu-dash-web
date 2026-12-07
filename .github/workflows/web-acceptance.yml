@@ -13,10 +13,6 @@ on:
         required: true
         default: '293fa514b13a8a6ebb00dc8c5325d5c51a5b0b2d'
         type: string
-  # Bootstrap proof only; no main pushes, PRs, or fork triggers.
-  push:
-    branches: [qa/web-cloud-acceptance]
-    paths: ['.github/workflows/web-acceptance.yml', 'qa/web-acceptance/**']
 
 permissions:
   contents: read
@@ -29,8 +25,8 @@ jobs:
     env:
       CI: true
       NEXT_TELEMETRY_DISABLED: 1
-      WEB_SHA: ${{ inputs.web_sha || '0c140553550a03661f891e0c3044f3bd94a8dd28' }}
-      BACKEND_SHA: ${{ inputs.backend_sha || '293fa514b13a8a6ebb00dc8c5325d5c51a5b0b2d' }}
+      WEB_SHA: ${{ inputs.web_sha }}
+      BACKEND_SHA: ${{ inputs.backend_sha }}
       WORKFLOW_SHA: ${{ github.workflow_sha }}
     steps:
       - name: Validate trigger and approved tuple before checkout
@@ -39,7 +35,7 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
-            workflow_dispatch:refs/heads/main|push:refs/heads/qa/web-cloud-acceptance) ;;
+            workflow_dispatch:refs/heads/main) ;;
             *) echo "BLOCKED: unapproved workflow ref"; exit 1 ;;
           esac
           [[ "$WEB_SHA" =~ ^[0-9a-f]{40}$ && "$BACKEND_SHA" =~ ^[0-9a-f]{40}$ ]]
