@@ -87,6 +87,9 @@ jobs:
             python3 --version
             cat /etc/os-release
           } | tee "$RUNNER_TEMP/dash-acceptance/revision.txt"
+      - name: Verify bounded cleanup failure semantics
+        shell: bash
+        run: bash harness/qa/web-acceptance/cleanup-test.sh
       - name: Run isolated acceptance probes
         shell: bash
         run: bash harness/qa/web-acceptance/run.sh

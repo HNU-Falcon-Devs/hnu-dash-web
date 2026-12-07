@@ -9,40 +9,15 @@ QA_PRIVATE="$(mktemp -d "$RUNNER_TEMP/dash-private.XXXXXX")"
 stage=preflight
 server_pid=
 backend_attempted=0
-cleanup() {
-  local rc=$? cleanup_failed=0
-  trap - EXIT
-  if test -n "$server_pid"; then
-    kill -- "-$server_pid" 2>/dev/null || true
-  fi
-  if test "$backend_attempted" = 1; then
-    if ! (cd backend && timeout 90s npm run supabase -- stop --no-backup > "$QA_PRIVATE/stop.log" 2>&1); then
-      cleanup_failed=1
-    fi
-    if ! remaining="$(docker ps -a --filter name=_hnu-dash-backend --format '{{.Names}}')"; then
-      cleanup_failed=1
-    elif test -n "$remaining"; then
-      cleanup_failed=1
-    fi
-  fi
-  rm -f web/.cloud-auth-qa.mjs
-  rm -rf "$QA_PRIVATE"
-  if test "$cleanup_failed" = 1; then
-    echo "FAIL cleanup" | tee -a "$out/stages.txt"
-    if test "$rc" = 0; then rc=1; fi
-  else
-    echo "PASS cleanup" | tee -a "$out/stages.txt"
-  fi
-  if test "$rc" != 0; then
-    echo "FAIL stage: $stage" | tee -a "$out/stages.txt"
-  fi
-  exit "$rc"
-}
+fixture_path="$root/web/.cloud-auth-qa.mjs"
+source "$qa/cleanup.sh"
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mark() { stage="$1"; echo "START $stage" | tee -a "$out/stages.txt"; }
 test "$RUNNER_ENVIRONMENT" = github-hosted
+port_free
+test ! -e "$fixture_path" && test ! -L "$fixture_path"
 test ! -e backend/supabase/.temp/project-ref
 test -z "$(docker ps -a --filter name=_hnu-dash-backend --format '{{.Names}}')"
 mkdir -p "$out"/{signed-out,authenticated,operational}
@@ -72,7 +47,7 @@ echo "PASS 17 migrations; zero initial Auth users" | tee -a "$out/stages.txt"
 mark build
 (cd web && npm run build) > "$QA_PRIVATE/build.log" 2>&1
 mark fixture
-cp "$qa/fixture.mjs" web/.cloud-auth-qa.mjs
+cp "$qa/fixture.mjs" "$fixture_path"
 (cd web && node .cloud-auth-qa.mjs) > "$QA_PRIVATE/fixture.log" 2>&1
 mark web-server
 (cd web && exec setsid npm run start -- --hostname 127.0.0.1 --port 3100) > "$QA_PRIVATE/web-server.log" 2>&1 &
