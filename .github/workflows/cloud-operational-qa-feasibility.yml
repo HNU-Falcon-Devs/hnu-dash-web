@@ -169,24 +169,35 @@ jobs:
                       assert re.fullmatch(r'[0-9a-f-]{36}',event['id'])
                       check('one persisted A2 draft with exact audience and Manila schedule',count_events()=='1' and event['title']==title and event['state']=='DRAFT' and event['policy']==2 and event['frozen'] is None and event['schedule'] is True and event['audience']=={'regular':{'mode':'selected','pairs':[{'program_code':'BSIT','year_level':1}]},'officer':{'mode':'disabled','pairs':[]}})
                       stage='checkpoint configuration UI'
+                      stage='reload created event and locate management navigation'
                       page.reload()
                       nav=page.get_by_role('navigation',name=title+' management')
+                      stage='navigate to A2 checkpoints'
                       nav.get_by_role('link',name='View checkpoints and edit draft').click()
                       expect(page.get_by_role('heading',name=title+' — checkpoints')).to_be_visible()
+                      stage='locate checkpoint form'
                       cp=page.get_by_role('form',name='Create checkpoint')
+                      expect(cp).to_be_visible()
+                      stage='fill checkpoint label and direction'
                       cp.get_by_label('Label',exact=True).fill('Synthetic Morning IN')
                       cp.get_by_label('Direction').select_option('IN')
                       cp.get_by_label('Sort order').fill('1')
+                      stage='fill checkpoint Manila window'
                       cp.get_by_label('Opens (Philippine time)').fill('2040-01-01T09:00')
                       cp.get_by_label('Closes (Philippine time)').fill('2040-01-01T10:00')
-                      cp.get_by_label('regular requirement',exact=True).select_option('true')
-                      cp.get_by_label('regular rate (centavos)',exact=True).fill('5000')
+                      stage='select regular obligation and rate'
+                      cp.locator('select[name="regular_required"]').select_option('true')
+                      cp.locator('input[name="regular_rate_centavos"]').fill('5000')
+                      stage='confirm checkpoint setup'
                       cp.get_by_label('I reviewed current setup and reconciled any earlier unconfirmed operation.').check()
+                      stage='submit actual checkpoint form'
                       cp.get_by_role('button',name='Create checkpoint').click()
+                      stage='await authoritative checkpoint confirmation'
                       expect(cp.get_by_role('status')).to_contain_text('Backend confirmed the operation',timeout=20000)
                       stage='independent checkpoint readback'
                       eid=event['id']
                       check('one checkpoint with exact required rule and rate',db("select count(*)=1 and bool_and(c.label='Synthetic Morning IN' and c.direction='IN' and c.sort_order=1 and c.opens_at='2040-01-01T01:00:00Z'::timestamptz and c.closes_at='2040-01-01T02:00:00Z'::timestamptz and r.regular_required and r.regular_rate_centavos=5000 and not r.officer_required and r.officer_rate_centavos=0) from public.event_checkpoints c join offline_b1_private.a2_checkpoint_rules r on r.event_id=c.event_id and r.checkpoint_id=c.id where c.event_id='"+eid+"';")=='t')
+                      stage='reload and inspect checkpoint heading'
                       page.reload()
                       expect(page.get_by_role('heading',name='Synthetic Morning IN IN')).to_be_visible()
                       check('Head reload shows persisted checkpoint',not errors)
@@ -200,8 +211,8 @@ jobs:
                       check('ordinary direct event route denied',count_events()=='1')
                   stage='final readback'
                   check('draft remains unfrozen and unopened',db("select count(*)=1 and bool_and(state='DRAFT' and roster_frozen_at is null) from public.events where organization_id='"+org+"';")=='t')
-              except Exception:
-                  report.append({'scenario':stage,'result':'FAIL'})
+              except Exception as exc:
+                  report.append({'scenario':stage,'result':'FAIL','exception_type':type(exc).__name__})
                   (out/'results.json').write_text(json.dumps(report,indent=2))
                   print(json.dumps(report[-1]),flush=True)
                   raise SystemExit(1)
