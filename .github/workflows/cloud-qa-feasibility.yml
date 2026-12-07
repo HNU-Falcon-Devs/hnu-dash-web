@@ -87,7 +87,7 @@ jobs:
                       response = page.goto("http://127.0.0.1:3100/login?error=access_denied", wait_until="networkidle")
                       assert response and response.ok
                       expect(page.get_by_role("heading", name="Sign in")).to_be_visible()
-                      expect(page.get_by_role("alert")).to_contain_text("verified @hnu.edu.ph")
+                      expect(page.get_by_role("main").get_by_role("alert")).to_contain_text("verified @hnu.edu.ph")
                       button = page.get_by_role("button", name="Continue with Google")
                       expect(button).to_be_visible()
                       page.keyboard.press("Tab")
@@ -95,6 +95,7 @@ jobs:
                       actual = page.evaluate("({width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,scheme:getComputedStyle(document.documentElement).colorScheme,focus:getComputedStyle(document.activeElement).outlineStyle})")
                       assert actual["scrollWidth"] <= actual["width"], actual
                       assert actual["focus"] != "none", actual
+                      assert actual["scheme"] == scheme, actual
                       page.screenshot(path=str(out / (label + ".png")), full_page=True, animations="disabled")
                       assert not errors, errors
                       report.append({"scenario":label,"viewport":[width,height],"mode":scheme,"result":"PASS","observed":actual})
@@ -102,11 +103,11 @@ jobs:
                   except Exception as exc:
                       page.screenshot(path=str(out / (label + "-failure.png")), full_page=True)
                       report.append({"scenario":label,"result":"FAIL","error":str(exc)})
-                      raise
                   finally:
                       (out / "results.json").write_text(json.dumps(report,indent=2))
                       context.close()
               browser.close()
+          assert len(report) == 4 and all(row["result"] == "PASS" for row in report), report
           PY
       - name: Upload synthetic QA evidence
         if: always()
