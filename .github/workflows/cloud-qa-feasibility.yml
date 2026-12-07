@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       CI: true
@@ -31,6 +31,8 @@ jobs:
           npm --version
           python3 --version
           mkdir -p "$RUNNER_TEMP/dash-browser-qa"
+          git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/dash-browser-qa/revision.txt"
+          cat /etc/os-release >> "$RUNNER_TEMP/dash-browser-qa/revision.txt"
           if test -c /dev/kvm; then
             ls -l /dev/kvm
             echo "KVM device present (no emulator execution)"
