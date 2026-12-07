@@ -1,0 +1,39 @@
+import { createServerClient } from '@supabase/ssr';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+const dir = process.env.QA_PRIVATE;
+const cfg = JSON.parse(readFileSync(dir+'/status.json','utf8'));
+const url=process.env.NEXT_PUBLIC_SUPABASE_URL, anon=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+const service=cfg.SERVICE_ROLE_KEY||cfg.SECRET_KEY;
+if (!service || service===anon) throw Error('local key separation missing');
+const org=randomUUID();
+async function actor(label) {
+  const email='cloudqa-'+label+'-'+randomBytes(5).toString('hex')+'@hnu.edu.ph';
+  const password=randomBytes(24).toString('hex')+'Aa1!';
+  const res=await fetch(url+'/auth/v1/admin/users',{method:'POST',headers:{apikey:service,Authorization:'Bearer '+service,'Content-Type':'application/json'},body:JSON.stringify({email,password,email_confirm:true}),signal:AbortSignal.timeout(15000)});
+  if (!res.ok) throw Error('synthetic actor creation failed');
+  const user=await res.json();
+  if (!/^[0-9a-f-]{36}$/i.test(user.id)) throw Error('unexpected actor id');
+  const jar=new Map();
+  const client=createServerClient(url,anon,{cookies:{
+    getAll:()=>[...jar.values()].map(({name,value})=>({name,value})),
+    setAll:items=>{for(const item of items){if(item.options?.maxAge===0)jar.delete(item.name);else jar.set(item.name,item);}}
+  }});
+  const signed=await client.auth.signInWithPassword({email,password});
+  if(signed.error || signed.data.user?.id!==user.id || !jar.size) throw Error('genuine Auth cookie session failed');
+  const verified=await client.rpc('hnu_verified_user');
+  if(verified.error || verified.data!==true) throw Error('verified identity failed');
+  return {id:user.id,email,cookies:[...jar.values()].map(({name,value})=>({name,value,domain:'127.0.0.1',path:'/'}))};
+}
+try {
+  const head=await actor('head'), ordinary=await actor('ordinary');
+  const authHead=await actor('auth-head'), authOrdinary=await actor('auth-ordinary');
+  execFileSync('docker',['exec','-i','supabase_db_hnu-dash-backend','psql','-X','-q','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],{input:`insert into public.organizations(id,slug,name) values ('${org}','cloud-qa-org','Synthetic Cloud QA Organization'); insert into public.organization_memberships(organization_id,user_id,role,granted_by) values ('${org}','${head.id}','leader','${head.id}'); insert into public.organization_memberships(organization_id,user_id,role,granted_by) values ('${org}','${authHead.id}','leader','${authHead.id}'); insert into offline_b1_private.entry_enabled_organizations values ('${org}'); insert into offline_b1_private.a2_enabled_organizations values ('${org}'); insert into offline_b1_private.a2_population(organization_id,program_code,year_level) values ('${org}','BSIT',1);`,stdio:['pipe','pipe','pipe'],timeout:15000});
+  writeFileSync(dir+'/sessions.json',JSON.stringify({head,ordinary,org}),{mode:0o600});
+  writeFileSync(dir+'/auth-sessions.json',JSON.stringify({head:authHead,ordinary:authOrdinary}),{mode:0o600});
+  console.log('Two independent pairs of synthetic Auth-issued SSR sessions prepared');
+} catch {
+  console.error('BLOCKED: synthetic fixture or genuine Auth session bootstrap failed');
+  process.exitCode=1;
+}
