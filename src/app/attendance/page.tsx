@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
 import { studentAccess,readAttendance } from "@/features/student-attendance/server";
@@ -14,7 +15,7 @@ export default async function MyAttendance({searchParams}:{searchParams:Promise<
   return <AppShell userEmail={access.email} activePath="/attendance">
     <div className="mx-auto max-w-4xl space-y-6">
       <header><h2 className="text-2xl font-bold tracking-tight sm:text-3xl">My attendance</h2><p className="mt-2 text-sm text-dash-muted">Your own published attendance only. Organization management remains separate.</p></header>
-      {access.status!=="linked"?<AccessNotice unlinked={access.status==="unlinked"}/>:offset===null?<p role="alert">Invalid attendance page. <a href="/attendance" className="underline">Return to first page</a>.</p>:<AttendanceList read={await readAttendance(access.context,offset)} offset={offset}/>}
+      {access.status!=="linked"?<AccessNotice unlinked={access.status==="unlinked"}/>:offset===null?<p role="alert">Invalid attendance page. <Link href="/attendance" className="underline">Return to first page</Link>.</p>:<AttendanceList read={await readAttendance(access.context,offset)} offset={offset}/>}
     </div>
   </AppShell>;
 }

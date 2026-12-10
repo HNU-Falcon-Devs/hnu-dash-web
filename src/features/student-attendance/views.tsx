@@ -6,7 +6,7 @@ import type { Read } from "./server";
 import { DisputeForm } from "./dispute-form";
 
 const link="dash-focus inline-flex min-h-10 items-center rounded-lg text-sm font-semibold text-dash-secondary underline underline-offset-4";
-const statusText=(s:string)=>({PRESENT:"Present",ABSENT:"Absent",INCOMPLETE:"Incomplete",NOT_REQUIRED:"Not required",SUBMITTED:"Submitted",APPROVED_EXCUSE:"Approved excuse",APPROVED_ATTENDANCE_CORRECTION:"Approved attendance correction",REJECTED:"Rejected"}[s]??s);
+const statusText=(s:string)=>({PRESENT:"Present",ABSENT:"Absent",INCOMPLETE:"Incomplete",NOT_REQUIRED:"Not required",SUBMITTED:"Submitted",APPROVED_EXCUSE:"Approved excuse",APPROVED_ATTENDANCE_CORRECTION:"Approved attendance correction",REJECTED:"Rejected"} as Record<string,string>)[s]??s;
 const date=(v:string)=>formatManila(v)+" (Asia/Manila)";
 export function AccessNotice({unlinked}:{unlinked:boolean}){
   return <Card><CardHeader><CardTitle>{unlinked?"Student identity not linked":"Student attendance unavailable"}</CardTitle></CardHeader><CardContent className="space-y-3">

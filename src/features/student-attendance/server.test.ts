@@ -59,6 +59,12 @@ describe("student-scoped reads and actions",()=>{
   it("blocks stale state, duplicate slot, accepted/optional/foreign slot, unsafe transport and changed account",async()=>{
     expect((await submitDispute({...intent,reviewedRevision:1},false)).status).toBe("stale");
     detail=withSubmission();expect((await submitDispute(intent,false)).status).toBe("conflict");
+    const accepted=attendance();accepted.original={...accepted.original,status:"PRESENT",accepted_checkpoint_count:1,assessed_centavos:0};accepted.effective={...accepted.effective,status:"PRESENT",satisfied_checkpoint_count:1,assessed_centavos:0};
+    accepted.checkpoints[0]={...accepted.checkpoints[0],accepted_evidence:true,missed_centavos:0,disposition:"scanned",effective_satisfied:true,effective_missed_centavos:0};
+    detail=accepted;expect((await submitDispute(intent,true)).status).toBe("denied");
+    const optional=attendance(0);optional.original={...optional.original,status:"NOT_REQUIRED",required_checkpoint_count:0};optional.effective={...optional.effective,status:"NOT_REQUIRED",required_checkpoint_count:0};
+    optional.checkpoints[0]={...optional.checkpoints[0],required:false,disposition:"optional",effective_required:false};
+    detail=optional;expect((await submitDispute(intent,false)).status).toBe("denied");
     detail=attendance();expect((await submitDispute({...intent,checkpoint:foreign},false)).status).toBe("denied");
     lock=locked;expect((await submitDispute(intent,false)).status).toBe("locked");
     vi.mocked(isIdentityTransportSafe).mockReturnValue(false);expect((await submitDispute(intent,false)).status).toBe("denied");
