@@ -4,7 +4,7 @@ import {isIdentityTransportSafe} from "@/lib/supabase/env";
 import type {createClient} from "@/lib/supabase/server";
 import {studentAccess,readAttendance,readDetail,readLock,readSettlement} from "./server";
 import {submitDispute} from "./actions";
-import {actor,email,event,student,foreign,identity,attendance,withSubmission,locked,unlocked,settlement,intent,submission,checkpoint} from "./test-fixtures";
+import {actor,email,event,foreign,identity,attendance,withSubmission,locked,unlocked,settlement,intent,submission,checkpoint} from "./test-fixtures";
 
 vi.mock("@/lib/auth",()=>({getVerifiedSession:vi.fn(),sameVerifiedSession:vi.fn()}));
 vi.mock("@/lib/supabase/env",()=>({isIdentityTransportSafe:vi.fn()}));

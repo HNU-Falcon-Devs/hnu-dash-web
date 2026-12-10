@@ -20,7 +20,7 @@ describe("student portal presentation",()=>{
     expect(within(screen.getByRole("region",{name:"Original published result"})).getByText("₱50.00 original assessment")).toBeInTheDocument();
     expect(within(screen.getByRole("region",{name:"Current effective result"})).getByText("₱0.00 effective assessment")).toBeInTheDocument();
     expect(screen.getByText("Capture state: FINALIZED")).toBeInTheDocument();expect(screen.getByText(/Administrative status: Locked/)).toBeInTheDocument();
-    expect(screen.getByText("Excess requires reconciliation")).toBeInTheDocument();expect(screen.getByText(/Approved excuse/)).toBeInTheDocument();
+    expect(screen.getByText("Excess requires reconciliation")).toBeInTheDocument();expect(screen.getByRole("heading",{name:"Dispute: Approved excuse"})).toBeInTheDocument();expect(screen.getByText("Decision · Approved excuse",{exact:true})).toBeInTheDocument();
     expect(screen.queryByRole("button",{name:"Submit dispute"})).not.toBeInTheDocument();
   });
   it("permits zero-rate original miss but not an already submitted slot",()=>{
