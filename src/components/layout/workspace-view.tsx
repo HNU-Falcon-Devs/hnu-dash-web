@@ -39,6 +39,7 @@ export function WorkspaceView({ identity }: { identity?: AccountIdentity | null 
                     <li key={affiliation.organization_id} className="flex flex-wrap items-baseline gap-x-2 break-words">
                       {affiliation.name ? <Link className="dash-focus underline text-dash-secondary" href={`/organizations/${affiliation.organization_id}`}>{affiliation.name}</Link> : <span>Organization name unavailable</span>}
                       <span className="text-dash-muted">— {affiliation.role === "leader" ? "Organization Head" : "Officer (Staff)"}</span>
+                      {affiliation.name&&<Link className="dash-focus underline text-dash-secondary" href={`/organizations/${affiliation.organization_id}/events`}>Events for {affiliation.name}</Link>}
                     </li>
                   ))}
                 </ul>

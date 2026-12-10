@@ -53,6 +53,8 @@ describe("protected home page", () => {
     expect(screen.getByText(/Organization Head/)).toBeInTheDocument();
     expect(screen.getByText(/Officer \(Staff\)/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Synthetic Org A" })).toHaveAttribute("href", "/organizations/00000000-0000-4000-8000-000000000002");
+    expect(screen.getByRole("link", { name: "Events for Synthetic Org A" })).toHaveAttribute("href", "/organizations/00000000-0000-4000-8000-000000000002/events");
+    expect(screen.getByRole("link", { name: "Events for Synthetic Org B" })).toHaveAttribute("href", "/organizations/00000000-0000-4000-8000-000000000003/events");
     expect(screen.getByRole("link", { name: "Open events" })).toBeInTheDocument();
   });
 
@@ -62,6 +64,7 @@ describe("protected home page", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Account details unavailable");
     expect(screen.queryByRole("button", { name: "Recheck student identity" })).not.toBeInTheDocument();
     expect(screen.queryByText("Platform administrator")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Events for/ })).not.toBeInTheDocument();
   });
 
   it("redirects signed-out visitors to login", async () => {
