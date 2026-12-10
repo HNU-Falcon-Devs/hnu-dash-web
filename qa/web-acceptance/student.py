@@ -53,7 +53,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 http = build_opener(ProxyHandler({}), NoRedirect())
-def rpc(actor,name,args=None,denial=None,expected_message=None):
+def rpc(actor,name,args=None,denial=None,expected_message=None,diagnostic_base=None):
     assert re.fullmatch(r'[a-z0-9_]+',name)
     req=Request(api+'/rest/v1/rpc/'+name, data=json.dumps(args or {}).encode(),
         headers={'Content-Type':'application/json','apikey':os.environ['NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY'],
@@ -62,10 +62,13 @@ def rpc(actor,name,args=None,denial=None,expected_message=None):
         with http.open(req,timeout=15) as response:
             result=json.load(response)
     except HTTPError as exc:
+        if diagnostic_base is not None: set_stage(diagnostic_base+1)
         error=json.load(exc)
+        if diagnostic_base is not None: set_stage(diagnostic_base+2)
         assert denial is not None and error.get('code')==denial
         assert expected_message is None or error.get('message')==expected_message
         return error.get('code')
+    if diagnostic_base is not None: set_stage(diagnostic_base+3)
     assert denial is None
     return result
 
@@ -365,82 +368,197 @@ try:
         expect(unlinked.get_by_role('heading',name='Student identity not linked')).to_be_visible()
         rpc('U','list_my_effective_attendance_v1',{'p_limit':21,'p_offset':0},'42501')
         check(4,denied=True)
+        set_stage(101)
         _,foreign=context('F')
-        for q,e,a in ((foreign,fresh,'F'),(page,draft,'S')):
-            q.goto(route(e));expect(q.get_by_role('alert')).to_contain_text('Published attendance unavailable for this account')
-            rpc(a,'get_my_effective_attendance_v1',event_args(e),'42501')
+        # Fixed codes: 1100–1124 foreign, 1200–1224 unpublished.
+        # No identifiers, response content or locator errors leave the private probe.
+        broad_alerts=0
+        for q,e,a,base,bit in ((foreign,fresh,'F',1100,1),(page,draft,'S',1200,2)):
+            set_stage(base)
+            identity=rpc(a,'my_account_identity')
+            set_stage(base+1)
+            assert identity['user_id']==actors[a]['id']
+            set_stage(base+2)
+            assert identity['verified_email']==actors[a]['email']
+            set_stage(base+3)
+            assert identity['student']['student_id']==ids[a]
+            set_stage(base+4)
+            assert rpc(a,'hnu_verified_user') is True
+            set_stage(base+5)
+            if a=='F':
+                assert ids['F'] not in {r['student_id'] for r in records(e)}
+                set_stage(base+6)
+                assert own(e)['original']==f_original
+                set_stage(base+7)
+                assert listing('F')==[]
+            else:
+                assert own(fresh)['original']==f_original
+                set_stage(base+6)
+                assert db("select state='DRAFT' and roster_frozen_at is null from public.events where id="+eq_id(e))=='t'
+                set_stage(base+7)
+                assert db("select count(*) from "+P+"a4_publications where event_id="+eq_id(e))=='0'
+                set_stage(base+8)
+                assert records(e)==[]
+            set_stage(base+9)
+            response=q.goto(route(e))
+            assert response is not None and response.ok
+            set_stage(base+10)
+            expect(q).to_have_url(route(e))
+            set_stage(base+11)
+            expect(q.get_by_role('banner').get_by_text(actors[a]['email'],exact=True)).to_be_visible()
+            set_stage(base+12)
+            rpc(a,'get_my_effective_attendance_v1',event_args(e),'42501',diagnostic_base=base+12)
+            set_stage(base+16)
+            main=q.locator('#main-content')
+            alert=main.get_by_role('alert').filter(has_text='Published attendance unavailable for this account.')
+            expect(alert).to_have_count(1)
+            set_stage(base+17)
+            expect(alert).to_be_visible()
+            set_stage(base+18)
+            expect(alert).to_have_text('Published attendance unavailable for this account. Back to my attendance')
+            # Classify original broad locator cardinality without exporting DOM.
+            if q.get_by_role('alert').count()>1:
+                broad_alerts|=bit
+            set_stage(base+19)
             expect(q.get_by_role('heading',name='Synthetic Fresh',exact=True)).to_have_count(0)
+            set_stage(base+20)
             expect(q.get_by_role('heading',name='Synthetic Unpublished',exact=True)).to_have_count(0)
-        check(5,denials=2,no_leak=True)
+            set_stage(base+21)
+            expect(main.get_by_text('Synthetic Fresh',exact=False)).to_have_count(0)
+            set_stage(base+22)
+            expect(main.get_by_text('Synthetic Unpublished',exact=False)).to_have_count(0)
+            set_stage(base+23)
+            expect(main.get_by_role('region',name='Original published result')).to_have_count(0)
+            set_stage(base+24)
+            expect(main.get_by_role('region',name='Current effective result')).to_have_count(0)
+            set_stage(base+25)
+            expect(main.get_by_role('heading',name='Checkpoint obligations and disputes')).to_have_count(0)
+        # PASS diagnostic enum 1400=neither broad locator ambiguous,
+        # 1401=foreign, 1402=unpublished, 1403=both.
+        check(5,denials=2,no_leak=True,substage=1400+broad_alerts)
+        set_stage(201)
         _,head=context('H');head.goto(app+'/')
+        set_stage(202)
         expect(head.get_by_role('link',name='Synthetic Student QA',exact=True)).to_be_visible()
+        set_stage(203)
         expect(head.get_by_role('link',name='View my published attendance')).to_be_visible()
         head.get_by_role('link',name='View my published attendance').click()
         assert_list(head,fresh,b_event)
+        set_stage(204)
         head.goto(route(fresh))
+        set_stage(205)
         expect(head.get_by_text('Synthetic Student QA · Officer participant',exact=True)).to_be_visible()
+        set_stage(206)
         assert own(fresh,'H')['original']['category']=='officer' and own(fresh,'H')['original']['required_checkpoint_count']==0
+        set_stage(207)
         head.goto(app+'/')
         head.get_by_role('link',name='Synthetic Student QA',exact=True).click()
+        set_stage(208)
         expect(head).to_have_url(app+'/organizations/'+org)
         check(6,own_officer=True,management=True)
+        set_stage(209)
         page.goto(route(fresh))
+        set_stage(210)
         detail=own(fresh); original=rpc('S','get_my_published_attendance_v1',event_args(fresh))
+        set_stage(211)
         assert detail['original']==f_original
+        set_stage(212)
         assert all(original[k]==v for k,v in f_original.items())
+        set_stage(213)
         assert [(x['required'],x['rate_centavos'],x['accepted_evidence']) for x in detail['checkpoints']]==[(True,5000,False),(True,0,False),(True,2000,True),(False,0,True)]
         # Independent persisted obligation and accepted scan evidence, not a
         # second projection from the same RPC implementation.
+        set_stage(214)
         persisted=data("select jsonb_agg(jsonb_build_array(o.required,o.rate_centavos,exists(select 1 from public.attendance_scans s where s.event_id=o.event_id and s.student_id=o.student_id and s.checkpoint_id=o.checkpoint_id and s.outcome='accepted' and s.source='offline_v2')) order by c.sort_order,c.id) from "+P+"a2_obligations o join public.event_checkpoints c on c.event_id=o.event_id and c.id=o.checkpoint_id where o.event_id="+eq_id(fresh)+" and o.student_id="+quote(ids['S']))
+        set_stage(215)
         assert persisted==[[True,5000,False],[True,0,False],[True,2000,True],[False,0,True]]
         row=original_row(fresh)
+        set_stage(216)
         assert (row['status'],row['required_checkpoint_count'],row['accepted_checkpoint_count'],row['assessed_centavos'])==('INCOMPLETE',3,1,5000)
+        set_stage(217)
         summary(page,'₱50.00 original assessment','₱50.00 effective assessment')
+        set_stage(218)
         expect(page.get_by_text('1 / 3 required checkpoints accepted',exact=True)).to_be_visible()
+        set_stage(219)
         expect(page.get_by_text('Original: Optional · Accepted evidence · Rate ₱0.00 · Missed ₱0.00',exact=True)).to_be_visible()
         check(7,required=3,accepted=1,original_centavos=5000,optional_accepted=True)
+        set_stage(220)
         page.goto(app+'/attendance')
+        set_stage(221)
         links=page.get_by_role('list',name='Your published attendance').get_by_role('heading').get_by_role('link')
+        set_stage(222)
         projected=listing()
+        set_stage(223)
         assert [x['original']['event_id'] for x in projected]==[b_event,fresh]
+        set_stage(224)
         assert links.count()==2 and links.nth(0).get_attribute('href')=='/attendance/'+b_event and links.nth(1).get_attribute('href')=='/attendance/'+fresh
+        set_stage(225)
         page.goto(app+'/attendance?offset=20')
+        set_stage(226)
         expect(page.get_by_text('No records on this page.',exact=False)).to_be_visible()
+        set_stage(227)
         assert listing(offset=20)==[]
+        set_stage(228)
         page.goto(app+'/attendance?offset=1');expect(page.get_by_role('alert')).to_contain_text('Invalid attendance page')
         check(8,ordered=True,bounded_empty=True,invalid_denied=True)
+        set_stage(229)
         page.goto(route(fresh))
+        set_stage(230)
         expect(page.get_by_text('Settlement is not available before administrative lock.',exact=True)).to_be_visible()
+        set_stage(231)
         settlement(fresh,denial='42501')
+        set_stage(232)
         assert rpc('S','get_event_administrative_lock_v1',event_args(fresh))['status']=='UNLOCKED'
         # Collect actual list/detail/form layout while the original eligible slots
         # are still available. Do not revisit aged publication after restoration.
         set_stage(1)
         layout=[]
         for width,height,scheme in ((1280,900,'light'),(390,844,'dark')):
+            layout_base=300 if width==1280 else 400
+            set_stage(layout_base)
             lc,q=context('S',{'width':width,'height':height},scheme)
+            set_stage(layout_base+1)
             q.goto(app+'/settings')
+            set_stage(layout_base+2)
             q.get_by_role('radio',name=scheme.capitalize()).click()
+            set_stage(layout_base+3)
             expect(q.locator('html')).to_have_attribute('data-dash-theme',scheme)
+            set_stage(layout_base+4)
             q.goto(app+'/attendance')
+            set_stage(layout_base+5)
             assert_list(q,fresh,b_event)
+            set_stage(layout_base+6)
             assert q.evaluate('document.documentElement.scrollWidth<=document.documentElement.clientWidth')
+            set_stage(layout_base+7)
             q.goto(route(fresh))
+            set_stage(layout_base+8)
             target=form(q,'Synthetic Fresh',1)
+            set_stage(layout_base+9)
             expect(target.get_by_role('button',name='Submit dispute')).to_be_enabled()
+            set_stage(layout_base+10)
             assert q.evaluate('document.documentElement.scrollWidth<=document.documentElement.clientWidth')
             field=target.get_by_label('Reason',exact=True)
+            set_stage(layout_base+11)
             field.focus()
+            set_stage(layout_base+12)
             expect(field).to_be_focused()
+            set_stage(layout_base+13)
             assert q.evaluate("getComputedStyle(document.activeElement).outlineStyle!=='none'")
+            set_stage(layout_base+14)
             q.keyboard.press('Tab')
+            set_stage(layout_base+15)
             expect(target.get_by_label('I reviewed this original missed checkpoint and confirm this dispute.')).to_be_focused()
             if width<1024:
                 menu=q.get_by_role('button',name='Open navigation menu',exact=True)
+                set_stage(layout_base+16)
                 menu.click()
+                set_stage(layout_base+17)
                 expect(q.get_by_role('dialog',name='Mobile navigation')).to_be_visible()
+                set_stage(layout_base+18)
                 q.keyboard.press('Escape')
+                set_stage(layout_base+19)
                 expect(q.get_by_role('dialog',name='Mobile navigation')).to_have_count(0)
+                set_stage(layout_base+20)
                 expect(menu).to_be_focused()
             layout.append(width)
             lc.close()
