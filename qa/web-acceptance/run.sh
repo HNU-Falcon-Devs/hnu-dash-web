@@ -41,9 +41,33 @@ case "$NEXT_PUBLIC_SUPABASE_URL" in
   http://127.0.0.1:54321|http://localhost:54321) ;;
   *) exit 1 ;;
 esac
-test "$(docker exec supabase_db_hnu-dash-backend psql -X -qAt -U postgres -d postgres -c 'select count(*) from supabase_migrations.schema_migrations')" = 17
+# Match the full pinned migration version inventory, not just a count.
+expected_migrations='20261106122400
+20261108150500
+20261108150600
+20261123110600
+20261124061908
+20261124152537
+20261124154829
+20261127054432
+20261127105700
+20261127165303
+20261127182700
+20261127182800
+20261130001200
+20261201110000
+20261204083403
+20261205120000
+20261205133800
+20261207101416
+20261207123000
+20261208143925
+20261209051902
+20261209122246'
+test "$(find backend/supabase/migrations -maxdepth 1 -name '*.sql' -printf '%f\n' | cut -d_ -f1 | LC_ALL=C sort)" = "$expected_migrations"
+test "$(docker exec supabase_db_hnu-dash-backend psql -X -qAt -U postgres -d postgres -c 'select version from supabase_migrations.schema_migrations order by version')" = "$expected_migrations"
 test "$(docker exec supabase_db_hnu-dash-backend psql -X -qAt -U postgres -d postgres -c 'select count(*) from auth.users')" = 0
-echo "PASS 17 migrations; zero initial Auth users" | tee -a "$out/stages.txt"
+echo "PASS 22 exact migrations; zero initial Auth users" | tee -a "$out/stages.txt"
 mark build
 (cd web && npm run build) > "$QA_PRIVATE/build.log" 2>&1
 mark fixture
@@ -62,11 +86,27 @@ curl --fail --silent --max-time 2 http://127.0.0.1:3100/login >/dev/null
 for probe in signed-out authenticated operational; do
   mark "$probe"
   export QA_OUT="$out/$probe"
-  "$py" "$qa/$probe.py" > "$QA_PRIVATE/$probe.log" 2>&1
+  # Probe files contain only fixed labels, typed observations and stage codes.
+  # Preserve nonzero exit and emit sanitized partial receipts before cleanup.
+  probe_rc=0
+  "$py" "$qa/$probe.py" > "$QA_PRIVATE/$probe.log" 2>&1 || probe_rc=$?
+  if test -f "$QA_OUT/results.json"; then
+    jq -c '.[]' "$QA_OUT/results.json"
+  fi
+  if test "$probe_rc" != 0; then
+    grep -E '^Chromium [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' "$QA_PRIVATE/$probe.log" >> "$out/tool-versions.txt" || true
+    exit "$probe_rc"
+  fi
   jq -e 'all(.[]; .result == "PASS")' "$QA_OUT/results.json" >/dev/null
-  case "$probe" in signed-out) count=4;; authenticated) count=3;; operational) count=6;; esac
+  case "$probe" in signed-out) count=4;; authenticated) count=3;; operational) count=18;; esac
   test "$(jq length "$QA_OUT/results.json")" = "$count"
-  jq -c '.[]' "$QA_OUT/results.json"
+  case "$probe" in
+    signed-out) jq -e 'map(.scenario) == ["desktop-light","desktop-dark","compact-light","compact-dark"]' "$QA_OUT/results.json" >/dev/null ;;
+    authenticated) jq -e 'map(.scenario) == ["anonymous","head","ordinary"]' "$QA_OUT/results.json" >/dev/null ;;
+  esac
+  if test "$probe" = operational; then
+    jq -e --argjson expected '["no preexisting event","one persisted A2 draft with exact audience and Manila schedule","one checkpoint with exact required rule and rate","Head reload shows persisted checkpoint","ordinary direct event route denied","draft remains unfrozen and unopened","G01 unenrolled unavailable","G02 enrolled default","G03 grace changed and persisted","G04 stale different value denied","G05 stale preview denied","G06 renewed confirmation and freeze","G07 frozen configuration denied","A01 ordinary and foreign scope denied","A02 revoked assignment denied","F02 same preparation completion and refreshed accounting","F03 immediate finalized header and persisted reload","P01 atomic publication and elapsed deadline"]' 'map(.scenario) == $expected' "$QA_OUT/results.json" >/dev/null
+  fi
   grep -E '^Chromium [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' "$QA_PRIVATE/$probe.log" >> "$out/tool-versions.txt"
   echo "PASS $probe ($count)" | tee -a "$out/stages.txt"
 done
