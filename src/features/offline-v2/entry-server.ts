@@ -1,5 +1,6 @@
 // Cookie-backed consumer only. No service role, privileged fixture or direct v2 table read.
 import { createClient } from "@/lib/supabase/server";
+import { parsePublicationGrace, type GraceRead } from "./publication-grace";
 import { uuid, parsePreparation, parsePage, compareTime, compareText } from "./contract";
 import { parseManaged, parseManagedList, parseRoster, ENTRY_PAGE_SIZE, type ManagedBase } from "./entry-contract";
 import { parseObligationEvent, parseObligationList, parseObligationRoster, parsePopulation, parsePreview, parseDiagnostics, previewToken,
@@ -86,6 +87,17 @@ export async function entryStaff(context: NonNullable<Awaited<ReturnType<typeof 
     return page && page.length <= ENTRY_PAGE_SIZE && await sameEntryIdentity(context) ? page : null;
   } catch { return null; }
 }
+export async function readPublicationGrace(context:NonNullable<Awaited<ReturnType<typeof managedEntry>>>):Promise<GraceRead> {
+  try {
+    if(!isObligationEvent(context.detail)||!await sameEntryIdentity(context))return {status:"error"};
+    const result=await context.client.rpc("get_event_publication_grace_v1",{p_event_id:context.detail.event_id});
+    if(!await sameEntryIdentity(context))return {status:"error"};
+    // 42501 is deliberately generic: it can mean unavailable enrollment or authority.
+    if(result.error)return {status:result.error.code==="42501"?"unavailable":"error"};
+    const config=parsePublicationGrace(result.data,context.detail.event_id);
+    return config?{status:"available",config}:{status:"error"};
+  } catch {return {status:"error"};}
+}
 export function canFreeze(e: ManagedBase) {
   return e.capabilities.can_freeze && e.checkpoints.length > 0;
 }
@@ -95,6 +107,8 @@ export async function previewEntry(context:NonNullable<Awaited<ReturnType<typeof
     const {detail:d,client}=context;
     if(!isObligationEvent(d)||!d.capabilities.can_edit||reviewedObligationSetup(d)!==reviewedSetup||!validEntryOffset(offset)||!validEntryOffset(diagnosticOffset)||
       (token!==null&&!previewToken(token))||((offset>0||diagnosticOffset>0)&&token===null)) return null;
+    const grace=await readPublicationGrace(context);
+    if(grace.status==="error")return null;
     const response=await client.rpc("preview_event_obligations_v2",{p_event_id:d.event_id,p_limit:ENTRY_PAGE_SIZE,p_offset:offset,p_expected_token:token});
     const preview=response.error?null:parsePreview(response.data,d,offset,token);
     if(!preview||!await sameEntryIdentity(context)) return null;
@@ -106,6 +120,8 @@ export async function previewEntry(context:NonNullable<Awaited<ReturnType<typeof
     const latest=await managedEntry(d.organization_id,d.event_id,d.actor_id,2,context);
     if(!latest||!isObligationEvent(latest.detail)||!latest.detail.capabilities.can_edit||
       reviewedObligationSetup(latest.detail)!==reviewedSetup)return null;
-    return {preview,diagnostics,offset,diagnosticOffset,reviewedSetup};
+    const currentGrace=await readPublicationGrace(latest);
+    if(currentGrace.status==="error"||JSON.stringify(grace)!==JSON.stringify(currentGrace))return null;
+    return {preview,diagnostics,offset,diagnosticOffset,reviewedSetup,publicationGrace:grace.status==="available"?grace.config:null};
   } catch {return null;}
 }

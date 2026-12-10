@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { count, instant, obj, sameTime, uuid, type Row } from "./contract";
 import { creationReceipt, parseIntent, parseManagedList, ENTRY_PAGE_SIZE } from "./entry-contract";
-import { entryIdentity, managedEntry, entryStaff, canFreeze, sameEntryIdentity, scopedPopulation, previewEntry } from "./entry-server";
+import { entryIdentity, managedEntry, entryStaff, canFreeze, sameEntryIdentity, scopedPopulation, previewEntry, readPublicationGrace } from "./entry-server";
+import { parsePublicationGrace, publicationGraceInput } from "./publication-grace";
 import { audience, draftObligation, isObligationEvent, isObligationIntent, obligationReceipt, parseObligationIntent, parseObligationList,
   parsePopulation, pairs, populationText, previewToken, reviewedObligationSetup, ruleForm, rules, type EntryIntent, type Pair } from "./obligation-contract";
 import { validateDraftEvent } from "@/app/organizations/[id]/events/validation";
@@ -13,7 +14,7 @@ export type CreateResult =
   | { status:"confirmed"; eventId:string; createdAt:string; replayed:boolean }
   | { status:"rejected"|"unconfirmed"|"conflict"; message:string };
 export type SetupState = { status:"idle"|"success"|"error"; message:string; reloadRequired?:boolean };
-export type SetupKind = "edit"|"create-checkpoint"|"update-checkpoint"|"delete-checkpoint"|"freeze"|"assign"|"revoke"|"open";
+export type SetupKind = "edit"|"create-checkpoint"|"update-checkpoint"|"delete-checkpoint"|"freeze"|"assign"|"revoke"|"open"|"publication-grace";
 const unavailable="Policy-2 scope or Backend capability is unavailable. Reload and verify your HNU account.";
 const unresolved="Backend outcome is unconfirmed. Reload authoritative state and reconcile before another explicit action.";
 const bad=(message:string):SetupState=>({status:"error",message,reloadRequired:true});
@@ -78,6 +79,30 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
     const assignment=form.get("assignment_id");
     const caps=d.capabilities;
     switch(kind) {
+      case "publication-grace": {
+        const desired=publicationGraceInput(form);
+        if(!a2||!caps.can_edit||d.state!=="DRAFT"||d.roster_frozen_at!==null||!desired)
+          return bad("Publication grace requires an authorized unfrozen A2 draft and an integer of 7–30 days.");
+        const before=await readPublicationGrace(context);
+        if(before.status!=="available")return bad("Publication grace is unavailable for this event or account. Reload scoped configuration.");
+        if(before.config.revision!==desired.revision&&before.config.grace_days!==desired.days)
+          return bad("Publication grace revision changed. Reload, review and explicitly confirm again.");
+        if(!await sameEntryIdentity(context))return bad(unavailable);
+        const result=await client.rpc("set_event_publication_grace_v1",{p_event_id:event,p_grace_days:desired.days,p_expected_revision:desired.revision});
+        if(!await sameEntryIdentity(context))return bad(unresolved);
+        if(result.error)return bad(["42501","55000","22023","55P03"].includes(result.error.code)
+          ?"Backend rejected publication configuration. Reload current state and review before another action.":unresolved);
+        const receipt=parsePublicationGrace(result.data,event);
+        const expected=BigInt(before.config.revision)+(before.config.grace_days===desired.days?0n:1n);
+        if(!receipt||receipt.grace_days!==desired.days||BigInt(receipt.revision)!==expected)return bad(unresolved);
+        const latest=await managedEntry(org,event,actor,2,context);
+        if(!latest||latest.detail.role!==d.role)return bad(unresolved);
+        const confirmed=await readPublicationGrace(latest);
+        if(confirmed.status!=="available"||JSON.stringify(confirmed.config)!==JSON.stringify(receipt))return bad(unresolved);
+        const root="/organizations/"+org+"/events/"+event;
+        revalidatePath(root+"/checkpoints");revalidatePath(root+"/roster");
+        return {status:"success",message:"Backend confirmed publication grace. Reload and refresh the obligation preview before freezing.",reloadRequired:true};
+      }
       case "edit": {
         if(!caps.can_edit) return bad("Invalid or no longer editable draft. Reload to check the current setup.");
         if(a2) {
@@ -125,7 +150,7 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
           if(typeof reviewedSetup!=="string"||!isObligationEvent(d)||reviewedObligationSetup(d)!==reviewedSetup)
             return bad("Reviewed event setup changed or is unavailable. Reload the event, review setup and refresh the preview.");
           const current=await previewEntry(context,0,0,token,reviewedSetup);
-          if(!current?.preview.can_freeze) return bad("Preview or reviewed setup is stale, unavailable or blocked by unresolved officers. Reload, review and reconfirm.");
+          if(!current?.preview.can_freeze||form.get("reviewed_grace")!==JSON.stringify(current.publicationGrace)) return bad("Preview, publication grace or reviewed setup is stale, unavailable or blocked by unresolved officers. Reload, review and reconfirm.");
           previewCount=current.preview.total;
           name="freeze_event_obligations_v2";args={...base,p_expected_token:token};
         } else {name="freeze_event_roster_v2";args=base;}

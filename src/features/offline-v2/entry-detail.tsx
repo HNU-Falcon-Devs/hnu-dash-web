@@ -6,7 +6,7 @@ import { EventFields } from "@/app/organizations/[id]/events/event-form";
 import { CheckpointFields } from "@/app/organizations/[id]/events/[eventId]/checkpoints/checkpoint-forms";
 import { formatManila } from "@/app/organizations/[id]/events/validation";
 import { uuid } from "./contract";
-import { managedEntry, entryRoster, entryStaff, canFreeze, scopedPopulation, sameEntryIdentity } from "./entry-server";
+import { managedEntry, entryRoster, entryStaff, canFreeze, scopedPopulation, sameEntryIdentity, readPublicationGrace } from "./entry-server";
 import { entryOffset, ENTRY_PAGE_SIZE, organizerContext } from "./entry-contract";
 import { RegisteredSetupForm, RegisteredOpenForm, RegisteredAssignForm, EntryPager, RegisteredSetupBoundary } from "./entry-forms";
 import { RegisteredOrganizerMount } from "./registered-organizer";
@@ -28,6 +28,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
   const d=context?.detail;
   const a2=d&&isObligationEvent(d);
   const population=context&&a2&&section==="checkpoints"&&d.capabilities.can_edit?await scopedPopulation(context,org):null;
+  const publicationGrace=context&&a2&&section==="checkpoints"?await readPublicationGrace(context):null;
   const rosterOffset=entryOffset(query.page);
   const staffOffset=entryOffset(query.staff_page);
   const memberOffset=entryOffset(query.members_page);
@@ -75,6 +76,17 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
               <EventFields includeYears={!isObligationEvent(d)} event={{id:d.event_id,title:d.title,starts_at:d.starts_at,ends_at:d.ends_at,...(!isObligationEvent(d)?{target_year_levels:d.target_year_levels}:{})}}/>
               {isObligationEvent(d)&&population&&<AudienceFields population={population} value={d.audience}/>}
             </RegisteredSetupForm>}
+          </CardContent></Card>}
+          {a2&&<Card><CardHeader><CardTitle>Publication grace</CardTitle></CardHeader><CardContent className="space-y-3">
+            <p>For enrolled A2 events, the Backend publishes original attendance at finalization. The dispute submission deadline uses this many elapsed 24-hour days. Finalization alone is not proof of publication or administrative lock.</p>
+            {publicationGrace?.status==="available"?<>
+              <p>Backend grace: {publicationGrace.config.grace_days} days · Revision {publicationGrace.config.revision}</p>
+              {d.capabilities.can_edit&&d.state==="DRAFT"&&d.roster_frozen_at===null?<RegisteredSetupForm event={d} kind="publication-grace" label="Save publication grace">
+                <label className="block text-sm">Grace days (7–30)<input type="number" name="grace_days" min={7} max={30} step={1} required defaultValue={publicationGrace.config.grace_days} className="block rounded-lg border border-dash-control bg-dash-surface px-3 py-2"/></label>
+                <input type="hidden" name="grace_revision" value={publicationGrace.config.revision}/>
+                <p>Changing grace invalidates previously reviewed obligation preview tokens. Refresh and review before freezing.</p>
+              </RegisteredSetupForm>:<p>Publication configuration is read-only in the current event state.</p>}
+            </>:<p role="status">Publication configuration is unavailable for this event or account. No configuration is assumed or editable.</p>}
           </CardContent></Card>}
           <Card><CardHeader><CardTitle>Event checkpoints</CardTitle></CardHeader><CardContent className="space-y-4">
             {d.checkpoints.length===0&&<p>No checkpoints configured yet.</p>}

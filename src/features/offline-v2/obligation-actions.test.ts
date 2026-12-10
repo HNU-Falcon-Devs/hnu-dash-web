@@ -45,7 +45,7 @@ beforeEach(()=>{
 });
 function form(fields:Record<string,string>) {const f=new FormData();for(const [k,v] of Object.entries(fields))f.set(k,v);return f;}
 const reviewedSetup=reviewedObligationSetup(draft);
-const freeze=()=>form({confirm_freeze:"yes",confirm_reconciled:"yes",preview_token:token,reviewed_setup:reviewedSetup});
+const freeze=()=>form({confirm_freeze:"yes",confirm_reconciled:"yes",preview_token:token,reviewed_setup:reviewedSetup,reviewed_grace:"null"});
 describe("A2 scoped RPC actions",()=>{
   it("uses exact creation intent, including replay after gate/population changes",async()=>{
     enabled=false;pop=[];
@@ -171,4 +171,70 @@ it("admits only scoped version-specific W2 RPCs and rejects stale frozen rules",
   expect(await registeredOrganizerRpc({...c,roster_count:2},names[0],page)).toEqual(denied);
   expect(await registeredOrganizerRpc({...c,checkpoints:c.checkpoints.map(w=>({...w,regular_rate_centavos:1}))},names[0],page)).toEqual(denied);
   expect(rpc.mock.calls.filter(([name])=>names.includes(name))).toHaveLength(3);
+});
+
+describe("A4.1 grace in the existing A2 setup",()=>{
+  const grace={event_id:EVENT,grace_days:7,revision:"1"};
+  const graceForm=(days="10",revision="1")=>form({confirm_reconciled:"yes",grace_days:days,grace_revision:revision});
+  function enrolled(initial=grace) {
+    let current=initial;
+    const original=rpc.getMockImplementation()!;
+    rpc.mockImplementation(async(name,args)=>{
+      if(name==="get_event_publication_grace_v1")return ok(current);
+      if(name==="set_event_publication_grace_v1"){
+        const input=args as {p_grace_days:number;p_expected_revision:string};
+        if(current.grace_days!==input.p_grace_days){
+          if(current.revision!==input.p_expected_revision)return {data:null,error:{code:"55000"}};
+          current={...current,grace_days:input.p_grace_days,revision:String(BigInt(current.revision)+1n)};
+        }
+        return ok(current);
+      }
+      return original(name,args);
+    });
+    return {current:()=>current,change:(next:typeof grace)=>{current=next;}};
+  }
+  it("writes only canonical arguments, retains the decimal revision, and verifies readback",async()=>{
+    const state=enrolled({...grace,revision:"9007199254740993"});
+    expect(await mutateRegisteredEvent("publication-grace",ORG,EVENT,ACTOR,graceForm("10","9007199254740993"),2,"head")).toMatchObject({status:"success",reloadRequired:true});
+    expect(rpc).toHaveBeenCalledWith("set_event_publication_grace_v1",{p_event_id:EVENT,p_grace_days:10,p_expected_revision:"9007199254740993"});
+    expect(state.current()).toEqual({...grace,grace_days:10,revision:"9007199254740994"});
+    expect(await mutateRegisteredEvent("publication-grace",ORG,EVENT,ACTOR,graceForm("10","9007199254740993"),2,"head")).toMatchObject({status:"success",reloadRequired:true});
+    expect(state.current().revision).toBe("9007199254740994");
+  });
+  it("rejects invalid input, unenrolled/denied, stale revision, frozen draft and wrong role before write",async()=>{
+    expect((await mutateRegisteredEvent("publication-grace",ORG,EVENT,ACTOR,graceForm(),2,"head")).status).toBe("error");
+    enrolled();
+    for(const days of ["6","31","7.5","1e1","07"])expect((await mutateRegisteredEvent("publication-grace",ORG,EVENT,ACTOR,graceForm(days),2,"head")).status).toBe("error");
+    expect((await mutateRegisteredEvent("publication-grace",ORG,EVENT,ACTOR,graceForm("10","2"),2,"head")).status).toBe("error");
+    expect((await mutateRegisteredEvent("publication-grace",ORG,EVENT,ACTOR,graceForm(),2,"admin")).status).toBe("error");
+    detail=frozen;
+    expect((await mutateRegisteredEvent("publication-grace",ORG,EVENT,ACTOR,graceForm(),2,"head")).status).toBe("error");
+    expect(rpc.mock.calls.filter(([name])=>name==="set_event_publication_grace_v1")).toHaveLength(0);
+  });
+  it("requires the reviewed grace revision even if the mock preview token does not change",async()=>{
+    const state=enrolled();
+    const page=await loadObligationPreview(ORG,EVENT,ACTOR,"head",0,0,null,reviewedSetup);
+    expect(page?.publicationGrace).toEqual(grace);
+    const input=freeze();input.set("reviewed_grace",JSON.stringify(page?.publicationGrace));
+    state.change({...grace,revision:"3"});
+    expect((await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,input,2,"head")).status).toBe("error");
+    expect(rpc.mock.calls.some(([name])=>name==="freeze_event_obligations_v2")).toBe(false);
+  });
+  it("fails closed on a malformed or temporarily unavailable configuration, not a fabricated default",async()=>{
+    const original=rpc.getMockImplementation()!;
+    rpc.mockImplementation(async(name,args)=>name==="get_event_publication_grace_v1"?ok({...grace,revision:1}):original(name,args));
+    expect(await loadObligationPreview(ORG,EVENT,ACTOR,"head",0,0,null,reviewedSetup)).toBeNull();
+    expect((await mutateRegisteredEvent("publication-grace",ORG,EVENT,ACTOR,graceForm(),2,"head")).status).toBe("error");
+    expect(rpc.mock.calls.some(([name])=>name==="set_event_publication_grace_v1")).toBe(false);
+  });
+  it("rejects grace drift across preview calls and never silently updates the reviewed value",async()=>{
+    const state=enrolled();
+    const original=rpc.getMockImplementation()!;
+    rpc.mockImplementation(async(name,args)=>{
+      const result=await original(name,args);
+      if(name==="preview_event_obligations_v2")state.change({...grace,grace_days:10,revision:"2"});
+      return result;
+    });
+    expect(await loadObligationPreview(ORG,EVENT,ACTOR,"head",0,0,null,reviewedSetup)).toBeNull();
+  });
 });
