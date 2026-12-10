@@ -4,11 +4,12 @@ import { cn } from '@/utils/cn';
 import Link from 'next/link';
 import { BrandMarks } from '@/components/brand-marks';
 
-export interface SidebarProps { className?: string; onItemClick?: () => void; onClose?: () => void; showCloseButton?: boolean; showEvaluationNotice?: boolean; activePath?: '/' | '/organizations' | '/events' | '/settings' }
+export interface SidebarProps { className?: string; onItemClick?: () => void; onClose?: () => void; showCloseButton?: boolean; showEvaluationNotice?: boolean; activePath?: '/' | '/organizations' | '/events' | '/attendance' | '/settings' }
 
 const navigation = [
   { label: 'Home', href: '/' },
   { label: 'Events', href: '/events' },
+  { label: 'My attendance', href: '/attendance' },
   { label: 'Organizations', href: '/organizations' },
 ] as const;
 

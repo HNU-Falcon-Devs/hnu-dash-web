@@ -43,7 +43,7 @@ export async function submitDispute(raw:unknown,retry:boolean):Promise<Outcome> 
       if(code==="55P03")return failure("busy","The Backend is busy. Review authoritative state before any further explicit action.",true);
       if(code==="55000"){
         if(message==="Dispute deadline elapsed")return failure("deadline","The Backend's dispute deadline has elapsed.",true);
-        if(message==="Attendance administratively locked")return failure("locked","The Backend reports an administrative lock.",true);
+        if(message==="Event administratively locked")return failure("locked","The Backend reports an administrative lock.",true);
         return failure("stale","The Backend rejected the current state or admission conditions. Reload and review.",true);
       }
       return failure("unknown",unknown);

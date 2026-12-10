@@ -142,9 +142,9 @@ function settlementReceipt(v:unknown,d:Detail,sid:string):SettlementReceipt|null
     typeof v.authority_token!=="string"||!/^(head:[1-9]\d*|delegate:[1-9]\d*:[1-9]\d*)$/.test(v.authority_token))return null;
   const rev=BigInt(v.revision);
   if(v.action==="record"){
-    if(rev%2n!==1n||v.reversed_revision!==null||v.reason!==null||
+    if(rev%BigInt(2)!==BigInt(1)||v.reversed_revision!==null||v.reason!==null||
       !(v.external_reference===null||typeof v.external_reference==="string"&&[...v.external_reference.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g,"")].length>=1&&[...v.external_reference.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g,"")].length<=160&&new TextEncoder().encode(v.external_reference).length<=640))return null;
-  } else if(v.action!=="reverse"||rev%2n!==0n||!isRevision(v.reversed_revision)||BigInt(v.reversed_revision)!==rev-1n||v.external_reference!==null||!validReason(v.reason)||!v.authority_token.startsWith("head:"))return null;
+  } else if(v.action!=="reverse"||rev%BigInt(2)!==BigInt(0)||!isRevision(v.reversed_revision)||BigInt(v.reversed_revision)!==rev-BigInt(1)||v.external_reference!==null||!validReason(v.reason)||!v.authority_token.startsWith("head:"))return null;
   return v as unknown as SettlementReceipt;
 }
 export function parseSettlement(v:unknown,d:Detail,sid:string,before:string|null):Settlement|null {
@@ -157,10 +157,10 @@ export function parseSettlement(v:unknown,d:Detail,sid:string,before:string|null
     v.clearance_active&&(v.season_id===null||v.schedule_revision===null)||!Array.isArray(v.history)||v.history.length>SETTLEMENT_PAGE_SIZE+1)return null;
   const revision=BigInt(v.settlement_revision);
   const active=v.active_receipt===null?null:settlementReceipt(v.active_receipt,d,sid);
-  if(revision%2n===1n?(!active||active.action!=="record"||active.revision!==v.settlement_revision||active.amount_centavos!==v.recorded_centavos):v.active_receipt!==null||v.recorded_centavos!==0)return null;
+  if(revision%BigInt(2)===BigInt(1)?(!active||active.action!=="record"||active.revision!==v.settlement_revision||active.amount_centavos!==v.recorded_centavos):v.active_receipt!==null||v.recorded_centavos!==0)return null;
   if(v.outstanding_centavos!==Math.max(v.assessed_centavos-v.recorded_centavos,0)||v.excess_centavos!==Math.max(v.recorded_centavos-v.assessed_centavos,0)||
     v.status!==(v.recorded_centavos>v.assessed_centavos?"EXCESS_REQUIRES_RECONCILIATION":v.recorded_centavos>0&&v.recorded_centavos===v.assessed_centavos?"PAID":v.assessed_centavos===0?"NO_PAYMENT_REQUIRED":"OUTSTANDING"))return null;
-  const start=before===null?revision:BigInt(before)-1n<revision?BigInt(before)-1n:revision;
+  const start=before===null?revision:BigInt(before)-BigInt(1)<revision?BigInt(before)-BigInt(1):revision;
   const expectedLength=Number(start<BigInt(SETTLEMENT_PAGE_SIZE+1)?start:BigInt(SETTLEMENT_PAGE_SIZE+1));
   if(v.history.length!==expectedLength)return null;
   const history:SettlementReceipt[]=[];
