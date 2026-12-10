@@ -24,7 +24,8 @@ async function actor(label) {
   if(signed.error || signed.data.user?.id!==user.id || !jar.size) throw Error('genuine Auth cookie session failed');
   const verified=await client.rpc('hnu_verified_user');
   if(verified.error || verified.data!==true) throw Error('verified identity failed');
-  return {id:user.id,email,cookies:[...jar.values()].map(({name,value})=>({name,value,domain:'127.0.0.1',path:'/'}))};
+  if (!signed.data.session?.access_token) throw Error('missing genuine token');
+  return {id:user.id,email,accessToken:signed.data.session.access_token,cookies:[...jar.values()].map(({name,value})=>({name,value,domain:'127.0.0.1',path:'/'}))};
 }
 try {
   const head=await actor('head'), ordinary=await actor('ordinary');
@@ -32,6 +33,22 @@ try {
   execFileSync('docker',['exec','-i','supabase_db_hnu-dash-backend','psql','-X','-q','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],{input:`insert into public.organizations(id,slug,name) values ('${org}','cloud-qa-org','Synthetic Cloud QA Organization'); insert into public.organization_memberships(organization_id,user_id,role,granted_by) values ('${org}','${head.id}','leader','${head.id}'); insert into public.organization_memberships(organization_id,user_id,role,granted_by) values ('${org}','${authHead.id}','leader','${authHead.id}'); insert into offline_b1_private.entry_enabled_organizations values ('${org}'); insert into offline_b1_private.a2_enabled_organizations values ('${org}'); insert into offline_b1_private.a2_population(organization_id,program_code,year_level) values ('${org}','BSIT',1);`,stdio:['pipe','pipe','pipe'],timeout:15000});
   writeFileSync(dir+'/sessions.json',JSON.stringify({head,ordinary,org}),{mode:0o600});
   writeFileSync(dir+'/auth-sessions.json',JSON.stringify({head:authHead,ordinary:authOrdinary}),{mode:0o600});
+  // Independent lifecycle organization: the existing draft-only pair stays untouched.
+  const lifeOrg=randomUUID(), foreignOrg=randomUUID();
+  const lifeHead=await actor('life-head'), staff=await actor('life-staff'), foreign=await actor('foreign-head');
+  const sql=`insert into public.organizations(id,slug,name) values ('${lifeOrg}','cloud-qa-lifecycle','Synthetic Lifecycle QA'),('${foreignOrg}','cloud-qa-foreign','Synthetic Foreign QA');
+insert into public.organization_memberships(organization_id,user_id,role,granted_by) values ('${lifeOrg}','${lifeHead.id}','leader','${lifeHead.id}'),('${lifeOrg}','${staff.id}','staff','${lifeHead.id}'),('${foreignOrg}','${foreign.id}','leader','${foreign.id}');
+insert into public.students(student_id,full_name,program_code,year_level,institutional_email) values ('QA-LIFE-HEAD','Synthetic Head','BSIT',1,'${lifeHead.email}'),('QA-LIFE-STAFF','Synthetic Staff','BSIT',1,'${staff.email}'),('QA-LIFE-REG','Synthetic Regular','BSIT',1,null);
+insert into offline_b1_private.entry_enabled_organizations values ('${lifeOrg}');
+insert into offline_b1_private.a2_enabled_organizations values ('${lifeOrg}');
+insert into offline_b1_private.a2_population(organization_id,program_code,year_level) values ('${lifeOrg}','BSIT',1);
+insert into offline_b1_private.a4_enabled_organizations values ('${lifeOrg}');`;
+  execFileSync('docker',['exec','-i','supabase_db_hnu-dash-backend','psql','-X','-q','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],{input:sql,stdio:['pipe','pipe','pipe'],timeout:15000});
+  for (const a of [lifeHead,staff]) {
+    const res=await fetch(url+'/rest/v1/rpc/onboard_student_identity',{method:'POST',headers:{apikey:anon,Authorization:'Bearer '+a.accessToken,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(15000)});
+    if(!res.ok || (await res.json()).status!=='linked') throw Error('synthetic officer self-link failed');
+  }
+  writeFileSync(dir+'/lifecycle-sessions.json',JSON.stringify({org:lifeOrg,head:lifeHead,staff,foreign,ordinary}),{mode:0o600});
   console.log('Two independent pairs of synthetic Auth-issued SSR sessions prepared');
 } catch {
   console.error('BLOCKED: synthetic fixture or genuine Auth session bootstrap failed');
