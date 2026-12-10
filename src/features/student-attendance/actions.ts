@@ -19,7 +19,7 @@ export async function submitDispute(raw:unknown,retry:boolean):Promise<Outcome> 
       return failure("denied",unavailable,true);
     const context=auth.context;
     const read=await readDetail(context,intent.event);
-    if(read.status!=="available")return failure(read.status==="denied"?"denied":"stale",unavailable,true);
+    if(read.status!=="available")return failure(read.status==="denied"||read.status==="scope-changed"?"denied":"stale",unavailable,true);
     const detail=read.value,slot=detail.checkpoints.find(p=>p.checkpoint_id===intent.checkpoint);
     // Exact recovery may replay the original admitted receipt even after adjudication/lock.
     // It may never target an originally optional or accepted slot.

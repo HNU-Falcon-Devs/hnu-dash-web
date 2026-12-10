@@ -82,11 +82,11 @@ function parseDispute(v:unknown,event:string,checkpoint:string):Dispute|null {
   for(let i=0;i<v.decisions.length;i++){
     const d=v.decisions[i];
     if(!row(d)||!exact(d,["dispute_id","request_id","revision","status","reason","physical_evidence_examined","decided_at","reviewer_id","authority","escalation"])||
-      d.dispute_id!==v.dispute_id||!isUuid(d.request_id)||seen.has(d.request_id)||d.revision!==i+2||
+      d.dispute_id!==v.dispute_id||!isUuid(d.request_id)||seen.has(String(d.reviewer_id)+":"+d.request_id)||d.revision!==i+2||
       typeof d.status!=="string"||!decisionStatuses.includes(d.status)||!validReason(d.reason)||typeof d.physical_evidence_examined!=="boolean"||
       !instant(d.decided_at)||!isUuid(d.reviewer_id)||!["head","delegate","admin"].includes(d.authority as string)||d.escalation!==(i===1))return null;
     if(i===1&&(v.decisions[0].status!=="REJECTED"||v.decisions[0].authority==="admin"||d.authority!=="admin"))return null;
-    seen.add(d.request_id);
+    seen.add(d.reviewer_id+":"+d.request_id);
   }
   if(v.status!==(v.decisions.at(-1)?.status??"SUBMITTED"))return null;
   return v as unknown as Dispute;

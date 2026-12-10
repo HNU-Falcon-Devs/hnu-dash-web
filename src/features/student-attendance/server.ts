@@ -26,13 +26,13 @@ export async function sameStudent(context:StudentContext):Promise<boolean> {
   const projection=await identity(context.session);
   return projection?.student?.student_id===context.student&&await sameVerifiedSession(context.session);
 }
-export type Read<T>={status:"available";value:T}|{status:"unavailable"|"denied"|"stale"};
+export type Read<T>={status:"available";value:T}|{status:"unavailable"|"denied"|"stale"|"scope-changed"};
 const failed=(code:unknown):Read<never>=>({status:code==="42501"?"denied":code==="55000"||code==="55P03"?"stale":"unavailable"});
 export async function readAttendance(context:StudentContext,offset:number):Promise<Read<Attendance[]>> {
   try {
     if(!Number.isSafeInteger(offset)||offset<0||offset>2147483647||offset%PAGE_SIZE!==0)return {status:"unavailable"};
     const result=await context.session.client.rpc("list_my_effective_attendance_v1",{p_limit:PAGE_SIZE+1,p_offset:offset});
-    if(!await sameStudent(context))return {status:"stale"};
+    if(!await sameStudent(context))return {status:"scope-changed"};
     if(result.error)return failed(result.error.code);
     const parsed=parseList(result.data);
     return parsed?{status:"available",value:parsed}:{status:"unavailable"};
@@ -42,7 +42,7 @@ export async function readDetail(context:StudentContext,event:string):Promise<Re
   if(!isUuid(event))return {status:"denied"};
   try {
     const result=await context.session.client.rpc("get_my_effective_attendance_v1",{p_event_id:event});
-    if(!await sameStudent(context))return {status:"stale"};
+    if(!await sameStudent(context))return {status:"scope-changed"};
     if(result.error)return failed(result.error.code);
     const parsed=parseDetail(result.data,event);
     return parsed?{status:"available",value:parsed}:{status:"unavailable"};
@@ -51,7 +51,7 @@ export async function readDetail(context:StudentContext,event:string):Promise<Re
 export async function readLock(context:StudentContext,detail:Detail):Promise<Read<Lock>> {
   try {
     const result=await context.session.client.rpc("get_event_administrative_lock_v1",{p_event_id:detail.original.event_id});
-    if(!await sameStudent(context))return {status:"stale"};
+    if(!await sameStudent(context))return {status:"scope-changed"};
     if(result.error)return failed(result.error.code);
     const parsed=parseLock(result.data,detail.original);
     return parsed?{status:"available",value:parsed}:{status:"unavailable"};
@@ -61,7 +61,7 @@ export async function readSettlement(context:StudentContext,detail:Detail,lock:L
   if(lock.status!=="LOCKED"||lock.event_id!==detail.original.event_id)return {status:"unavailable"};
   try {
     const result=await context.session.client.rpc("get_attendance_settlement_v1",{p_event_id:detail.original.event_id,p_student_id:null,p_limit:SETTLEMENT_PAGE_SIZE+1,p_before_revision:before});
-    if(!await sameStudent(context))return {status:"stale"};
+    if(!await sameStudent(context))return {status:"scope-changed"};
     if(result.error)return failed(result.error.code);
     const parsed=parseSettlement(result.data,detail,context.student,before);
     return parsed?{status:"available",value:parsed}:{status:"unavailable"};
