@@ -185,7 +185,7 @@ describe("A4.1 grace in the existing A2 setup",()=>{
         const input=args as {p_grace_days:number;p_expected_revision:string};
         if(current.grace_days!==input.p_grace_days){
           if(current.revision!==input.p_expected_revision)return {data:null,error:{code:"55000"}};
-          current={...current,grace_days:input.p_grace_days,revision:String(BigInt(current.revision)+1n)};
+          current={...current,grace_days:input.p_grace_days,revision:String(BigInt(current.revision)+BigInt(1))};
         }
         return ok(current);
       }

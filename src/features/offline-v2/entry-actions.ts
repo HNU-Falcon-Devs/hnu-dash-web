@@ -93,7 +93,7 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
         if(result.error)return bad(["42501","55000","22023","55P03"].includes(result.error.code)
           ?"Backend rejected publication configuration. Reload current state and review before another action.":unresolved);
         const receipt=parsePublicationGrace(result.data,event);
-        const expected=BigInt(before.config.revision)+(before.config.grace_days===desired.days?0n:1n);
+        const expected=BigInt(before.config.revision)+(before.config.grace_days===desired.days?BigInt(0):BigInt(1));
         if(!receipt||receipt.grace_days!==desired.days||BigInt(receipt.revision)!==expected)return bad(unresolved);
         const latest=await managedEntry(org,event,actor,2,context);
         if(!latest||latest.detail.role!==d.role)return bad(unresolved);
