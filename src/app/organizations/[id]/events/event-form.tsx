@@ -16,8 +16,8 @@ export type FormEvent = {
   target_year_levels: number[];
 };
 
-export function EventFields({ event }: { event?: FormEvent }) {
-  const prefix = event ? `edit-${event.id}` : "create";
+export function EventFields({ event, includeYears=true, idPrefix }: { event?: Omit<FormEvent,"target_year_levels"> & {target_year_levels?:number[]}; includeYears?:boolean; idPrefix?:string }) {
+  const prefix = idPrefix??(event ? `edit-${event.id}` : "create");
   return (
     <>
       <div>
@@ -37,19 +37,19 @@ export function EventFields({ event }: { event?: FormEvent }) {
             defaultValue={event ? asManilaInput(event.ends_at) : undefined} className={inputClass} />
         </div>
       </div>
-      <fieldset>
+      {includeYears&&<fieldset>
         <legend className="mb-2 text-sm font-medium">Target year levels</legend>
         <div className="flex flex-wrap gap-x-4 gap-y-2">
           {[1, 2, 3, 4, 5, 6].map(year => (
             <label key={year} className="inline-flex items-center gap-2 text-sm">
               <input type="checkbox" name="year_levels" value={year}
-                defaultChecked={event ? event.target_year_levels.includes(year) : year <= 4}
+                defaultChecked={event ? event.target_year_levels?.includes(year) : year <= 4}
                 className="accent-emerald-700" />
               Year {year}
             </label>
           ))}
         </div>
-      </fieldset>
+      </fieldset>}
       <p className="text-xs text-slate-500 dark:text-slate-400">
         Times use Asia/Manila (UTC+08:00). Events remain DRAFT; no publishing or roster freezing.
       </p>

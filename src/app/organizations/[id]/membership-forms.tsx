@@ -1,12 +1,12 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useLayoutEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { assignMembership, prepareMembership, updateMembership } from "./actions";
-import { normalizedEmail, isRevision, type Role, type AssignmentInput, type Intent, type UpdateInput } from "./membership-contract";
+import { normalizedEmail, isRevision, authorityKey, type Authority, type Role, type AssignmentInput, type Intent, type UpdateInput } from "./membership-contract";
 
-const fieldClass = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100";
+const fieldClass = "dash-focus w-full rounded-lg border border-dash-control bg-dash-surface px-3 py-2 text-sm text-foreground";
 const reconcile = "If an earlier assignment was uncertain or its intent was lost, reconcile it with an authorized operator before confirming a new assignment.";
 const messages = {
   account_unavailable: "Account unavailable for assignment or membership change.",
@@ -24,11 +24,22 @@ const messages = {
 } as const;
 
 function Feedback({ message, success = false }: { message: string; success?: boolean }) {
-  return message ? <p role={success ? "status" : "alert"} className={success ? "text-sm text-emerald-700 dark:text-emerald-300" : "text-sm text-rose-700 dark:text-rose-400"}>{message}</p> : null;
+  return message ? <p role={success ? "status" : "alert"} className={success ? "text-sm text-foreground" : "text-sm text-dash-error-fg"}>{message}</p> : null;
 }
 
-export function AssignMembershipForm({ organizationId, organizationName }: { organizationId: string; organizationName: string }) {
+type AssignProps = { organizationId: string; organizationName: string; authority: Authority };
+type EditorProps = { organizationId: string; userId: string; role: Role; active: boolean; revision: string; authority: Authority };
+function useLiveForm() {
+  const live = useRef(false);
+  useLayoutEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  return live;
+}
+export function AssignMembershipForm(props: AssignProps) {
+  return <ScopedAssignment key={authorityKey(props.organizationId, props.authority)} {...props} />;
+}
+function ScopedAssignment({ organizationId, organizationName, authority }: AssignProps) {
   const router = useRouter();
+  const live = useLiveForm();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("staff");
   const [review, setReview] = useState<AssignmentInput | null>(null);
@@ -48,6 +59,7 @@ export function AssignMembershipForm({ organizationId, organizationName }: { org
     // Retain the exact immutable payload before any assignment dispatch.
     setIntent(current);
     const result = await assignMembership(current).catch(() => ({ status: "unknown" as const }));
+    if (!live.current) return;
     if (result.status === "unknown") {
       setUncertain(true); setMode("retry");
       setMessage("Assignment outcome unknown. Retry only this exact intent, or reconcile with an authorized operator.");
@@ -74,10 +86,15 @@ export function AssignMembershipForm({ organizationId, organizationName }: { org
     inFlight.current = true; setMode("pending"); setMessage(""); setSuccess(false);
     try {
       const prepared = await prepareMembership(review).catch(() => ({ status: "unavailable" as const }));
+      if (!live.current) return;
       if (prepared.status !== "intent_issued") {
         setMode("done");
         setMessage(prepared.status === "unavailable" ? "Could not prepare assignment. No assignment was sent. Review and confirm again." : messages[prepared.status]);
         return;
+      }
+      if (authorityKey(prepared.intent.organizationId, prepared.intent.authority) !== authorityKey(review.organizationId, review.authority) ||
+          prepared.intent.email !== review.email || prepared.intent.role !== review.role) {
+        setMode("done"); setMessage("Could not verify assignment preparation. No assignment was sent. Review and confirm again."); return;
       }
       await execute(prepared.intent, false);
     } finally { inFlight.current = false; }
@@ -100,7 +117,7 @@ export function AssignMembershipForm({ organizationId, organizationName }: { org
       if (mode !== "edit" || inFlight.current) return;
       const normalized = normalizedEmail(email);
       if (!normalized) { setMessage("Enter an exact HNU email address."); return; }
-      setReview({ organizationId, email: normalized, role }); setAck(false); setMessage(""); setMode("review");
+      setReview({ organizationId, email: normalized, role: authority.mode === "head" ? "staff" : role, authority }); setAck(false); setMessage(""); setMode("review");
     }}>
       <fieldset disabled={mode !== "edit"} className="space-y-4">
         <div>
@@ -109,12 +126,12 @@ export function AssignMembershipForm({ organizationId, organizationName }: { org
             value={email} onChange={event => setEmail(event.target.value)} aria-describedby="member-email-help" className={fieldClass} />
           <p id="member-email-help" className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">Enter the exact HNU account email. The Backend verifies eligibility; no account directory is available.</p>
         </div>
-        <div>
+        {authority.mode === "admin" ? <div>
           <label htmlFor="assign-role" className="mb-1.5 block text-sm font-medium">Role</label>
           <select id="assign-role" name="role" className={fieldClass} value={role} onChange={event => setRole(event.target.value as Role)}>
             <option value="staff">Staff</option><option value="leader">Leader</option>
           </select>
-        </div>
+        </div> : <p className="text-sm">Role: Staff (ordinary officer)</p>}
       </fieldset>
       {mode === "edit" && <><p className="text-xs text-slate-500 dark:text-slate-400">{reconcile}</p><Button type="submit">Review assignment</Button></>}
       {mode === "review" && review && <div className="space-y-3 rounded-lg border p-3" aria-label="Confirm assignment details">
@@ -140,8 +157,12 @@ export function AssignMembershipForm({ organizationId, organizationName }: { org
   );
 }
 
-export function MembershipEditor({ organizationId, userId, role, active, revision }: { organizationId: string; userId: string; role: Role; active: boolean; revision: string }) {
+export function MembershipEditor(props: EditorProps) {
+  return <ScopedEditor key={authorityKey(props.organizationId, props.authority) + ":" + props.userId} {...props} />;
+}
+function ScopedEditor({ organizationId, userId, role, active, revision, authority }: EditorProps) {
   const router = useRouter();
+  const live = useLiveForm();
   const [choice, setChoice] = useState<{ role: Role; active: boolean; revision: string } | null>(null);
   const [review, setReview] = useState<UpdateInput | null>(null);
   const [message, setMessage] = useState("");
@@ -156,6 +177,7 @@ export function MembershipEditor({ organizationId, userId, role, active, revisio
     inFlight.current = true; setPending(true); setMessage(""); setSuccess(false);
     try {
       const result = await updateMembership(review).catch(() => ({ status: "unknown" as const }));
+      if (!live.current) return;
       setReview(null); setChoice(null);
       if (result.status === "unknown" || result.status === "state_conflict") {
         setNeedsRefresh(true);
@@ -172,15 +194,15 @@ export function MembershipEditor({ organizationId, userId, role, active, revisio
     <form aria-label={`Edit membership ${userId}`} className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault();
       if (pending || inFlight.current || needsRefresh || refreshing || review || !isRevision(revision)) return;
-      setReview({ organizationId, userId, role: current.role, active: current.active, revision }); setMessage(""); setSuccess(false);
+      setReview({ organizationId, userId, role: authority.mode === "head" ? "staff" : current.role, active: current.active, revision, authority }); setMessage(""); setSuccess(false);
     }}>
       <fieldset disabled={pending || !!review || needsRefresh || refreshing} className="flex flex-wrap items-end gap-3 flex-1">
-        <div className="min-w-28 flex-1">
+        {authority.mode === "admin" ? <div className="min-w-28 flex-1">
           <label htmlFor={`role-${userId}`} className="mb-1 block text-xs font-medium">Role</label>
           <select id={`role-${userId}`} name="role" value={current.role} onChange={event => setChoice({ ...current, role: event.target.value as Role })} className={fieldClass}>
             <option value="staff">Staff</option><option value="leader">Leader</option>
           </select>
-        </div>
+        </div> : <p className="text-sm">Staff</p>}
         <div className="min-w-28 flex-1">
           <label htmlFor={`active-${userId}`} className="mb-1 block text-xs font-medium">Status</label>
           <select id={`active-${userId}`} name="active" value={String(current.active)} onChange={event => setChoice({ ...current, active: event.target.value === "true" })} className={fieldClass}>
@@ -191,6 +213,10 @@ export function MembershipEditor({ organizationId, userId, role, active, revisio
       </fieldset>
       {review && <div className="w-full space-y-2 text-sm">
         <p>Confirm {review.role}, {review.active ? "active" : "inactive"} for {userId}, revision {review.revision}.</p>
+        {((role === "staff" && active && (review.role !== "staff" || !review.active)) ||
+          (review.role === "staff" && review.active && (role !== "staff" || !active))) && (
+          <p className="rounded-lg bg-dash-warning-bg p-3 text-dash-warning-fg">Existing scanner assignments in this organization will be revoked. Reactivation requires fresh explicit event assignments before scanning. Pending evidence is preserved and must follow the existing recovery process.</p>
+        )}
         {review.revision !== revision && <p role="alert">Membership changed. Cancel and review the current values.</p>}
         <Button type="button" size="sm" isLoading={pending} disabled={review.revision !== revision} onClick={confirm}>Confirm changes</Button>{" "}
         <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => { setReview(null); setChoice(null); }}>Cancel</Button>

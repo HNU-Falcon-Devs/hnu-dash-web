@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createClient } from "@/lib/supabase/client";
 import { GoogleSignInButton } from "./google-sign-in-button";
@@ -25,6 +25,19 @@ describe("Google sign-in", () => {
         queryParams: { hd: "hnu.edu.ph" },
       },
     }));
+  });
+
+  it("disables the action while the existing OAuth request is pending", async () => {
+    let finish!: (result: { error: null }) => void;
+    signInWithOAuth.mockReturnValue(new Promise<{ error: null }>(resolve => { finish = resolve; }));
+    render(<GoogleSignInButton />);
+    const button = screen.getByRole("button", { name: "Continue with Google" });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(signInWithOAuth).toHaveBeenCalledTimes(1);
+    await act(async () => { finish({ error: null }); });
+    expect(button).not.toBeDisabled();
   });
 
   it("displays a recoverable error when provider login cannot start", async () => {

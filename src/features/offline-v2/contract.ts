@@ -64,18 +64,29 @@ const timeOrder = (a: string, b: string) => utc(a)!.localeCompare(utc(b)!);
 
 export type Window = { checkpoint_id: string; opens_at: string; closes_at: string };
 export type PlannedWindow = Window & { label: string; direction: "IN" | "OUT"; sort_order: number };
+export type Category = "regular" | "officer";
+export type CategoryRules = {regular_required:boolean;regular_rate_centavos:number;officer_required:boolean;officer_rate_centavos:number};
+export function validCategoryRules(v:unknown):v is CategoryRules {
+  const r=obj(v);
+  return !!r&&(["regular","officer"] as const).every(category=>{
+    const required=r[category+"_required"],rate=r[category+"_rate_centavos"];
+    return bool(required)&&count(rate)&&rate<=1000000&&(required||rate===0);
+  });
+}
 export type FixtureContext = {
-  policy_version: 2; event_id: string; organization_id: string; actor_id: string;
+  policy_version: 2; obligation_version?: 2; event_id: string; organization_id: string; actor_id: string;
   role: "head" | "admin" | "head_admin"; title: string; starts_at: string; ends_at: string;
-  checkpoints: readonly PlannedWindow[];
+  checkpoints: readonly (PlannedWindow & Partial<CategoryRules>)[];
+  roster_count?:number;
   // Only a trusted fixture/validated receipt may supply closure, never current deadline minus 24h.
   closed_at: string | null;
 };
 export function validContext(c: FixtureContext): boolean {
-  return c.policy_version === 2 && uuid(c.event_id) && uuid(c.organization_id) &&
+  return c.policy_version === 2 && (c.obligation_version === undefined || c.obligation_version === 2) && uuid(c.event_id) && uuid(c.organization_id) &&
     uuid(c.actor_id) && oneOf(c.role, ["head","admin","head_admin"]) && text(c.title) &&
     instant(c.starts_at) && instant(c.ends_at) && timeOrder(c.starts_at,c.ends_at)<0 &&
     optionalTime(c.closed_at) && Array.isArray(c.checkpoints) && c.checkpoints.length>0 &&
+    (c.obligation_version!==2||(count(c.roster_count)&&c.roster_count>0&&c.roster_count<=10000&&c.checkpoints.length<=64&&c.checkpoints.every(validCategoryRules))) &&
     new Set(c.checkpoints.map(w => w.checkpoint_id)).size===c.checkpoints.length &&
     c.checkpoints.every(w=>uuid(w.checkpoint_id)&&text(w.label)&&oneOf(w.direction,["IN","OUT"])&&
       count(w.sort_order)&&instant(w.opens_at)&&instant(w.closes_at)&&timeOrder(w.opens_at,w.closes_at)<0&&
@@ -216,7 +227,7 @@ export function parseClaim(v:unknown,c:FixtureContext):Claim|null {
 }
 export type Coverage = {student_id:string;checkpoint_id:string;checkpoint_label:string;checkpoint_direction:string;
   checkpoint_sort_order:number;provisional_capture_id:string|null;validated_capture_at:string|null;received_at:string|null;
-  final_receipt_id:string|null;finalized:boolean};
+  final_receipt_id:string|null;finalized:boolean;obligation_version?:2;category?:Category;required?:boolean;rate_centavos?:number;missed_centavos?:number|null};
 export function parseCoverage(v:unknown,c:FixtureContext,s:Summary):Coverage|null {
   const r=obj(v),w=c.checkpoints.find(w=>w.checkpoint_id===r?.checkpoint_id);
   if (!r||!w||!student(r.student_id)||r.checkpoint_label!==w.label||r.checkpoint_direction!==w.direction||
@@ -225,18 +236,40 @@ export function parseCoverage(v:unknown,c:FixtureContext,s:Summary):Coverage|nul
   const winner=r.provisional_capture_id!==null;
   if (winner!==(r.validated_capture_at!==null)||winner!==(r.received_at!==null)||
     (r.final_receipt_id!==null)!==(winner&&r.finalized===true)) return null;
+  if(c.obligation_version===2) {
+    if(r.obligation_version!==2||!oneOf(r.category,["regular","officer"])||!validCategoryRules(w)||
+      !bool(r.required)||!count(r.rate_centavos)||r.rate_centavos>1000000||
+      r.required!==(r.category==="regular"?w.regular_required:w.officer_required)||
+      r.rate_centavos!==(r.category==="regular"?w.regular_rate_centavos:w.officer_rate_centavos)||
+      r.missed_centavos!==(r.finalized?(r.required&&!winner?r.rate_centavos:0):null))return null;
+  } else if(["obligation_version","category","required","rate_centavos","missed_centavos"].some(k=>Object.hasOwn(r,k)))return null;
   return r as Coverage;
 }
-export type FinalResult = {event_id:string;student_id:string;status:string;required_checkpoint_count:number;accepted_checkpoint_count:number};
+export type FinalResult = {event_id:string;student_id:string;status:string;required_checkpoint_count:number;accepted_checkpoint_count:number;obligation_version?:2;category?:Category;assessed_centavos?:number};
 export function parseResult(v:unknown,c:FixtureContext,s:Summary):FinalResult|null {
   const r=obj(v);
   if (!r||s.event_state!=="FINALIZED"||r.event_id!==c.event_id||!student(r.student_id)||
-    !oneOf(r.status,["PRESENT","INCOMPLETE","ABSENT"])||r.required_checkpoint_count!==c.checkpoints.length||
-    !count(r.accepted_checkpoint_count)||r.accepted_checkpoint_count>c.checkpoints.length) return null;
+    !count(r.required_checkpoint_count)||!count(r.accepted_checkpoint_count)||r.accepted_checkpoint_count>r.required_checkpoint_count) return null;
+  if(c.obligation_version===2) {
+    if(r.obligation_version!==2||!oneOf(r.category,["regular","officer"])||
+      !c.checkpoints.every(validCategoryRules)||!count(r.assessed_centavos)||r.assessed_centavos>64000000||
+      r.required_checkpoint_count!==c.checkpoints.filter(w=>r.category==="regular"?w.regular_required:w.officer_required).length) return null;
+    if(r.required_checkpoint_count===0) return r.status==="NOT_REQUIRED"&&r.accepted_checkpoint_count===0&&r.assessed_centavos===0?r as FinalResult:null;
+    if(r.accepted_checkpoint_count===r.required_checkpoint_count&&r.assessed_centavos!==0)return null;
+    const maxRate=Math.max(0,...c.checkpoints.map(w=>r.category==="regular"?w.regular_rate_centavos!:w.officer_rate_centavos!));
+    // Bounds validation only; the original assessed amount comes exclusively from Backend.
+    if(r.assessed_centavos>maxRate*(r.required_checkpoint_count-r.accepted_checkpoint_count))return null;
+  } else if(r.required_checkpoint_count!==c.checkpoints.length||
+    ["obligation_version","category","assessed_centavos"].some(k=>Object.hasOwn(r,k)))return null;
+  if(!oneOf(r.status,["PRESENT","INCOMPLETE","ABSENT"]))return null;
   // Validate Backend's verdict; never replace it with a locally computed result.
   if ((r.status==="PRESENT")!==(r.accepted_checkpoint_count===r.required_checkpoint_count)||
     (r.status==="ABSENT")!==(r.accepted_checkpoint_count===0)) return null;
   return r as FinalResult;
+}
+export function formatCentavos(amount:number):string {
+  // Presentation only. No monetary assessment is calculated here.
+  return "₱"+Math.floor(amount/100).toLocaleString("en-PH")+"."+String(amount%100).padStart(2,"0");
 }
 export function parsePage<T>(v:unknown,parse:(v:unknown)=>T|null,key:(r:T)=>string,compare:(a:T,b:T)=>number):T[]|null {
   if (!Array.isArray(v)||v.length>PAGE_SIZE) return null;

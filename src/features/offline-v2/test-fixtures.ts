@@ -8,7 +8,7 @@ export const OUT="55555555-5555-4555-8555-555555555555";
 export const PREP="66666666-6666-4666-8666-666666666666";
 export const CAPTURE="77777777-7777-4777-8777-777777777777";
 export const ASSIGNMENT="88888888-8888-4888-8888-888888888888";
-export const context:FixtureContext={
+export const context:FixtureContext & {obligation_version?:never}={
   policy_version:2,event_id:EVENT,organization_id:ORG,actor_id:ACTOR,role:"head",title:"Synthetic event",
   starts_at:"2027-01-01T00:00:00Z",ends_at:"2027-01-01T05:00:00Z",closed_at:null,
   checkpoints:[

@@ -1,12 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Providers } from "@/components/providers";
-import { getAuthState } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { getVerifiedSession, sameVerifiedSession, type VerifiedSession } from "@/lib/auth";
 import RosterImportPage from "./page";
 
-vi.mock("@/lib/auth", () => ({ getAuthState: vi.fn() }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/auth", () => ({ getVerifiedSession: vi.fn(), sameVerifiedSession: vi.fn() }));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((url: string) => { throw new Error(`Redirect to ${url}`); }),
   useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }),
@@ -15,8 +13,8 @@ vi.mock("next/navigation", () => ({
 const rpc = vi.fn();
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(getAuthState).mockResolvedValue({ status: "authenticated", email: "admin@hnu.edu.ph" });
-  vi.mocked(createClient).mockResolvedValue({ rpc } as unknown as Awaited<ReturnType<typeof createClient>>);
+  vi.mocked(getVerifiedSession).mockResolvedValue({ status: "authenticated", actor: "00000000-0000-4000-8000-000000000001", email: "admin@hnu.edu.ph", client: { rpc } } as unknown as VerifiedSession);
+  vi.mocked(sameVerifiedSession).mockResolvedValue(true);
   rpc.mockResolvedValue({ data: true, error: null });
 });
 
@@ -51,17 +49,17 @@ describe("admin-only roster page", () => {
   });
 
   it("redirects unauthenticated/denied users before role lookups", async () => {
-    vi.mocked(getAuthState).mockResolvedValueOnce({ status: "signed-out" });
+    vi.mocked(getVerifiedSession).mockResolvedValueOnce({ status: "signed-out" });
     await expect(RosterImportPage()).rejects.toThrow("Redirect to /login");
-    vi.mocked(getAuthState).mockResolvedValueOnce({ status: "denied" });
+    vi.mocked(getVerifiedSession).mockResolvedValueOnce({ status: "denied" });
     await expect(RosterImportPage()).rejects.toThrow("Redirect to /login?error=access_denied");
-    expect(createClient).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it("fails closed if identity verification is unavailable", async () => {
-    vi.mocked(getAuthState).mockResolvedValue({ status: "error" });
+    vi.mocked(getVerifiedSession).mockResolvedValue({ status: "error" });
     await show();
     expect(screen.getByRole("alert")).toHaveTextContent("Roster import unavailable");
-    expect(createClient).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
   });
 });

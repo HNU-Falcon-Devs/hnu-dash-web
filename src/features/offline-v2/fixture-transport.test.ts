@@ -18,8 +18,13 @@ describe("fixture isolation and scoped transport",()=>{
           expect(source,full).not.toMatch(/FixtureOrganizer|bindFixtureTransport|fixture-transport|\.rpc\(\s*["'][^"']+_v2["']/);
           const imports=[...source.matchAll(/offline-v2\/([\w-]+)/g)].map(m=>m[1]);
           if(imports.length) {
-            expect(full.replaceAll("\\","/")).toMatch(/\/organizations\/\[id\]\/events\/(?:page\.tsx|\[eventId\]\/(?:checkpoints|roster|operations)\/page\.tsx)$/);
-            expect(imports.every(x=>["entry-contract","entry-server","entry-forms","entry-detail"].includes(x))).toBe(true);
+            const file=full.replaceAll("\\","/");
+            if(file.endsWith("/organizations/[id]/page.tsx")) {
+              expect(imports.every(x=>["entry-server","obligation-contract","obligation-fields"].includes(x))).toBe(true);
+            } else {
+              expect(file).toMatch(/\/organizations\/\[id\]\/events\/(?:page\.tsx|\[eventId\]\/(?:checkpoints|roster|operations)\/page\.tsx)$/);
+              expect(imports.every(x=>["entry-contract","entry-server","entry-forms","entry-detail","obligation-contract"].includes(x))).toBe(true);
+            }
           }
         }
       }

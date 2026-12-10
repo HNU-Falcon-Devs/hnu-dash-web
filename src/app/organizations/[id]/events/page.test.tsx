@@ -1,14 +1,12 @@
 import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Providers } from "@/components/providers";
-import { getAuthState } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { getVerifiedSession, sameVerifiedSession, type VerifiedSession } from "@/lib/auth";
 import OrganizationEventsPage from "./page";
-import { entryList } from "@/features/offline-v2/entry-server";
-vi.mock("@/features/offline-v2/entry-server",()=>({entryList:vi.fn()}));
+import { entryList, obligationList } from "@/features/offline-v2/entry-server";
+vi.mock("@/features/offline-v2/entry-server",()=>({entryList:vi.fn(),obligationList:vi.fn()}));
 
-vi.mock("@/lib/auth", () => ({ getAuthState: vi.fn() }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/auth", () => ({ getVerifiedSession: vi.fn(),sameVerifiedSession:vi.fn() }));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((url: string) => { throw new Error(`Redirect to ${url}`); }),
   notFound: vi.fn(() => { throw new Error("Not found"); }),
@@ -37,11 +35,12 @@ const draft = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(getAuthState).mockResolvedValue({ status: "authenticated", email: "staff@hnu.edu.ph" });
-  vi.mocked(createClient).mockResolvedValue({ from, rpc } as unknown as Awaited<ReturnType<typeof createClient>>);
+  vi.mocked(getVerifiedSession).mockResolvedValue({ status: "authenticated", email: "staff@hnu.edu.ph",actor:EVENT,client:{from,rpc} } as unknown as VerifiedSession);
+  vi.mocked(sameVerifiedSession).mockResolvedValue(true);
   orgOne.mockResolvedValue({ data: { id: ORG, name: "COECS", slug: "coecs" }, error: null });
   eventRange.mockResolvedValue({ data: [draft], count: 1, error: null });
   vi.mocked(entryList).mockResolvedValue({items:[],total:0,creation_enabled:true,actor:EVENT});
+  vi.mocked(obligationList).mockResolvedValue(null);
   rpc.mockResolvedValue({ data: false, error: null });
 });
 
@@ -117,7 +116,7 @@ describe("organization-scoped draft event page", () => {
 
   it("rejects malformed IDs without DB reads", async () => {
     await expect(OrganizationEventsPage({ params: Promise.resolve({ id: "invalid" }) })).rejects.toThrow("Not found");
-    expect(createClient).not.toHaveBeenCalled();
+    expect(from).not.toHaveBeenCalled();
   });
 
   it("renders safe organization and event query errors", async () => {
@@ -136,17 +135,39 @@ describe("organization-scoped draft event page", () => {
   });
 
   it("redirects signed-out and denied sessions before accessing events", async () => {
-    vi.mocked(getAuthState).mockResolvedValueOnce({ status: "signed-out" });
+    vi.mocked(getVerifiedSession).mockResolvedValueOnce({ status: "signed-out" });
     await expect(OrganizationEventsPage({ params: Promise.resolve({ id: ORG }) })).rejects.toThrow("Redirect to /login");
-    vi.mocked(getAuthState).mockResolvedValueOnce({ status: "denied" });
+    vi.mocked(getVerifiedSession).mockResolvedValueOnce({ status: "denied" });
     await expect(OrganizationEventsPage({ params: Promise.resolve({ id: ORG }) })).rejects.toThrow("Redirect to /login?error=access_denied");
-    expect(createClient).not.toHaveBeenCalled();
+    expect(from).not.toHaveBeenCalled();
   });
 
   it("fails closed on verification outages", async () => {
-    vi.mocked(getAuthState).mockResolvedValue({ status: "error" });
+    vi.mocked(getVerifiedSession).mockResolvedValue({ status: "error" });
     await display();
     expect(screen.getByRole("alert")).toHaveTextContent("Events are unavailable");
-    expect(createClient).not.toHaveBeenCalled();
+    expect(from).not.toHaveBeenCalled();
   });
+});
+
+it("lists explicit A2 routes separately from historical events and exposes A2 creation only when admitted",async()=>{
+  rpc.mockResolvedValue({data:true,error:null});
+  vi.mocked(obligationList).mockResolvedValue({actor:EVENT,email:"staff@hnu.edu.ph",creation_enabled:true,total:1,population:[{program_code:"BSIT",year_level:1}],
+    items:[{policy_version:2,obligation_version:2,event_id:EVENT,organization_id:ORG,title:"A2 synthetic",starts_at:draft.starts_at,ends_at:draft.ends_at,
+      state:"DRAFT",roster_frozen_at:null,opened_at:null,closed_at:null,sync_deadline:null,
+      audience:{regular:{mode:"selected",pairs:[{program_code:"BSIT",year_level:1}]},officer:{mode:"disabled",pairs:[]}}}]});
+  await display();
+  const list=screen.getByRole("list",{name:"A2 obligation events"});
+  expect(within(list).getByRole("link",{name:"Manage roster"})).toHaveAttribute("href",`/organizations/${ORG}/events/${EVENT}/roster?policy=2&obligation=2`);
+  expect(screen.getByRole("form",{name:"Create A2 draft event"})).toBeInTheDocument();
+  expect(screen.getByRole("form",{name:"Create draft event"})).toBeInTheDocument();
+});
+
+it("does not publish event or population data after the verified actor changes",async()=>{
+  rpc.mockResolvedValue({data:true,error:null});
+  vi.mocked(sameVerifiedSession).mockResolvedValue(false);
+  await display();
+  expect(screen.getByRole("alert")).toHaveTextContent("Account scope changed");
+  expect(screen.queryByText("General Assembly")).not.toBeInTheDocument();
+  expect(screen.queryByRole("form",{name:"Create draft event"})).not.toBeInTheDocument();
 });

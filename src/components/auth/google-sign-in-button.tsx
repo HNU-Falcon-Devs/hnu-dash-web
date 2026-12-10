@@ -28,10 +28,10 @@ export function GoogleSignInButton() {
 
   return (
     <div className="space-y-3">
-      <Button type="button" size="lg" className="w-full" isLoading={loading} onClick={handleSignIn}>
+      <Button type="button" size="lg" className="w-full min-h-[3.25rem]! font-semibold!" isLoading={loading} onClick={handleSignIn}>
         Continue with Google
       </Button>
-      {error && <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
+      {error && <p role="alert" className="text-sm text-dash-error-fg">
         Google sign-in could not start. Please try again.
       </p>}
     </div>
