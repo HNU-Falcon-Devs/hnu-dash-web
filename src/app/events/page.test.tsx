@@ -23,7 +23,9 @@ const identity={user_id:actor,verified_email:"staff@hnu.edu.ph",student:null,
   organization_roles:[{organization_id:org,role:"leader"},{organization_id:other,role:"staff"}],platform_admin:false};
 const organizations=[{id:org,name:"COECS",slug:"coecs"},{id:other,name:"Other",slug:"other"}];
 beforeEach(() => {
-  vi.resetAllMocks();
+  // Preserve the shared jsdom matchMedia implementation; reset only this suite's mocks.
+  vi.clearAllMocks();
+  for (const mock of [from,select,order,rpc,vi.mocked(getVerifiedSession),vi.mocked(sameVerifiedSession)]) mock.mockReset();
   select.mockImplementation(()=>({order}));from.mockImplementation(()=>({select}));
   vi.mocked(getVerifiedSession).mockResolvedValue({ status: "authenticated", actor,email: "staff@hnu.edu.ph",client:{from,rpc} as unknown as Awaited<ReturnType<typeof createClient>> });
   vi.mocked(sameVerifiedSession).mockResolvedValue(true);
@@ -83,6 +85,14 @@ describe("events organization picker", () => {
     order.mockResolvedValueOnce({ data: [], error: null });
     await show();
     expect(screen.getByText("No organizations are available to your account.")).toBeInTheDocument();
+  });
+
+  it("distinguishes an organization read failure from an empty directory",async()=>{
+    order.mockResolvedValue({data:null,error:{code:"42501"}});
+    await show();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load organizations");
+    expect(screen.queryByText("No organizations are available to your account.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link",{name:"COECS"})).not.toBeInTheDocument();
   });
 
   it("redirects unverified sessions and fails closed on errors", async () => {
