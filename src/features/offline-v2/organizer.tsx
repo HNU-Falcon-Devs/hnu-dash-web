@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useOperationsEvidence } from "./operations-evidence";
+import type { Snapshot } from "./manager";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
@@ -121,9 +123,12 @@ export function FixtureOrganizer({manager}:{manager:Manager}) {
   return <Organizer key={manager.context.organization_id+":"+manager.context.event_id+":"+manager.context.actor_id} manager={manager}/>;
 }
 export function RegisteredOrganizer({manager}:{manager:Manager}) {
-  return <Organizer manager={manager} registered/>;
+  const publish=useOperationsEvidence()?.publish;
+  return <Organizer manager={manager} registered onEvidence={publish}/>;
 }
-function Organizer({manager,registered=false}:{manager:Manager;registered?:boolean}) {
+function Organizer({manager,registered=false,onEvidence}:{manager:Manager;registered?:boolean;onEvidence?:(snapshot:Snapshot|null)=>void}) {
+  const live=useRef(false);
+  useLayoutEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
   const [view,setView]=useState(()=>manager.current());
   const [offsets,setOffsets]=useState<PageOffsets>(()=>manager.current()?.offsets??firstPage);
   const [busy,setBusy]=useState(false);
@@ -138,12 +143,13 @@ function Organizer({manager,registered=false}:{manager:Manager;registered?:boole
   const c=manager.context;
   async function run(action:()=>Promise<string>) {
     if(locked.current) return;
-    locked.current=true;setBusy(true);setMessage("");setView(null);
+    locked.current=true;setBusy(true);setMessage("");setView(null);onEvidence?.(null);
     try {
       setMessage(await action());
       const next=manager.current();
       if(next) setOffsets(next.offsets);
       setView(next);
+      if(live.current)onEvidence?.(next);
     }
     catch {setMessage("Unconfirmed operation. Reload scoped evidence.");}
     finally {locked.current=false;setBusy(false);}

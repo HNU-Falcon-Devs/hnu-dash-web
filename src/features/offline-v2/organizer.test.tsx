@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createManager, fixtureSession, firstPage, type Operation, type Transport } from "./manager";
-import { FixtureOrganizer } from "./organizer";
+import { FixtureOrganizer, RegisteredOrganizer } from "./organizer";
+import { OperationsEvidenceProvider, OperationsStateBadge, StaffAccounting } from "./operations-evidence";
 import { type FixtureContext, type Row } from "./contract";
 import { ACTOR, EVENT, PREP, CAPTURE, context, openSummary, closedAt, cutoff, syncing, ready, prep, exception } from "./test-fixtures";
 
@@ -316,5 +317,49 @@ describe("fixture-only manager interactions",()=>{
     await act(async()=>resolve({data:null,error:{code:"40001"}}));
     expect(await screen.findByRole("form",{name:"Retry exact request"})).toBeInTheDocument();
     expect(h.mutate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("registered Operations evidence presentation",()=>{
+  it("replaces both initial labels only from refreshed matching evidence, including finalization",async()=>{
+    const h=harness();
+    const initial={...prep,uploaded_count:0};
+    render(<OperationsEvidenceProvider>
+      <OperationsStateBadge initial="OPEN" eventId={EVENT}/>
+      <StaffAccounting initial={initial} eventId={EVENT}/>
+      <RegisteredOrganizer manager={h.manager}/>
+    </OperationsEvidenceProvider>);
+    const state=screen.getByLabelText("Event lifecycle");
+    const accounting=screen.getByLabelText("Preparation accounting for "+prep.assignment_id);
+    expect(state).toHaveTextContent("At page load: OPEN");
+    expect(accounting).toHaveTextContent("At page load: Not accounted");
+    h.setSummary(ready);
+    h.setPreparations([{...initial,accounting:{preparation_id:PREP,disposition:"completed",uploaded_count:0,declared_count:0,reason:null,accounted_at:cutoff,accounted_by:ACTOR}}]);
+    fireEvent.click(screen.getByRole("button",{name:"Refresh authoritative evidence"}));
+    await waitFor(()=>expect(accounting).toHaveTextContent("Accounting: completed"));
+    expect(state).toHaveTextContent("SYNCING");
+    h.setSummary({...ready,event_state:"FINALIZED",reconciliation_confirmed:true,can_finalize:false,finalized_at:cutoff,finalized_by:ACTOR,finalized_records:1});
+    h.setResults([{event_id:EVENT,student_id:"000001",status:"ABSENT",required_checkpoint_count:2,accepted_checkpoint_count:0}]);
+    fireEvent.click(screen.getByRole("button",{name:"Refresh authoritative evidence"}));
+    await waitFor(()=>expect(state).toHaveTextContent("FINALIZED"));
+    expect(accounting).toHaveTextContent("Accounting: completed");
+    expect(screen.getByText("Finalized synthetic results")).toBeInTheDocument();
+    h.verify.mockResolvedValue(false);
+    fireEvent.click(screen.getByRole("button",{name:"Refresh authoritative evidence"}));
+    await screen.findByText(/Evidence unavailable, denied or changed/);
+    expect(state).toHaveTextContent("Current state unavailable");
+    expect(accounting).toHaveTextContent("Current accounting unavailable");
+    expect(h.mutate).not.toHaveBeenCalled();
+  });
+  it("does not attribute another preparation's accounting to initial history",async()=>{
+    const h=harness(context,ready);
+    render(<OperationsEvidenceProvider>
+      <StaffAccounting initial={{...prep,preparation_id:CAPTURE,uploaded_count:0}} eventId={EVENT}/>
+      <RegisteredOrganizer manager={h.manager}/>
+    </OperationsEvidenceProvider>);
+    fireEvent.click(screen.getByRole("button",{name:"Refresh authoritative evidence"}));
+    await screen.findByText(/Authoritative scoped evidence refreshed/);
+    expect(screen.getByLabelText("Preparation accounting for "+prep.assignment_id)).toHaveTextContent("Accounting not on refreshed evidence page");
+    expect(h.mutate).not.toHaveBeenCalled();
   });
 });

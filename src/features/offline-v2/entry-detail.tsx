@@ -10,6 +10,7 @@ import { managedEntry, entryRoster, entryStaff, canFreeze, scopedPopulation, sam
 import { entryOffset, ENTRY_PAGE_SIZE, organizerContext } from "./entry-contract";
 import { RegisteredSetupForm, RegisteredOpenForm, RegisteredAssignForm, EntryPager, RegisteredSetupBoundary } from "./entry-forms";
 import { RegisteredOrganizerMount } from "./registered-organizer";
+import { OperationsEvidenceProvider, OperationsStateBadge, StaffAccounting } from "./operations-evidence";
 import { isObligationEvent, routeObligation, rules } from "./obligation-contract";
 import { AudienceFields, AudienceSummary, ObligationRuleFields, RuleSummary } from "./obligation-fields";
 import { ObligationPreview } from "./obligation-preview";
@@ -51,12 +52,13 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
   if(context&&!await sameEntryIdentity(context))return <AppShell userEmail={email} activePath="/events"><p role="alert">Event scope changed. Reload and verify your account.</p></AppShell>;
   const scope=d?d.actor_id+":"+d.organization_id+":"+d.event_id+":"+d.role+":"+version:"unavailable";
   return <AppShell userEmail={email} activePath="/events">
+    <OperationsEvidenceProvider key={scope+":"+section}>
     <div className="mx-auto max-w-6xl space-y-6" key={scope}>
       <Link className="text-sm font-medium text-emerald-700 underline dark:text-emerald-400" href={"/organizations/"+org+"/events"}>Back to organization events</Link>
       {!d?<p role="alert">Registered policy-2 event is unavailable or access is denied. <Link href={href(section)} className="underline">Retry scoped read</Link></p>:<>
         <div className="space-y-2">
           <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{d.title} — {section}</h2>
-          <div className="flex flex-wrap gap-2"><Badge variant="outline">Policy 2</Badge><Badge variant="outline">Obligation version {version}</Badge><Badge variant={d.state==="DRAFT"?"warning":"default"}>{d.state}</Badge>
+          <div className="flex flex-wrap gap-2"><Badge variant="outline">Policy 2</Badge><Badge variant="outline">Obligation version {version}</Badge>{section==="operations"&&organizer?<OperationsStateBadge initial={d.state} eventId={d.event_id}/>:<Badge variant={d.state==="DRAFT"?"warning":"default"}>{d.state}</Badge>}
             <Badge variant={d.roster_frozen_at?"success":"outline"}>{d.roster_frozen_at?"Frozen roster":"Roster not frozen"}</Badge></div>
           <p>{formatManila(d.starts_at)} – {formatManila(d.ends_at)} (Asia/Manila) {isObligationEvent(d)?" · Category-based audience":" · Years "+d.target_year_levels.join(", ")}</p>
           {isObligationEvent(d)&&<AudienceSummary value={d.audience}/>}
@@ -124,6 +126,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
         </CardContent></Card>}
         {section==="operations"&&<>
           <Card><CardHeader><CardTitle>Event opening readiness</CardTitle></CardHeader><CardContent className="space-y-3">
+            {organizer&&<p>Setup counts below are from page load. Current lifecycle and reconciliation are in organizer evidence.</p>}
             <p>Frozen roster entries: {d.roster_count??"Not frozen"}. Configured checkpoints: {d.checkpoints.length}.</p>
             <p>Effective active Staff assignments: {d.active_assignment_count}; effective prepared Staff assignments: {d.prepared_assignment_count}.</p>
             <p>Preparation is not proof of scanning, evidence completeness or synchronization. Frozen DRAFT events may be prepared before opening.</p>
@@ -136,7 +139,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
                 {staff.map(row=><li key={row.assignment_id} className="space-y-2 border-b pb-3">
                   <p className="break-all font-mono">{row.staff_user_id}</p>
                   <p>Assignment {row.assignment_id} · {row.revoked_at?"Revoked "+formatManila(row.revoked_at):"Unrevoked period"} · Assigned {formatManila(row.assigned_at)}</p>
-                  <p>{row.preparation_id?"Prepared at "+formatManila(row.issued_at!):"No preparation for this period"}. {row.accounting?"Accounting: "+row.accounting.disposition:"Not accounted"}</p>
+                  <p>{row.preparation_id?"Prepared at "+formatManila(row.issued_at!):"No preparation for this period"}. <StaffAccounting initial={row} eventId={d.event_id}/></p>
                   {!row.revoked_at&&<RegisteredSetupForm event={d} kind="revoke" assignmentId={row.assignment_id} staffOffset={staffOffset}
                     label={"Revoke Staff assignment "+row.assignment_id} variant="danger">
                     <label className="flex gap-2"><input type="checkbox" name="confirm_revoke" value="yes" required/> Confirm revocation of this exact assignment. Unsynchronized evidence must be preserved and escalated, not reattributed.</label>
@@ -161,5 +164,6 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
         </RegisteredSetupBoundary>
       </>}
     </div>
+    </OperationsEvidenceProvider>
   </AppShell>;
 }

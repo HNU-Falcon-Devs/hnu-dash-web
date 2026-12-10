@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { count, obj, parseSummary, sameTime, type FixtureContext } from "./contract";
 import { createManager, fixtureSession, validReceipt, type Manager, type SessionState, type Transport } from "./manager";
 import { RegisteredOrganizer } from "./organizer";
+import { useOperationsEvidence } from "./operations-evidence";
 import { registeredOrganizerContext, registeredOrganizerRpc } from "./registered-transport";
 import { isOrganizerWrite, scopedOrganizerArgs } from "./organizer-rpc-contract";
 
@@ -58,12 +59,13 @@ export function recover(context:FixtureContext) {
 }
 export function RegisteredOrganizerMount({context}:{context:FixtureContext}) {
   const [manager,setManager]=useState<Manager|null>(null);
+  const publish=useOperationsEvidence()?.publish;
   const [loading,setLoading]=useState(false);
   const active=useRef(true), lock=useRef(false);
   useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
   async function load() {
     if(lock.current) return;
-    lock.current=true;setLoading(true);
+    lock.current=true;setLoading(true);publish?.(null);
     try {
       const {session,persist}=recover(context);
       const transport:Transport={
@@ -84,7 +86,7 @@ export function RegisteredOrganizerMount({context}:{context:FixtureContext}) {
       };
       const next=createManager(context,transport,session,persist);
       await next.refresh();
-      if(active.current) setManager(next);
+      if(active.current) {setManager(next);publish?.(next.current());}
     } finally {
       lock.current=false;
       if(active.current) setLoading(false);
