@@ -1,9 +1,18 @@
 name: Web acceptance
 
 on:
-  push:
-    branches: [qa/w-i2-2-student-qualification]
-    paths: ['.github/workflows/web-acceptance.yml']
+  workflow_dispatch:
+    inputs:
+      web_sha:
+        description: Approved Web commit (full SHA)
+        required: true
+        default: '50447bb68c168c5c0fda30d03b732010d53e2fea'
+        type: string
+      backend_sha:
+        description: Approved Backend commit (full SHA)
+        required: true
+        default: '8f0d6a59ba8f69ed8e3155f34238dc4ff12580cd'
+        type: string
 
 permissions:
   contents: read
@@ -16,10 +25,8 @@ jobs:
     env:
       CI: true
       NEXT_TELEMETRY_DISABLED: 1
-      WEB_SHA: '50447bb68c168c5c0fda30d03b732010d53e2fea'
-      BACKEND_SHA: '8f0d6a59ba8f69ed8e3155f34238dc4ff12580cd'
-      EXPECTED_PARENT: 'dd512e400eaedfd39d6efb05778b2d78a35a2bab'
-      EXPECTED_PARENT_TREE: '5aaea572904f944b734270787dd64a2326aa81d5'
+      WEB_SHA: ${{ inputs.web_sha }}
+      BACKEND_SHA: ${{ inputs.backend_sha }}
       WORKFLOW_SHA: ${{ github.workflow_sha }}
     steps:
       - name: Validate trigger and approved tuple before checkout
@@ -28,22 +35,19 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$GITHUB_REPOSITORY" = HNU-Falcon-Devs/hnu-dash-web
-          test "$GITHUB_EVENT_NAME:$GITHUB_REF" = 'push:refs/heads/qa/w-i2-2-student-qualification'
-          jq -e --arg p "$EXPECTED_PARENT" --arg c "$GITHUB_SHA" '
-            .before == $p and .after == $c and
-            .created == false and .deleted == false and .forced == false
-          ' "$GITHUB_EVENT_PATH" >/dev/null
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            workflow_dispatch:refs/heads/main) ;;
+            *) echo "BLOCKED: unapproved workflow ref"; exit 1 ;;
+          esac
           [[ "$WEB_SHA" =~ ^[0-9a-f]{40}$ && "$BACKEND_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$WEB_SHA" = '50447bb68c168c5c0fda30d03b732010d53e2fea'
           test "$BACKEND_SHA" = '8f0d6a59ba8f69ed8e3155f34238dc4ff12580cd'
           [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$WORKFLOW_SHA" = "$GITHUB_SHA"
-          test "$GITHUB_RUN_ATTEMPT" = 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           path: harness
-          fetch-depth: 2
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -64,9 +68,6 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C harness rev-parse HEAD)" = "$WORKFLOW_SHA"
-          test "$(git -C harness rev-list --parents -n 1 HEAD)" = "$WORKFLOW_SHA $EXPECTED_PARENT"
-          test "$(git -C harness rev-parse "$EXPECTED_PARENT^{tree}")" = "$EXPECTED_PARENT_TREE"
-          test "$(git -C harness diff --name-only "$EXPECTED_PARENT" "$WORKFLOW_SHA")" = '.github/workflows/web-acceptance.yml'
           test "$(git -C web rev-parse HEAD)" = "$WEB_SHA"
           test "$(git -C backend rev-parse HEAD)" = "$BACKEND_SHA"
           test "$(git -C web rev-parse HEAD^{tree})" = c3d3a72c78cd93ee0eb00cae02b7786f31d36f5c
