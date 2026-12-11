@@ -101,16 +101,36 @@ def decisions(e):
 def settlement_rows(e):
     return data("select coalesce(jsonb_agg(to_jsonb(x) order by revision),'[]'::jsonb) from "+P+"a44_settlements x where event_id="+eq_id(e)+" and student_id="+quote(ids['S']))
 
+def scan_rows(e):
+    return data("select coalesce(jsonb_agg(to_jsonb(s) order by to_jsonb(s)),'[]'::jsonb) from public.attendance_scans s where event_id="+eq_id(e))
+
+def row_wire(row,private_key,decimal_keys):
+    result={k:v for k,v in row.items() if k!=private_key}
+    for k in decimal_keys:
+        result[k]=str(result[k]) if result[k] is not None else None
+    return result
+
 def correction_rows(e):
     return data("select coalesce(jsonb_agg(to_jsonb(x) order by checkpoint_id),'[]'::jsonb) from "+P+"a43_corrections x where event_id="+eq_id(e)+" and student_id="+quote(ids['S']))
 
-def receipt(e,cp,request,why):
+def receipt(e,cp,request,why,diagnostic_base):
+    set_stage(diagnostic_base)
     found=[d for d in disputes(e) if d['checkpoint_id']==cp and d['student_id']==ids['S']]
     assert len(found)==1
     d=found[0]
-    assert d['event_id']==e and d['actor_id']==actors['S']['id'] and d['request_id']==request and d['reason']==why
+    set_stage(diagnostic_base+1)
+    assert d['event_id']==e and d['actor_id']==actors['S']['id']
+    set_stage(diagnostic_base+2)
+    assert d['request_id']==request
+    set_stage(diagnostic_base+3)
+    assert d['reason']==why
+    set_stage(diagnostic_base+4)
     projected=slots(own(e))[cp]['dispute']
-    assert projected['dispute_id']==d['dispute_id'] and projected['request_id']==request and projected['reason']==why
+    assert projected['dispute_id']==d['dispute_id']
+    set_stage(diagnostic_base+5)
+    assert projected['request_id']==request
+    set_stage(diagnostic_base+6)
+    assert projected['reason']==why
     return d
 
 def snapshot(e):
@@ -253,11 +273,18 @@ def route(e):
 def form(page,title,index):
     return page.get_by_role('form',name='Dispute '+title+' slot '+str(index),exact=True)
 
-def prepare_form(page,title,index,why):
+def prepare_form(page,title,index,why,diagnostic_base):
+    set_stage(diagnostic_base)
     target=form(page,title,index)
+    expect(target).to_have_count(1)
+    set_stage(diagnostic_base+1)
     expect(target.get_by_role('button',name='Submit dispute',exact=True)).to_be_enabled()
+    set_stage(diagnostic_base+2)
     target.get_by_label('Reason',exact=True).fill(why)
+    expect(target.get_by_label('Reason',exact=True)).to_have_value(why)
+    set_stage(diagnostic_base+3)
     target.get_by_label('I reviewed this original missed checkpoint and confirm this dispute.').check()
+    expect(target.get_by_label('I reviewed this original missed checkpoint and confirm this dispute.')).to_be_checked()
     return target
 
 def click_new(target):
@@ -303,6 +330,33 @@ def set_stage(k):
     global substage
     substage=k
 
+def exception_kind(exc):
+    return {'AssertionError':1,'TimeoutError':2,'Error':3,'CalledProcessError':4,'HTTPError':5,'KeyError':6,'ValueError':7,'TimeoutExpired':8}.get(type(exc).__name__,9)
+
+# Callback errors are retained only as fixed numeric phase/substage and exception
+# kind. They must not be lost behind a subsequent UI timeout or escape as raw logs.
+callback_failure=None
+def callback_failed(k,exc):
+    global callback_failure
+    if callback_failure is None:
+        callback_failure=(k,exception_kind(exc))
+
+def callback_ok():
+    assert callback_failure is None
+
+def exact_main_alert(page,text):
+    return page.locator('#main-content').get_by_role('alert').filter(has_text=text)
+
+def verify_feedback(page,title,index,role,text,diagnostic_base,timeout=8000):
+    # Feedback is a sibling of the named form, within its enclosing section.
+    set_stage(diagnostic_base)
+    notice=form(page,title,index).locator('..').get_by_role(role).filter(has_text=text)
+    expect(notice).to_have_count(1,timeout=timeout)
+    set_stage(diagnostic_base+1)
+    expect(notice).to_be_visible(timeout=timeout)
+    set_stage(diagnostic_base+2)
+    expect(notice).to_have_text(text,timeout=timeout)
+
 def interrupted_signal(signum,frame):
     raise SystemExit(128+signum)
 
@@ -328,7 +382,7 @@ try:
         print('Chromium',browser.version,flush=True)
         errors=[]
         unexpected=[]
-        expected_loss=set()
+        expected_loss=[]  # Exact intercepted Request object only; retained until browser closure.
         def context(actor=None,viewport=None,scheme='light'):
             c=browser.new_context(service_workers='block',viewport=viewport or {'width':1280,'height':900},color_scheme=scheme)
             contexts.append(c)
@@ -340,7 +394,7 @@ try:
             def failed(req):
                 # Navigation cancellation and the one deliberate response loss
                 # are distinguished from unexpected mutation failures.
-                if req.method=='POST' and req.url not in expected_loss:
+                if req.method=='POST' and not any(req is accepted for accepted in expected_loss):
                     unexpected.append(True)
             q.on('requestfailed',failed)
             q.on('response',lambda response:unexpected.append(True) if response.status>=500 else None)
@@ -485,21 +539,50 @@ try:
         set_stage(220)
         page.goto(app+'/attendance')
         set_stage(221)
-        links=page.get_by_role('list',name='Your published attendance').get_by_role('heading').get_by_role('link')
+        items=page.locator('#main-content').get_by_role('list',name='Your published attendance',exact=True).get_by_role('listitem')
         set_stage(222)
         projected=listing()
         set_stage(223)
         assert [x['original']['event_id'] for x in projected]==[b_event,fresh]
-        set_stage(224)
-        assert links.count()==2 and links.nth(0).get_attribute('href')=='/attendance/'+b_event and links.nth(1).get_attribute('href')=='/attendance/'+fresh
+        set_stage(2240)
+        expect(items).to_have_count(2)
+        for index,(title,e) in enumerate((('Synthetic Aged',b_event),('Synthetic Fresh',fresh))):
+            set_stage(2241+index*4)
+            item=items.nth(index)
+            expect(item.get_by_role('heading',name=title,exact=True)).to_have_count(1)
+            set_stage(22410+index)
+            title_link=item.get_by_role('link',name=title,exact=True)
+            expect(title_link).to_have_count(1)
+            set_stage(2242+index*4)
+            expect(title_link).to_be_visible()
+            set_stage(2243+index*4)
+            expect(title_link).to_have_attribute('href','/attendance/'+e)
+            set_stage(2244+index*4)
+            expect(item.get_by_role('link',name='View checkpoint and dispute details',exact=True)).to_have_attribute('href','/attendance/'+e)
         set_stage(225)
         page.goto(app+'/attendance?offset=20')
         set_stage(226)
-        expect(page.get_by_text('No records on this page.',exact=False)).to_be_visible()
+        empty_notice=page.locator('#main-content').get_by_role('status').filter(has_text='No records on this page.')
+        expect(empty_notice).to_be_visible()
+        set_stage(2261)
+        expect(empty_notice).to_have_text('No records on this page. Return to the first page to check current results.')
         set_stage(227)
         assert listing(offset=20)==[]
-        set_stage(228)
-        page.goto(app+'/attendance?offset=1');expect(page.get_by_role('alert')).to_contain_text('Invalid attendance page')
+        set_stage(2280)
+        expect(page.locator('#main-content').get_by_role('list',name='Your published attendance',exact=True)).to_have_count(0)
+        set_stage(2281)
+        page.goto(app+'/attendance?offset=1')
+        set_stage(2282)
+        expect(page).to_have_url(app+'/attendance?offset=1')
+        invalid_notice=exact_main_alert(page,'Invalid attendance page.')
+        set_stage(22820)
+        expect(invalid_notice).to_have_count(1)
+        set_stage(22821)
+        expect(invalid_notice).to_be_visible()
+        set_stage(22822)
+        expect(invalid_notice).to_have_text('Invalid attendance page. Return to first page.')
+        set_stage(2283)
+        expect(page.locator('#main-content').get_by_role('list',name='Your published attendance',exact=True)).to_have_count(0)
         check(8,ordered=True,bounded_empty=True,invalid_denied=True)
         set_stage(229)
         page.goto(route(fresh))
@@ -563,196 +646,577 @@ try:
             layout.append(width)
             lc.close()
         check(9,unlocked=True,settlement_denied=True)
-        # Normal submission: capture stored UUID before dispatch privately; count actual POST.
+        # Normal submission: retain the exact private intent observed at dispatch.
+        set_stage(1000)
         zero_posts=[]
+        zero_intents=[]
         def observe_zero(req):
-            if action_request(req,fresh): zero_posts.append(body_state(page,fresh,fc[1],other_reason))
+            if not action_request(req,fresh):
+                return
+            zero_posts.append(True)
+            try:
+                zero_intents.append(body_state(page,fresh,fc[1],other_reason))
+            except Exception as exc:
+                callback_failed(1001,exc)
         page.on('request',observe_zero)
-        target=prepare_form(page,'Synthetic Fresh',2,other_reason)
-        click_new(target)
-        expect(page.get_by_role('status').filter(has_text='Backend confirmed your submission')).to_be_visible()
-        page.remove_listener('request',observe_zero)
-        d=disputes(fresh); assert len(d)==1
+        try:
+            target=prepare_form(page,'Synthetic Fresh',2,other_reason,1010)
+            set_stage(1014)
+            click_new(target)
+            set_stage(1015)
+            verify_feedback(page,'Synthetic Fresh',2,'status','Backend confirmed your submission. Reload to review its current history; this is not a decision.',10150)
+        finally:
+            page.remove_listener('request',observe_zero)
+        set_stage(1016)
+        callback_ok()
+        set_stage(1017)
         assert len(zero_posts)==1
-        zero=receipt(fresh,fc[1],zero_posts[0]['request'],other_reason)
-        assert len(zero_posts)==1 and saved(page,storage_key(fresh,fc[1])) is None
-        page.reload();expect(page.get_by_role('heading',name='Dispute: Submitted')).to_be_visible()
-        assert own(fresh)['effective']['assessed_centavos']==5000 and own(fresh)['effective']['revision']==1
+        set_stage(1018)
+        assert len(zero_intents)==1
+        set_stage(1019)
+        d=disputes(fresh)
+        assert len(d)==1
+        zero=receipt(fresh,fc[1],zero_intents[0]['request'],other_reason,1020)
+        set_stage(1027)
+        assert saved(page,storage_key(fresh,fc[1])) is None
+        set_stage(1028)
+        page.reload()
+        set_stage(1029)
+        expect(page.get_by_role('heading',name='Dispute: Submitted',exact=True)).to_be_visible()
+        set_stage(1030)
+        assert own(fresh)['effective']['assessed_centavos']==5000
+        set_stage(1031)
+        assert own(fresh)['effective']['revision']==1
         check(10,posts=1,rows=1,revision=1,assessment_centavos=5000)
         for cp,index in ((fc[2],3),(fc[3],4)):
+            set_stage(1100+index*10)
             expect(form(page,'Synthetic Fresh',index)).to_have_count(0)
-            rpc('S','submit_attendance_dispute_v1',request_args(fresh,cp,uid(),reason),'42501')
-        rpc('F','submit_attendance_dispute_v1',request_args(fresh,fc[0],uid(),reason),'42501')
+            set_stage(1101+index*10)
+            rpc('S','submit_attendance_dispute_v1',request_args(fresh,cp,uid(),reason),'42501',diagnostic_base=1101+index*10)
+        set_stage(1150)
+        rpc('F','submit_attendance_dispute_v1',request_args(fresh,fc[0],uid(),reason),'42501',diagnostic_base=1150)
+        set_stage(1154)
         assert disputes(fresh)==d
         check(11,denials=3,unchanged=True)
-        key=storage_key(fresh,fc[0]); interrupted=[]
+        set_stage(12000)
+        key=storage_key(fresh,fc[0])
+        interrupted=[]
+        forwarded=0
+        completed_response=False
+        intent=None
         def intercept(r):
+            global forwarded, completed_response, intent
             if not action_request(r.request,fresh):
-                r.fallback();return
-            if interrupted:
-                interrupted.append(False)
-                r.abort()
+                r.fallback()
                 return
-            interrupted.append(1)
-            intent=body_state(page,fresh,fc[0],reason)
-            # No request body or returned response is logged or retained.
-            response=r.fetch(max_retries=0,max_redirects=0,timeout=20000)
-            assert response.ok
-            interrupted.append(intent)
-            r.abort()
-        # Register only on exact page endpoint; allow one forwarded POST.
-        expected_loss.add(route(fresh))
+            interrupted.append(True)
+            cb_stage=12001
+            try:
+                # Count every matching POST; never forward a second one.
+                assert len(interrupted)==1
+                cb_stage=12002
+                intent=body_state(page,fresh,fc[0],reason)
+                cb_stage=12003
+                expected_loss.append(r.request)
+                forwarded+=1
+                response=r.fetch(max_retries=0,max_redirects=0,timeout=20000)
+                cb_stage=12004
+                assert response.ok
+                completed_response=True
+            except Exception as exc:
+                callback_failed(cb_stage,exc)
+            finally:
+                try:
+                    r.abort()
+                except Exception as exc:
+                    callback_failed(12005,exc)
+        # The exact endpoint is intercepted only for the one explicit action.
         page.route(route(fresh),intercept)
-        target=prepare_form(page,'Synthetic Fresh',1,reason);click_new(target)
-        expect(page.get_by_role('alert').filter(has_text='Outcome unavailable')).to_be_visible(timeout=25000)
-        page.unroute(route(fresh),intercept); expected_loss.remove(route(fresh))
-        assert len(interrupted)==2
-        intent=interrupted[1]
-        assert saved(page,key)==intent
-        positive=receipt(fresh,fc[0],intent['request'],reason)
-        two=disputes(fresh);assert len(two)==2
+        try:
+            target=prepare_form(page,'Synthetic Fresh',1,reason,12010)
+            set_stage(12014)
+            click_new(target)
+            set_stage(12015)
+            verify_feedback(page,'Synthetic Fresh',1,'alert','Outcome unavailable. If an original request was stored, recover only that exact request after reviewing current attendance.',120150,timeout=25000)
+        finally:
+            page.unroute(route(fresh),intercept)
+        set_stage(12016)
+        callback_ok()
+        set_stage(12017)
+        assert len(interrupted)==1
+        set_stage(12018)
+        assert forwarded==1 and completed_response
+        set_stage(12019)
+        assert intent is not None and saved(page,key)==intent
+        positive=receipt(fresh,fc[0],intent['request'],reason,12020)
+        set_stage(12027)
+        two=disputes(fresh)
+        assert len(two)==2
         check(12,forwarded_posts=1,rows=2,retained_exact=True)
+        set_stage(1300)
         page.reload()
+        set_stage(1301)
         recover=form(page,'Synthetic Fresh',1)
-        expect(recover.get_by_role('button',name='Recover original dispute')).to_be_enabled()
+        expect(recover.get_by_role('button',name='Recover original dispute',exact=True)).to_be_enabled()
+        set_stage(1302)
+        assert saved(page,key)==intent
+        set_stage(1303)
         switch(sc,'F')
+        set_stage(1304)
+        identity=rpc('F','my_account_identity')
+        assert identity['user_id']==actors['F']['id'] and identity['student']['student_id']==ids['F']
+        set_stage(13040)
+        actual_cookies={x['name']:x['value'] for x in sc.cookies([app])}
+        assert all(actual_cookies.get(x['name'])==x['value'] for x in actors['F']['cookies'])
         stale_posts=[]
         def observe_stale(req):
             if action_request(req,fresh): stale_posts.append(True)
         page.on('request',observe_stale)
-        recover.get_by_label('Recover this exact original request.').check()
-        recover.get_by_role('button',name='Recover original dispute').click()
-        expect(page.get_by_role('alert').filter(has_text='original intent remains retained')).to_be_visible()
-        page.remove_listener('request',observe_stale)
-        assert len(stale_posts)==1 and disputes(fresh)==two and saved(page,key)==intent
-        page.reload();expect(page.get_by_role('alert')).to_contain_text('Published attendance unavailable for this account')
-        expect(page.get_by_text(reason.strip(),exact=False)).to_have_count(0)
-        switch(sc,'S');page.reload()
+        try:
+            set_stage(1305)
+            recover.get_by_label('Recover this exact original request.',exact=True).check()
+            set_stage(1306)
+            recover.get_by_role('button',name='Recover original dispute',exact=True).click()
+            set_stage(1307)
+            verify_feedback(page,'Synthetic Fresh',1,'alert','Your own attendance or current linked identity could not be verified. Reload the original account before proceeding. The original intent remains retained.',13070)
+        finally:
+            page.remove_listener('request',observe_stale)
+        set_stage(1308)
+        assert len(stale_posts)==1
+        set_stage(1309)
+        assert disputes(fresh)==two
+        set_stage(1310)
+        assert saved(page,key)==intent
+        set_stage(1311)
+        page.reload()
+        set_stage(1312)
+        expect(page.get_by_role('banner').get_by_text(actors['F']['email'],exact=True)).to_be_visible()
+        set_stage(1313)
+        denial_notice=exact_main_alert(page,'Published attendance unavailable for this account.')
+        expect(denial_notice).to_have_count(1)
+        set_stage(13130)
+        expect(denial_notice).to_be_visible()
+        set_stage(13131)
+        expect(denial_notice).to_have_text('Published attendance unavailable for this account. Back to my attendance')
+        set_stage(1314)
+        expect(page.locator('#main-content').get_by_text(reason.strip(),exact=False)).to_have_count(0)
+        set_stage(1315)
+        expect(page.locator('#main-content').get_by_role('region',name='Original published result')).to_have_count(0)
+        set_stage(13150)
+        expect(page.locator('#main-content').get_by_role('region',name='Current effective result')).to_have_count(0)
+        set_stage(13151)
+        expect(page.locator('#main-content').get_by_role('heading',name='Synthetic Fresh',exact=True)).to_have_count(0)
+        set_stage(13152)
+        expect(page.locator('#main-content').get_by_role('heading',name='Checkpoint obligations and disputes')).to_have_count(0)
+        set_stage(1316)
+        rpc('F','get_my_effective_attendance_v1',event_args(fresh),'42501',diagnostic_base=1316)
+        set_stage(1320)
+        switch(sc,'S')
+        page.reload()
+        set_stage(1321)
+        expect(page.get_by_role('banner').get_by_text(actors['S']['email'],exact=True)).to_be_visible()
+        set_stage(1322)
         assert saved(page,key)==intent
         check(13,stale_dispatched=True,posts=1,unchanged=True,no_leak=True)
+        set_stage(14000)
         recover=form(page,'Synthetic Fresh',1)
-        expect(recover.get_by_role('button',name='Recover original dispute')).to_be_enabled()
-        recover.get_by_label('Recover this exact original request.').check()
+        expect(recover.get_by_role('button',name='Recover original dispute',exact=True)).to_be_enabled()
+        set_stage(14001)
+        recover.get_by_label('Recover this exact original request.',exact=True).check()
+        assert saved(page,key)==intent
         replay_posts=[]
+        replay_intents=[]
         def observe_replay(req):
-            if action_request(req,fresh): replay_posts.append(True)
+            if action_request(req,fresh):
+                replay_posts.append(True)
+                try:
+                    replay_intents.append(body_state(page,fresh,fc[0],reason))
+                except Exception as exc:
+                    callback_failed(14002,exc)
         page.on('request',observe_replay)
-        recover.get_by_role('button',name='Recover original dispute').click()
-        expect(page.get_by_role('status').filter(has_text='Backend confirmed the original submission receipt (exact replay)')).to_be_visible()
-        page.remove_listener('request',observe_replay)
-        assert len(replay_posts)==1 and saved(page,key) is None and disputes(fresh)==two
-        assert receipt(fresh,fc[0],intent['request'],reason)==positive
+        try:
+            set_stage(14003)
+            recover.get_by_role('button',name='Recover original dispute',exact=True).click()
+            set_stage(14004)
+            verify_feedback(page,'Synthetic Fresh',1,'status','Backend confirmed the original submission receipt (exact replay). Reload to review its current history.',140040)
+        finally:
+            page.remove_listener('request',observe_replay)
+        set_stage(14005)
+        callback_ok()
+        set_stage(14006)
+        assert len(replay_posts)==1
+        set_stage(14007)
+        assert replay_intents==[intent]
+        set_stage(14008)
+        assert saved(page,key) is None
+        set_stage(14009)
+        assert disputes(fresh)==two
+        set_stage(14010)
+        assert receipt(fresh,fc[0],intent['request'],reason,14011)==positive
         check(14,posts=1,rows=2,exact_replay=True,storage_cleared=True)
-        rpc('S','submit_attendance_dispute_v1',request_args(fresh,fc[0],uid(),reason),'23505')
-        rpc('S','submit_attendance_dispute_v1',request_args(fresh,fc[0],intent['request'],'Changed synthetic reason'),'23505')
+        set_stage(15101)
+        rpc('S','submit_attendance_dispute_v1',request_args(fresh,fc[0],uid(),reason),'23505',diagnostic_base=151010)
+        set_stage(15102)
+        rpc('S','submit_attendance_dispute_v1',request_args(fresh,fc[0],intent['request'],'Changed synthetic reason'),'23505',diagnostic_base=151020)
+        set_stage(15103)
         assert disputes(fresh)==two
         check(15,conflicts=2,unchanged=True)
+        set_stage(16101)
         token=rpc('H','list_event_disputes_v1',{**event_args(fresh),'p_limit':21,'p_offset':0})['authority_token']
-        for row,outcome in ((positive,'APPROVED_EXCUSE'),(zero,'REJECTED')):
-            rpc('H','decide_attendance_dispute_v1',{**event_args(fresh),'p_dispute_id':row['dispute_id'],'p_request_id':uid(),
+        set_stage(161010)
+        before_scans=scan_rows(fresh)
+        decision_receipts=[]
+        for index,(row,outcome) in enumerate(((positive,'APPROVED_EXCUSE'),(zero,'REJECTED'))):
+            set_stage(161020+index*10)
+            request=uid()
+            result=rpc('H','decide_attendance_dispute_v1',{**event_args(fresh),'p_dispute_id':row['dispute_id'],'p_request_id':request,
                 'p_expected_revision':1,'p_authority_token':token,'p_outcome':outcome,'p_reason':'Synthetic decision',
                 'p_physical_evidence_examined':False,'p_escalation':False})
+            set_stage(161021+index*10)
+            assert result['replayed'] is False and result['dispute_id']==row['dispute_id'] and result['request_id']==request
+            set_stage(161022+index*10)
+            assert result['revision']==2 and result['status']==outcome and result['reviewer_id']==actors['H']['id'] and result['authority']=='head'
+            set_stage(161023+index*10)
+            assert result['reason']=='Synthetic decision' and result['physical_evidence_examined'] is False and result['escalation'] is False
+            decision_receipts.append(result)
+        set_stage(16103)
         page.reload();effective=own(fresh)['effective']
+        set_stage(16104)
         assert effective=={'status':'INCOMPLETE','required_checkpoint_count':2,'satisfied_checkpoint_count':1,'excused_checkpoint_count':1,
             'reviewer_credited_checkpoint_count':0,'assessed_centavos':0,'revision':4}
-        assert records(fresh)==fresh_rows and disputes(fresh)==two and len(decisions(fresh))==2
+        set_stage(16105)
+        assert records(fresh)==fresh_rows
+        set_stage(161050)
+        assert disputes(fresh)==two
+        set_stage(161051)
+        assert scan_rows(fresh)==before_scans
+        set_stage(161052)
+        durable_decisions=decisions(fresh)
+        assert len(durable_decisions)==2
+        for index,(cp,result) in enumerate(zip((fc[0],fc[1]),decision_receipts)):
+            set_stage(161060+index*10)
+            row=next(x for x in durable_decisions if x['dispute_id']==result['dispute_id'])
+            assert row['actor_id']==actors['H']['id'] and row['reviewer_student_id']==ids['H'] and row['authority_token']==token
+            set_stage(161061+index*10)
+            assert row['request_id']==result['request_id'] and row['revision']==result['revision'] and row['outcome']==result['status']
+            set_stage(161062+index*10)
+            assert row['reason']==result['reason'] and row['physical_evidence_examined']==result['physical_evidence_examined'] and row['decided_at']==result['decided_at']
+            set_stage(161063+index*10)
+            assert slots(own(fresh))[cp]['dispute']['decisions']==[{k:v for k,v in result.items() if k!='replayed'}]
+        set_stage(16106)
         summary(page,'₱50.00 original assessment','₱0.00 effective assessment')
+        set_stage(16107)
         expect(page.get_by_role('heading',name='Dispute: Approved excuse')).to_be_visible()
+        set_stage(16108)
         expect(page.get_by_role('heading',name='Dispute: Rejected')).to_be_visible()
+        set_stage(16109)
         expect(page.get_by_text('Decision · Approved excuse',exact=True)).to_be_visible()
+        set_stage(16110)
         expect(page.get_by_text('Decision · Rejected',exact=True)).to_be_visible()
         check(16,decisions=2,revision=4,original_centavos=5000,effective_centavos=0)
-        set_stage(1);age(b_event)
-        set_stage(2);page.goto(route(b_event))
+        set_stage(1700)
+        age(b_event)
+        set_stage(17101)
+        page.goto(route(b_event))
+        set_stage(17102)
         summary(page,'₱75.00 original assessment','₱75.00 effective assessment')
+        set_stage(17103)
         expect(page.get_by_text('Administrative status: Not locked.',exact=True)).to_be_visible()
-        target=prepare_form(page,'Synthetic Aged',1,reason);click_new(target)
-        expect(page.get_by_role('alert').filter(has_text="The Backend's dispute deadline has elapsed.")).to_be_visible()
-        rpc('S','submit_attendance_dispute_v1',request_args(b_event,bc[1],uid(),reason),'55000','Dispute deadline elapsed')
-        assert disputes(b_event)==[] and records(b_event)==aged_rows
+        target=prepare_form(page,'Synthetic Aged',1,reason,1710)
+        aged_posts=[]
+        def observe_aged(req):
+            if action_request(req,b_event):
+                aged_posts.append(True)
+        page.on('request',observe_aged)
+        try:
+            set_stage(1714)
+            click_new(target)
+            set_stage(17104)
+            verify_feedback(page,'Synthetic Aged',1,'alert',"The Backend's dispute deadline has elapsed.",17150)
+        finally:
+            page.remove_listener('request',observe_aged)
+        set_stage(17153)
+        assert len(aged_posts)==1
+        set_stage(17105)
+        rpc('S','submit_attendance_dispute_v1',request_args(b_event,bc[1],uid(),reason),'55000','Dispute deadline elapsed',diagnostic_base=171050)
+        set_stage(17106)
+        assert disputes(b_event)==[]
+        set_stage(171060)
+        assert records(b_event)==aged_rows
         check(17,artificial_clock=True,deadline_denied=True,rows=0)
         args=event_args(b_event)
-        rpc('S','lock_event_attendance_v1',{**args,'p_request_id':uid(),'p_reason':'Synthetic denied lock'},'42501')
-        rpc('H','lock_event_attendance_v1',{**args,'p_request_id':uid(),'p_reason':'Synthetic administrative resolution'})
+        set_stage(18101)
+        rpc('S','lock_event_attendance_v1',{**args,'p_request_id':uid(),'p_reason':'Synthetic denied lock'},'42501',diagnostic_base=181010)
+        set_stage(18102)
+        lock_request=uid()
+        lock_receipt=rpc('H','lock_event_attendance_v1',{**args,'p_request_id':lock_request,'p_reason':'Synthetic administrative resolution'})
+        set_stage(181020)
+        assert lock_receipt['event_id']==b_event and lock_receipt['actor_id']==actors['H']['id'] and lock_receipt['request_id']==lock_request and lock_receipt['replayed'] is False
+        set_stage(181021)
+        assert lock_receipt['reason']=='Synthetic administrative resolution' and lock_receipt['authority_token'].startswith('head:')
+        set_stage(18103)
         lock=rpc('S','get_event_administrative_lock_v1',args)
-        assert lock['status']=='LOCKED' and db("select count(*) from "+P+"a43_locks where event_id="+eq_id(b_event))=='1'
-        page.reload();expect(page.get_by_text('Capture state: FINALIZED',exact=True)).to_be_visible()
+        set_stage(18104)
+        assert lock['status']=='LOCKED'
+        set_stage(181040)
+        assert db("select count(*) from "+P+"a43_locks where event_id="+eq_id(b_event))=='1'
+        set_stage(181041)
+        assert data("select to_jsonb(l) from "+P+"a43_locks l where event_id="+eq_id(b_event))=={k:v for k,v in lock_receipt.items() if k!='replayed'}
+        set_stage(181042)
+        assert lock['locked_at']==lock_receipt['locked_at'] and lock['dispute_deadline']==aged['publication']['dispute_deadline']
+        set_stage(181043)
+        assert datetime.fromisoformat(lock['locked_at'])>=datetime.fromisoformat(lock['dispute_deadline'])
+        set_stage(181044)
+        assert snapshot(b_event)['audit']==aged_original['audit']
+        set_stage(18105)
+        page.reload()
+        set_stage(18106)
+        expect(page.get_by_text('Capture state: FINALIZED',exact=True)).to_be_visible()
+        set_stage(18107)
         expect(page.get_by_text('Administrative status: Locked',exact=False)).to_be_visible()
+        set_stage(18108)
         expect(page.get_by_role('button',name='Submit dispute')).to_have_count(0)
-        rpc('S','submit_attendance_dispute_v1',request_args(b_event,bc[0],uid(),reason),'55000')
+        set_stage(18109)
+        rpc('S','submit_attendance_dispute_v1',request_args(b_event,bc[0],uid(),reason),'55000',diagnostic_base=181090)
+        set_stage(18110)
         assert disputes(b_event)==[]
         check(18,artificial_clock=True,locked=True,finalized=True,denied=True)
-        assert settlement(b_event)['status']=='OUTSTANDING'
+        set_stage(19101)
+        initial_settlement=settlement(b_event)
+        assert initial_settlement['status']=='OUTSTANDING'
+        set_stage(191010)
+        assert initial_settlement['assessed_centavos']==7500 and initial_settlement['outstanding_centavos']==7500 and initial_settlement['recorded_centavos']==0 and initial_settlement['history']==[]
+        set_stage(19102)
         expect(page.get_by_text('Outstanding assessment',exact=True)).to_be_visible()
+        set_stage(19103)
         n=now(); start=(n-timedelta(minutes=5)).isoformat(); end=(n+timedelta(hours=1)).isoformat()
+        set_stage(19104)
         prior=rpc('A','get_clearance_season_v1')
+        set_stage(19105)
         season=rpc('A','set_clearance_season_v1',{'p_action':'open','p_starts_at':start,'p_ends_at':end,
             'p_expected_revision':int(prior['revision']),'p_request_id':uid(),'p_reason':'Synthetic season'})
+        set_stage(19106)
         scope=rpc('H','get_clearance_schedule_v1',{'p_organization_id':org})
+        set_stage(19107)
         rpc('H','set_clearance_schedule_v1',{'p_organization_id':org,'p_season_id':season['season_id'],'p_starts_at':start,'p_ends_at':end,
             'p_expected_season_revision':int(season['revision']),'p_expected_schedule_revision':int(scope['schedule_revision']),
             'p_expected_head_revision':int(scope['head_revision']),'p_request_id':uid(),'p_reason':'Synthetic schedule'})
+        set_stage(19108)
         scope=rpc('H','get_clearance_schedule_v1',{'p_organization_id':org})
         fence={'p_season_id':scope['season']['season_id'],'p_expected_season_revision':int(scope['season']['revision']),
                'p_expected_schedule_revision':int(scope['schedule_revision'])}
+        set_stage(19109)
         admin=settlement(b_event,actor='H',student=ids['S'])
+        set_stage(19110)
         token=admin['authority_token'];assert token=='head:'+scope['head_revision']
         def write_settlement(action,amount,reversed_revision,why):
+            base=191110 if action=='record' else 211010
+            set_stage(base)
             current=settlement(b_event,actor='H',student=ids['S'])
-            return rpc('H','write_attendance_settlement_v1',{**args,**fence,'p_student_id':ids['S'],'p_action':action,'p_amount_centavos':amount,
-                'p_external_reference':'Synthetic reference' if action=='record' else None,'p_reversed_revision':reversed_revision,'p_reason':why,
+            request=uid()
+            reference='Synthetic reference' if action=='record' else None
+            set_stage(base+1)
+            result=rpc('H','write_attendance_settlement_v1',{**args,**fence,'p_student_id':ids['S'],'p_action':action,'p_amount_centavos':amount,
+                'p_external_reference':reference,'p_reversed_revision':reversed_revision,'p_reason':why,
                 'p_expected_assessment_revision':current['assessment_revision'],'p_expected_settlement_revision':int(current['settlement_revision']),
-                'p_authority_token':current['authority_token'],'p_request_id':uid()})
+                'p_authority_token':current['authority_token'],'p_request_id':request})
+            set_stage(base+2)
+            assert result['event_id']==b_event and result['student_id']==ids['S'] and result['organization_id']==org and result['request_id']==request
+            set_stage(base+3)
+            assert result['action']==action and result['revision']==str(int(current['settlement_revision'])+1) and result['assessment_revision']==current['assessment_revision']
+            set_stage(base+4)
+            assert result['authority_token']==current['authority_token'] and result['season_id']==fence['p_season_id'] and result['season_revision']==str(fence['p_expected_season_revision']) and result['schedule_revision']==str(fence['p_expected_schedule_revision'])
+            set_stage(base+5)
+            assert result['reversed_revision']==(str(reversed_revision) if reversed_revision is not None else None) and result['external_reference']==reference and result['reason']==why
+            return result
         def correct(cp):
+            base=201011 if cp==bc[1] else 211080
+            set_stage(base)
             current=own(b_event)
-            return rpc('H','correct_locked_attendance_v1',{**args,**fence,'p_student_id':ids['S'],'p_checkpoint_id':cp,'p_disposition':'excused',
+            request=uid()
+            set_stage(base+1)
+            result=rpc('H','correct_locked_attendance_v1',{**args,**fence,'p_student_id':ids['S'],'p_checkpoint_id':cp,'p_disposition':'excused',
                 'p_expected_head_revision':int(scope['head_revision']),'p_expected_effective_revision':current['effective']['revision'],
-                'p_request_id':uid(),'p_reason':'Synthetic documented clearance'})
-        write_settlement('record',7500,None,None)
+                'p_request_id':request,'p_reason':'Synthetic documented clearance'})
+            set_stage(base+2)
+            assert result['event_id']==b_event and result['student_id']==ids['S'] and result['organization_id']==org and result['checkpoint_id']==cp and result['request_id']==request
+            set_stage(base+3)
+            assert result['head_revision']==scope['head_revision'] and result['season_id']==fence['p_season_id'] and result['season_revision']==str(fence['p_expected_season_revision']) and result['schedule_revision']==str(fence['p_expected_schedule_revision'])
+            set_stage(base+4)
+            assert result['before_revision']==current['effective']['revision'] and result['reason']=='Synthetic documented clearance'
+            return result
+        set_stage(19113)
+        record_receipt=write_settlement('record',7500,None,None)
+        set_stage(19114)
         stored=settlement_rows(b_event)
+        set_stage(19115)
         assert len(stored)==1 and stored[0]['amount_centavos']==7500 and stored[0]['action']=='record'
+        set_stage(191150)
+        assert record_receipt['replayed'] is False and record_receipt['actor_id']==actors['H']['id'] and stored[0]['actor_student_id']==ids['H']
+        set_stage(191151)
+        assert row_wire(stored[0],'actor_student_id',('revision','reversed_revision','season_revision','schedule_revision'))=={k:v for k,v in record_receipt.items() if k!='replayed'}
+        set_stage(19116)
         paid=settlement(b_event)
+        set_stage(19117)
         assert paid['status']=='PAID' and paid['recorded_centavos']==7500 and paid['outstanding_centavos']==0 and paid['authority_token'] is None
-        page.reload();expect(page.get_by_text('Full settlement recorded',exact=True)).to_be_visible()
+        set_stage(191170)
+        assert paid['active_receipt']==paid['history'][0]=={k:v for k,v in record_receipt.items() if k!='replayed'} and len(paid['history'])==1
+        set_stage(19118)
+        page.reload()
+        set_stage(19119)
+        expect(page.get_by_text('Full settlement recorded',exact=True)).to_be_visible()
+        set_stage(19120)
         expect(page.get_by_text('Revision 1 · Recorded · ₱75.00',exact=True)).to_be_visible()
         check(19,artificial_clock=True,recorded_centavos=7500,history_count=1)
-        correct(bc[1])
-        assert records(b_event)==aged_rows and settlement_rows(b_event)==stored and len(correction_rows(b_event))==1
-        excess=settlement(b_event);assert excess['status']=='EXCESS_REQUIRES_RECONCILIATION' and excess['assessed_centavos']==5000 and excess['excess_centavos']==2500 and excess['assessment_revision']==1
+        set_stage(20101)
+        aged_scans=scan_rows(b_event)
+        set_stage(201010)
+        correction_one=correct(bc[1])
+        set_stage(20102)
+        assert records(b_event)==aged_rows
+        set_stage(201020)
+        assert settlement_rows(b_event)==stored
+        set_stage(201021)
+        assert scan_rows(b_event)==aged_scans
+        set_stage(201022)
+        first_corrections=correction_rows(b_event)
+        assert len(first_corrections)==1
+        set_stage(201023)
+        assert correction_one['replayed'] is False and correction_one['actor_id']==actors['H']['id'] and first_corrections[0]['reviewer_student_id']==ids['H']
+        set_stage(201024)
+        assert row_wire(first_corrections[0],'reviewer_student_id',('season_revision','schedule_revision','head_revision'))=={k:v for k,v in correction_one.items() if k!='replayed'}
+        set_stage(201025)
+        assert correction_one['checkpoint_id']==bc[1] and correction_one['prior_disposition']=='missed' and correction_one['new_disposition']=='excused' and correction_one['before_assessed_centavos']==7500 and correction_one['after_assessed_centavos']==5000 and correction_one['before_revision']==0 and correction_one['after_revision']==1
+        set_stage(201026)
+        assert rpc('S','get_clearance_corrections_v1',{**args,'p_student_id':ids['S']})==[{k:v for k,v in correction_one.items() if k!='replayed'}]
+        set_stage(20103)
+        excess=settlement(b_event)
+        set_stage(201030)
+        assert excess['status']=='EXCESS_REQUIRES_RECONCILIATION'
+        set_stage(201031)
+        assert excess['assessed_centavos']==5000 and excess['recorded_centavos']==7500 and excess['outstanding_centavos']==0 and excess['excess_centavos']==2500 and excess['assessment_revision']==1
+        set_stage(20104)
         assert excess['active_receipt']==paid['active_receipt']
-        page.reload();summary(page,'₱75.00 original assessment','₱50.00 effective assessment')
+        set_stage(20105)
+        page.reload()
+        set_stage(20106)
+        summary(page,'₱75.00 original assessment','₱50.00 effective assessment')
+        set_stage(20107)
         expect(page.get_by_text('Excess requires reconciliation',exact=True)).to_be_visible()
+        set_stage(20108)
         expect(page.get_by_text('A clearance correction is reflected in the effective result.',exact=True)).to_be_visible()
         check(20,artificial_clock=True,assessment_centavos=5000,excess_centavos=2500,revision=1)
-        write_settlement('reverse',None,1,'Synthetic reversal')
+        set_stage(21101)
+        reversal_receipt=write_settlement('reverse',None,1,'Synthetic reversal')
+        set_stage(21102)
         reversed_rows=settlement_rows(b_event)
-        assert len(reversed_rows)==2 and reversed_rows[0]==stored[0] and reversed_rows[1]['reversed_revision']==1 and reversed_rows[1]['action']=='reverse'
-        outstanding=settlement(b_event);assert outstanding['status']=='OUTSTANDING' and outstanding['outstanding_centavos']==5000 and outstanding['recorded_centavos']==0
-        page.reload();expect(page.get_by_text('Outstanding assessment',exact=True)).to_be_visible()
+        set_stage(21103)
+        assert len(reversed_rows)==2
+        set_stage(211030)
+        assert reversed_rows[0]==stored[0]
+        set_stage(211031)
+        assert reversed_rows[1]['reversed_revision']==1 and reversed_rows[1]['action']=='reverse' and reversed_rows[1]['amount_centavos']==7500
+        set_stage(211032)
+        assert reversal_receipt['replayed'] is False and reversal_receipt['actor_id']==actors['H']['id'] and reversed_rows[1]['actor_student_id']==ids['H']
+        set_stage(211033)
+        assert row_wire(reversed_rows[1],'actor_student_id',('revision','reversed_revision','season_revision','schedule_revision'))=={k:v for k,v in reversal_receipt.items() if k!='replayed'}
+        set_stage(21104)
+        outstanding=settlement(b_event)
+        set_stage(211040)
+        assert outstanding['status']=='OUTSTANDING' and outstanding['outstanding_centavos']==5000 and outstanding['recorded_centavos']==0
+        set_stage(211041)
+        assert outstanding['active_receipt'] is None and outstanding['history']==[{k:v for k,v in x.items() if k!='replayed'} for x in (reversal_receipt,record_receipt)]
+        set_stage(21105)
+        page.reload()
+        set_stage(21106)
+        expect(page.get_by_text('Outstanding assessment',exact=True)).to_be_visible()
+        set_stage(21107)
         expect(page.get_by_text('Revision 2 · Reversed (not a refund) · ₱75.00',exact=True)).to_be_visible()
-        correct(bc[0])
-        zero_due=settlement(b_event);assert zero_due['status']=='NO_PAYMENT_REQUIRED' and zero_due['assessment_revision']==2 and zero_due['assessed_centavos']==0
-        assert own(b_event)['effective']['status']=='NOT_REQUIRED' and records(b_event)==aged_rows and settlement_rows(b_event)==reversed_rows and len(correction_rows(b_event))==2
-        assert [x['revision'] for x in settlement(b_event,before=2)['history']]==['1']
-        page.reload();expect(page.get_by_text('No payment required',exact=True)).to_be_visible()
+        set_stage(21108)
+        correction_two=correct(bc[0])
+        set_stage(21109)
+        zero_due=settlement(b_event)
+        set_stage(211090)
+        assert zero_due['status']=='NO_PAYMENT_REQUIRED' and zero_due['assessment_revision']==2 and zero_due['assessed_centavos']==0
+        set_stage(211091)
+        assert zero_due['recorded_centavos']==zero_due['outstanding_centavos']==zero_due['excess_centavos']==0
+        set_stage(21110)
+        assert own(b_event)['effective']['status']=='NOT_REQUIRED'
+        set_stage(211100)
+        assert records(b_event)==aged_rows
+        set_stage(211101)
+        assert settlement_rows(b_event)==reversed_rows
+        set_stage(211102)
+        assert scan_rows(b_event)==aged_scans
+        set_stage(211103)
+        all_corrections=correction_rows(b_event)
+        assert len(all_corrections)==2 and first_corrections[0] in all_corrections
+        set_stage(211104)
+        second=next(x for x in all_corrections if x['checkpoint_id']==bc[0])
+        assert correction_two['replayed'] is False and second['reviewer_student_id']==ids['H'] and correction_two['actor_id']==actors['H']['id']
+        set_stage(211105)
+        assert row_wire(second,'reviewer_student_id',('season_revision','schedule_revision','head_revision'))=={k:v for k,v in correction_two.items() if k!='replayed'}
+        set_stage(211106)
+        assert correction_two['prior_disposition']=='missed' and correction_two['new_disposition']=='excused' and correction_two['before_assessed_centavos']==5000 and correction_two['after_assessed_centavos']==0 and correction_two['before_revision']==1 and correction_two['after_revision']==2
+        set_stage(211107)
+        assert rpc('S','get_clearance_corrections_v1',{**args,'p_student_id':ids['S']})==[{k:v for k,v in x.items() if k!='replayed'} for x in (correction_one,correction_two)]
+        set_stage(211108)
+        assert zero_due['active_receipt'] is None and zero_due['history']==[{k:v for k,v in x.items() if k!='replayed'} for x in (reversal_receipt,record_receipt)]
+        set_stage(21111)
+        older=settlement(b_event,before=2)
+        assert [x['revision'] for x in older['history']]==['1']
+        set_stage(211110)
+        assert older['history']==[{k:v for k,v in record_receipt.items() if k!='replayed'}]
+        set_stage(21112)
+        page.reload()
+        set_stage(21113)
+        expect(page.get_by_text('No payment required',exact=True)).to_be_visible()
+        set_stage(21114)
         page.goto(route(b_event)+'?before=2')
+        set_stage(21115)
         expect(page.get_by_text('Revision 1 · Recorded · ₱75.00',exact=True)).to_be_visible()
+        set_stage(21116)
         expect(page.get_by_text('Revision 2 · Reversed (not a refund) · ₱75.00',exact=True)).to_have_count(0)
         # Leave the aged event before restoring; only inspect restoration thereafter.
+        set_stage(21117)
         page.goto(route(fresh))
+        set_stage(21118)
         restoration_ok=restore_clock(b_event)
+        set_stage(21119)
+        assert restoration_ok is True
         check(21,artificial_clock=True,history_count=2,assessment_centavos=0,restored=restoration_ok)
         # S22 receipts are from the actual pre-mutation renders above, plus the
         # complete observed browser exception/network boundary.
-        assert layout==[1280,390] and not errors and not unexpected
-        check(22,desktop_width=1280,compact_width=390,overflow=False,keyboard=True,exceptions=0)
+        set_stage(2200)
+        assert layout==[1280,390]
+        set_stage(2201)
+        assert not errors
+        set_stage(2202)
+        assert not unexpected
+        set_stage(2203)
         browser.close()
+        set_stage(2204)
+        assert not errors and not unexpected
+        check(22,desktop_width=1280,compact_width=390,overflow=False,keyboard=True,exceptions=0)
 except BaseException as exc:
     failure=True
     # Fixed numeric substage and exception enum only. Never print private assertion output.
-    kind={'AssertionError':1,'TimeoutError':2,'Error':3,'CalledProcessError':4,'HTTPError':5,'KeyError':6,'ValueError':7,'TimeoutExpired':8}.get(type(exc).__name__,9)
+    kind=exception_kind(exc)
+    if callback_failure is not None:
+        substage,kind=callback_failure
     if stage<=22:
-        report[stage-1]={'scenario':names[stage-1],'result':'FAIL','observed':{'substage':substage,'exception_kind':kind}}
+        observed={'substage':substage,'exception_kind':kind}
+        # Read-only failure evidence, even if UI delivery/transport failed.
+        # A row count is not a confirmed receipt; retain the original failure.
+        if stage in (10,12,13,14,17):
+            try:
+                failed_event=b_event if stage==17 else fresh
+                observed['rows']=len(disputes(failed_event))
+                if stage==12:
+                    observed['forwarded_posts']=forwarded
+            except Exception:
+                pass
+        report[stage-1]={'scenario':names[stage-1],'result':'FAIL','observed':observed}
 finally:
     if aged_original is not None and restoration_ok is not True:
         try:
