@@ -6,12 +6,12 @@ on:
       web_sha:
         description: Approved Web commit (full SHA)
         required: true
-        default: '50447bb68c168c5c0fda30d03b732010d53e2fea'
+        default: 'c5ae9ec3732ee515cad06fa5fefafa3e9df00a94'
         type: string
       backend_sha:
         description: Approved Backend commit (full SHA)
         required: true
-        default: '8f0d6a59ba8f69ed8e3155f34238dc4ff12580cd'
+        default: '2228d74575103e3073245d369fbb22fce95f1958'
         type: string
 
 permissions:
@@ -40,10 +40,11 @@ jobs:
             *) echo "BLOCKED: unapproved workflow ref"; exit 1 ;;
           esac
           [[ "$WEB_SHA" =~ ^[0-9a-f]{40}$ && "$BACKEND_SHA" =~ ^[0-9a-f]{40}$ ]]
-          test "$WEB_SHA" = '50447bb68c168c5c0fda30d03b732010d53e2fea'
-          test "$BACKEND_SHA" = '8f0d6a59ba8f69ed8e3155f34238dc4ff12580cd'
+          test "$WEB_SHA" = 'c5ae9ec3732ee515cad06fa5fefafa3e9df00a94'
+          test "$BACKEND_SHA" = '2228d74575103e3073245d369fbb22fce95f1958'
           [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$WORKFLOW_SHA" = "$GITHUB_SHA"
+          echo "QA_JOB_STARTED=$(awk '{print int($1)}' /proc/uptime)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
@@ -70,8 +71,8 @@ jobs:
           test "$(git -C harness rev-parse HEAD)" = "$WORKFLOW_SHA"
           test "$(git -C web rev-parse HEAD)" = "$WEB_SHA"
           test "$(git -C backend rev-parse HEAD)" = "$BACKEND_SHA"
-          test "$(git -C web rev-parse HEAD^{tree})" = c3d3a72c78cd93ee0eb00cae02b7786f31d36f5c
-          test "$(git -C backend rev-parse HEAD^{tree})" = f3d90e2a8a0b4a98c131df6fe0d387b5977b579f
+          test "$(git -C web rev-parse HEAD^{tree})" = 05e5813a1c402a500e2c6ca47df8759b5916c462
+          test "$(git -C backend rev-parse HEAD^{tree})" = e162bc976cb377f26698f218fa48953fcd161f10
           mkdir -p "$RUNNER_TEMP/dash-acceptance"
           {
             for dir in harness web backend; do
@@ -84,9 +85,19 @@ jobs:
             python3 --version
             cat /etc/os-release
           } | tee "$RUNNER_TEMP/dash-acceptance/revision.txt"
+      - name: Verify acceptance harness syntax and receipt schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(( $(awk '{print int($1)}' /proc/uptime) - QA_JOB_STARTED ))" -lt 540
+          bash -n harness/qa/web-acceptance/run.sh
+          node --check harness/qa/web-acceptance/fixture.mjs
+          python3 -c 'import ast,pathlib; ast.parse(pathlib.Path("harness/qa/web-acceptance/review.py").read_text(encoding="utf-8"))'
+          timeout 15s python3 harness/qa/web-acceptance/review.py --self-test
+          echo 'PASS harness syntax and review receipt schema' | tee -a "$RUNNER_TEMP/dash-acceptance/stages.txt"
       - name: Verify bounded cleanup failure semantics
         shell: bash
-        run: bash harness/qa/web-acceptance/cleanup-test.sh
+        run: timeout --kill-after=5s 45s bash harness/qa/web-acceptance/cleanup-test.sh
       - name: Run isolated acceptance probes
         shell: bash
         run: bash harness/qa/web-acceptance/run.sh
@@ -107,5 +118,6 @@ jobs:
             ${{ runner.temp }}/dash-acceptance/authenticated/results.json
             ${{ runner.temp }}/dash-acceptance/operational/results.json
             ${{ runner.temp }}/dash-acceptance/student/results.json
+            ${{ runner.temp }}/dash-acceptance/review/results.json
           retention-days: 7
           if-no-files-found: error

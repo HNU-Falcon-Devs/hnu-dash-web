@@ -60,7 +60,48 @@ async function studentFixture(){
   }
   writeFileSync(dir+'/student-sessions.json',JSON.stringify({actors,students,org:o}),{mode:0o600,flag:'wx'});
 }
-if(process.argv.length===3 && process.argv[2]==='student'){
+
+async function reviewFixture(){
+  if (!['http://127.0.0.1:54321','http://localhost:54321'].includes(url) ||
+      process.env.RUNNER_ENVIRONMENT!=='github-hosted' ||
+      process.env.GITHUB_REPOSITORY!=='HNU-Falcon-Devs/hnu-dash-web') throw Error('fixture boundary');
+  const actors={},orgs={},students={};
+  const query=sql=>execFileSync('docker',['exec','-i','supabase_db_hnu-dash-backend','psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],
+    {input:sql,encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:15000}).trim();
+  if(query('select count(*) from auth.users;')!=='14') throw Error('review fixture initial cardinality');
+  for(const k of ['H','D','T','S','A','Q','U','X']) actors[k]=await actor('review-'+k.toLowerCase());
+  for(const k of ['R','C','N','F']) orgs[k]=randomUUID();
+  for(const k of ['H','D','T','S','A','Q','X']) students[k]='QA-REVIEW-'+k;
+  // Distinct population pairs: the Head is the only selected officer and S
+  // the only selected regular. Review-only actors are neither assigned nor rostered.
+  const sql=[
+    'begin',
+    'insert into public.organizations(id,slug,name) values '+Object.entries(orgs).map(([k,id])=>"('"+id+"','cloud-qa-review-"+k.toLowerCase()+"','Synthetic Review "+k+"')").join(','),
+    'insert into public.platform_admins(user_id) values '+['A','Q','U'].map(k=>"('"+actors[k].id+"')").join(','),
+    'insert into public.organization_memberships(organization_id,user_id,role,granted_by) values '+
+      [['R','H','leader'],['R','D','staff'],['R','T','staff'],['R','Q','staff'],['C','H','leader'],['C','D','staff'],['C','T','staff'],['N','H','leader'],['N','T','staff'],['F','X','leader']].map(([o,k,role])=>"('"+orgs[o]+"','"+actors[k].id+"','"+role+"','"+actors.A.id+"')").join(','),
+    'insert into public.students(student_id,full_name,program_code,year_level,institutional_email) values '+Object.entries(students).map(([k,id])=>"('"+id+"','Synthetic Review "+k+"','"+(k==='S'?'QA-REV-REG':k==='H'?'QA-REV-OFF':'QA-REV-OTHER')+"',"+(k==='H'?3:4)+",'"+actors[k].email+"')").join(','),
+    'insert into offline_b1_private.entry_enabled_organizations values '+['R','C','N','F'].map(k=>"('"+orgs[k]+"')").join(','),
+    'insert into offline_b1_private.a2_enabled_organizations values '+['R','C','N','F'].map(k=>"('"+orgs[k]+"')").join(','),
+    'insert into offline_b1_private.a4_enabled_organizations values '+['R','C'].map(k=>"('"+orgs[k]+"')").join(','),
+    'insert into offline_b1_private.a2_population(organization_id,program_code,year_level) values '+['R','C','N'].flatMap(k=>["('"+orgs[k]+"','QA-REV-REG',4)","('"+orgs[k]+"','QA-REV-OFF',3)"]).join(','),
+    'commit'
+  ].join(';\n')+';';
+  query(sql);
+  for(const [k,id] of Object.entries(students)){
+    const a=actors[k],headers={apikey:anon,Authorization:'Bearer '+a.accessToken,'Content-Type':'application/json'};
+    const res=await fetch(url+'/rest/v1/rpc/onboard_student_identity',{method:'POST',headers,body:'{}',signal:AbortSignal.timeout(15000),redirect:'error'});
+    if(!res.ok || (await res.json()).status!=='linked') throw Error('review student link failed');
+    const identity=await fetch(url+'/rest/v1/rpc/my_account_identity',{method:'POST',headers,body:'{}',signal:AbortSignal.timeout(15000),redirect:'error'});
+    if(!identity.ok || (await identity.json()).student?.student_id!==id) throw Error('review identity mismatch');
+  }
+  const u=await fetch(url+'/rest/v1/rpc/my_account_identity',{method:'POST',headers:{apikey:anon,Authorization:'Bearer '+actors.U.accessToken,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(15000),redirect:'error'});
+  if(!u.ok || (await u.json()).student!==null || query('select count(*) from auth.users;')!=='22') throw Error('review fixture cardinality or unlinked identity');
+  writeFileSync(dir+'/review-sessions.json',JSON.stringify({actors,students,orgs}),{mode:0o600,flag:'wx'});
+}
+if(process.argv.length===3 && process.argv[2]==='review'){
+  try { await reviewFixture(); } catch { console.error('BLOCKED: review fixture'); process.exitCode=1; }
+} else if(process.argv.length===3 && process.argv[2]==='student'){
   try { await studentFixture(); } catch { console.error('BLOCKED: student fixture'); process.exitCode=1; }
 } else if(process.argv.length!==2){
   console.error('BLOCKED: unknown fixture mode'); process.exitCode=1;
