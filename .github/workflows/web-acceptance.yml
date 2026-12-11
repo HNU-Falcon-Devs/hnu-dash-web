@@ -1,18 +1,9 @@
 name: Web acceptance
 
 on:
-  workflow_dispatch:
-    inputs:
-      web_sha:
-        description: Approved Web commit (full SHA)
-        required: true
-        default: '50447bb68c168c5c0fda30d03b732010d53e2fea'
-        type: string
-      backend_sha:
-        description: Approved Backend commit (full SHA)
-        required: true
-        default: '8f0d6a59ba8f69ed8e3155f34238dc4ff12580cd'
-        type: string
+  push:
+    branches: [qa/w-i2-2-network-diagnostics]
+    paths: ['.github/workflows/web-acceptance.yml']
 
 permissions:
   contents: read
@@ -25,8 +16,10 @@ jobs:
     env:
       CI: true
       NEXT_TELEMETRY_DISABLED: 1
-      WEB_SHA: ${{ inputs.web_sha }}
-      BACKEND_SHA: ${{ inputs.backend_sha }}
+      WEB_SHA: '50447bb68c168c5c0fda30d03b732010d53e2fea'
+      BACKEND_SHA: '8f0d6a59ba8f69ed8e3155f34238dc4ff12580cd'
+      EXPECTED_PARENT: '61bfb91c661786a18e70f7995c70a9376dd5838f'
+      EXPECTED_PARENT_TREE: '1dda56746854c2080acadffd5c58374e6d9295b4'
       WORKFLOW_SHA: ${{ github.workflow_sha }}
     steps:
       - name: Validate trigger and approved tuple before checkout
@@ -35,19 +28,22 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$GITHUB_REPOSITORY" = HNU-Falcon-Devs/hnu-dash-web
-          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
-            workflow_dispatch:refs/heads/main) ;;
-            *) echo "BLOCKED: unapproved workflow ref"; exit 1 ;;
-          esac
+          test "$GITHUB_EVENT_NAME:$GITHUB_REF" = 'push:refs/heads/qa/w-i2-2-network-diagnostics'
+          jq -e --arg p "$EXPECTED_PARENT" --arg c "$GITHUB_SHA" '
+            .before == $p and .after == $c and
+            .created == false and .deleted == false and .forced == false
+          ' "$GITHUB_EVENT_PATH" >/dev/null
           [[ "$WEB_SHA" =~ ^[0-9a-f]{40}$ && "$BACKEND_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$WEB_SHA" = '50447bb68c168c5c0fda30d03b732010d53e2fea'
           test "$BACKEND_SHA" = '8f0d6a59ba8f69ed8e3155f34238dc4ff12580cd'
           [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_RUN_ATTEMPT" = 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           path: harness
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -68,6 +64,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C harness rev-parse HEAD)" = "$WORKFLOW_SHA"
+          test "$(git -C harness rev-list --parents -n 1 HEAD)" = "$WORKFLOW_SHA $EXPECTED_PARENT"
+          test "$(git -C harness rev-parse "$EXPECTED_PARENT^{tree}")" = "$EXPECTED_PARENT_TREE"
+          test "$(git -C harness diff --name-only "$EXPECTED_PARENT" "$WORKFLOW_SHA")" = '.github/workflows/web-acceptance.yml'
           test "$(git -C web rev-parse HEAD)" = "$WEB_SHA"
           test "$(git -C backend rev-parse HEAD)" = "$BACKEND_SHA"
           test "$(git -C web rev-parse HEAD^{tree})" = c3d3a72c78cd93ee0eb00cae02b7786f31d36f5c
@@ -84,6 +83,73 @@ jobs:
             python3 --version
             cat /etc/os-release
           } | tee "$RUNNER_TEMP/dash-acceptance/revision.txt"
+      - name: Verify diagnostic syntax and receipt schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n harness/qa/web-acceptance/run.sh
+          python3 - <<'PY'
+          import ast
+          import copy
+          import json
+          import pathlib
+          import re
+          import subprocess
+          root = pathlib.Path('harness/qa/web-acceptance')
+          ast.parse((root / 'student.py').read_text())
+          source = (root / 'run.sh').read_text()
+          matches = re.findall(r"jq -e '(def bounded_int.*?)['] \"\$QA_OUT/results.json\"", source, re.S)
+          assert len(matches) == 1
+          validator = matches[0]
+          def receipt():
+              rows = [{'scenario': f'S{i:02d}', 'result': 'PASS', 'observed': {}} for i in range(1, 23)]
+              rows[-1]['observed']['network'] = {'total': 1, 'unexpected_count': 0, 'overflow': False, 'observer_error': False, 'abort_state': 2, 'events': [{'kind': 3, 'stage': 12, 'substage': 12015, 'context': 2, 'method': 1, 'endpoint': 1, 'detail': 1, 'expected': 1, 'abort_state': 1}]}
+              return rows
+          def verify(rows, expected):
+              result = subprocess.run(['jq', '-e', validator], input=json.dumps(rows), text=True, capture_output=True)
+              assert (result.returncode == 0) if expected else (result.returncode == 1)
+          good = receipt()
+          verify(good, True)
+          failed = receipt()
+          failed[-1]['result'] = 'FAIL'
+          n = failed[-1]['observed']['network']
+          n['events'][0].update(kind=1, expected=0)
+          n['unexpected_count'] = 1
+          verify(failed, True)
+          http = copy.deepcopy(failed)
+          http[-1]['observed']['network']['events'][0].update(kind=2, detail=503, expected=1)
+          verify(http, True)
+          overflow = copy.deepcopy(failed)
+          n = overflow[-1]['observed']['network']
+          n.update(total=17, unexpected_count=17, overflow=True, events=[copy.deepcopy(n['events'][0]) for _ in range(16)])
+          verify(overflow, True)
+          partial = copy.deepcopy(http)
+          partial[-1]['observed']['network']['observer_error'] = True
+          partial[-1]['observed']['network']['events'][0]['expected'] = 2
+          verify(partial, True)
+          bad = copy.deepcopy(failed)
+          bad[-1]['result'] = 'PASS'
+          verify(bad, False)
+          bad = receipt()
+          bad[-1]['observed']['network']['events'][0]['url'] = 'synthetic forbidden field'
+          verify(bad, False)
+          bad = receipt()
+          bad[-1]['observed']['network']['events'][0]['detail'] = 'synthetic forbidden string'
+          verify(bad, False)
+          bad = receipt()
+          bad[-1]['observed']['network']['unexpected_count'] = 1
+          verify(bad, False)
+          bad = receipt()
+          bad[-1]['observed']['network']['events'][0]['expected'] = 2
+          verify(bad, False)
+          bad = receipt()
+          bad[0]['observed']['network'] = copy.deepcopy(bad[-1]['observed']['network'])
+          verify(bad, False)
+          bad = copy.deepcopy(overflow)
+          bad[-1]['observed']['network']['events'].append(copy.deepcopy(bad[-1]['observed']['network']['events'][0]))
+          verify(bad, False)
+          print('PASS Python AST, Bash syntax, receipt schema (5 valid / 7 invalid)')
+          PY
       - name: Verify bounded cleanup failure semantics
         shell: bash
         run: bash harness/qa/web-acceptance/cleanup-test.sh
