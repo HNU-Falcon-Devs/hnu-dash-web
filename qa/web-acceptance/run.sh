@@ -14,8 +14,10 @@ test "$GITHUB_REPOSITORY" = HNU-Falcon-Devs/hnu-dash-web
 test "$GITHUB_EVENT_NAME:$GITHUB_REF" = workflow_dispatch:refs/heads/main
 # Refuse preexisting resources before installing the trap that owns teardown.
 port_free
-test ! -e "$fixture_path" && test ! -L "$fixture_path"
-test ! -e backend/supabase/.temp/project-ref && test ! -L backend/supabase/.temp/project-ref
+test ! -e "$fixture_path"
+test ! -L "$fixture_path"
+test ! -e backend/supabase/.temp/project-ref
+test ! -L backend/supabase/.temp/project-ref
 existing="$(docker ps -a --filter name=_hnu-dash-backend --format '{{.Names}}')"
 test -z "$existing"
 [[ "$QA_JOB_STARTED" =~ ^[0-9]{1,12}$ ]]
