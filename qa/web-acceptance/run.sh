@@ -120,7 +120,28 @@ student_rc=0
 receipt_rc=0
 if test -f "$QA_OUT/results.json"; then
   # Fixed schema and key allowlist; quarantine invalid output, never upload it.
-  jq -e 'type=="array" and length==22 and map(.scenario)==[range(1;23)|"S"+(if .<10 then "0" else "" end)+(tostring)] and all(.[]; (keys|sort)==["observed","result","scenario"] and (.result=="PASS" or .result=="FAIL" or .result=="NOT_RUN") and (.observed|type=="object") and all(.observed|to_entries[]; (.key|IN("accepted","artificial_clock","assessment_centavos","bounded_empty","clock_restored","compact_width","conflicts","deadline_denied","decisions","denials","denied","desktop_width","effective_centavos","empty","exact_replay","exception_kind","exceptions","excess_centavos","finalized","forwarded_posts","history_count","invalid_denied","keyboard","linked","locked","management","no_leak","optional_accepted","ordered","original_centavos","overflow","own_count","own_officer","posts","recorded_centavos","redirects","required","restored","retained_exact","revision","rows","settlement_denied","stale_dispatched","storage_cleared","substage","unchanged","unlocked")) and ((.value|type)=="boolean" or (.value|type)=="number")))' "$QA_OUT/results.json" >/dev/null || receipt_rc=$?
+  jq -e 'def bounded_int($lo;$hi): type=="number" and floor==. and . >= $lo and . <= $hi;
+    def network_event:
+      type=="object" and (keys|sort)==["abort_state","context","detail","endpoint","expected","kind","method","stage","substage"] and
+      (.kind|bounded_int(1;3)) and (.stage|bounded_int(1;23)) and (.substage|bounded_int(0;999999)) and
+      (.context|bounded_int(0;8)) and (.method|bounded_int(0;7)) and (.endpoint|bounded_int(0;12)) and
+      (.expected|bounded_int(0;2)) and (.abort_state|bounded_int(0;3)) and
+      (if .kind==2 then (.detail|bounded_int(500;600))
+       else .method==1 and (.detail|bounded_int(0;8)) and .expected==(if .kind==3 then 1 else 0 end) end);
+    def network_receipt:
+      type=="object" and (keys|sort)==["abort_state","events","observer_error","overflow","total","unexpected_count"] and
+      (.total|bounded_int(0;65535)) and (.unexpected_count|bounded_int(0;65535)) and
+      (.overflow|type=="boolean") and (.observer_error|type=="boolean") and (.abort_state|bounded_int(0;3)) and
+      (.events|type=="array" and length<=16 and all(.[];network_event)) and
+      .overflow==(.total>16) and .unexpected_count<=.total and
+      (.events|length)==([.total,16]|min) and
+      (if .observer_error then true else all(.events[]; .expected!=2) end) and
+      (if .overflow then .unexpected_count>=([.events[]|select(.kind!=3)]|length)
+       else .unexpected_count==([.events[]|select(.kind!=3)]|length) end);
+    type=="array" and length==22 and map(.scenario)==[range(1;23)|"S"+(if .<10 then "0" else "" end)+(tostring)] and all(.[]; (keys|sort)==["observed","result","scenario"] and (.result=="PASS" or .result=="FAIL" or .result=="NOT_RUN") and (.observed|type=="object") and all(.observed|del(.network)|to_entries[]; (.key|IN("accepted","artificial_clock","assessment_centavos","bounded_empty","clock_restored","compact_width","conflicts","deadline_denied","decisions","denials","denied","desktop_width","effective_centavos","empty","exact_replay","exception_kind","exceptions","excess_centavos","finalized","forwarded_posts","history_count","invalid_denied","keyboard","linked","locked","management","no_leak","optional_accepted","ordered","original_centavos","overflow","own_count","own_officer","posts","recorded_centavos","redirects","required","restored","retained_exact","revision","rows","settlement_denied","stale_dispatched","storage_cleared","substage","unchanged","unlocked")) and ((.value|type)=="boolean" or (.value|type)=="number")) and
+      (if .scenario=="S22" then (.observed.network|network_receipt) and
+        (if .result=="PASS" then (.observed.network|.unexpected_count==0 and (.overflow|not) and (.observer_error|not)) else true end)
+       else (.observed|has("network")|not) end))' "$QA_OUT/results.json" >/dev/null || receipt_rc=$?
   if test "$receipt_rc" = 0; then
     jq -c '.[]' "$QA_OUT/results.json"
   else
