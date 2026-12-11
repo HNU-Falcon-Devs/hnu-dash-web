@@ -257,7 +257,7 @@ student_schema='def bounded_int($lo;$hi): type=="number" and floor==. and . >= $
            ($pass|.[21].observed.network.correlation.requests[1].ambiguous=true),
            ($pass|.[21].observed.network.correlation.links[0].request=1|.[21].observed.network.correlation.links[0].s10_match=1),
            ($pass|.[21].observed.network.correlation.s10=0)][]; (try receipt catch false)|not)
-    else receipt end'
+    else type=="array" and length==1 and (.[0]|receipt) end'
 bounded "$py" "$qa/student.py" --correlation-self-test
 bounded jq -ne --argjson selftest true "$student_schema" >/dev/null
 echo "PASS student correlation receipt schema: 6 valid, 14 invalid"
@@ -266,7 +266,7 @@ bounded "$py" "$qa/student.py" > "$QA_PRIVATE/student.log" 2>&1 || student_rc=$?
 receipt_rc=0
 if test -f "$QA_OUT/results.json"; then
   # Fixed schema and key allowlist; quarantine invalid output, never upload it.
-  jq -e --argjson selftest false "$student_schema" "$QA_OUT/results.json" >/dev/null || receipt_rc=$?
+  jq -se --argjson selftest false "$student_schema" "$QA_OUT/results.json" >/dev/null 2>&1 || receipt_rc=$?
   if test "$receipt_rc" = 0; then
     jq -c '.[]' "$QA_OUT/results.json"
   else
