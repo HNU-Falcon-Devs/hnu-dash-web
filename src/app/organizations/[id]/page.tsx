@@ -143,6 +143,8 @@ export default async function OrganizationDetailsPage({
                               {membership.active ? "Active" : "Inactive"}
                             </Badge>
                           </div>
+                          {organization.active&&membership.user_id!==auth.actor&&!membershipError&&memberships.some(m=>m.user_id===auth.actor&&m.active&&m.role==="leader"&&isRevision(m.revision))&&
+                            <Link className="inline-block underline text-dash-secondary" href={`/organizations/${id}/reviews/grants/${membership.user_id}`}>Manage review delegation</Link>}
                           {authority && (authority.mode === "admin" || (membership.role === "staff" && membership.user_id !== auth.actor)) && (isRevision(membership.revision) ? <MembershipEditor key={authorityKey(id, authority) + ":" + membership.user_id} authority={authority} organizationId={id} userId={membership.user_id}
                             role={membership.role} active={membership.active} revision={membership.revision} /> : <p role="alert">Membership revision unavailable. Editing is disabled.</p>)}
                         </li>

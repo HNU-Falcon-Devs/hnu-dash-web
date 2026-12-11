@@ -44,6 +44,7 @@ export default async function EventsPage() {
             Choose an organization to view its events. Only organizations accessible to your account appear here.
           </p>
         </div>
+        <Link className="underline text-dash-secondary" href="/events/recovery">Recover a review or lock request</Link>
         <Card>
           <CardHeader><CardTitle>Your organizations</CardTitle></CardHeader>
           <CardContent>
