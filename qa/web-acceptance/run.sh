@@ -110,4 +110,28 @@ for probe in signed-out authenticated operational; do
   grep -E '^Chromium [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' "$QA_PRIVATE/$probe.log" >> "$out/tool-versions.txt"
   echo "PASS $probe ($count)" | tee -a "$out/stages.txt"
 done
+mark student-fixture
+(cd web && node .cloud-auth-qa.mjs student) > "$QA_PRIVATE/student-fixture.log" 2>&1
+mark student
+export QA_OUT="$out/student"
+mkdir -p "$QA_OUT"
+student_rc=0
+"$py" "$qa/student.py" > "$QA_PRIVATE/student.log" 2>&1 || student_rc=$?
+receipt_rc=0
+if test -f "$QA_OUT/results.json"; then
+  # Fixed schema and key allowlist; quarantine invalid output, never upload it.
+  jq -e 'type=="array" and length==22 and map(.scenario)==[range(1;23)|"S"+(if .<10 then "0" else "" end)+(tostring)] and all(.[]; (keys|sort)==["observed","result","scenario"] and (.result=="PASS" or .result=="FAIL" or .result=="NOT_RUN") and (.observed|type=="object") and all(.observed|to_entries[]; (.key|IN("accepted","artificial_clock","assessment_centavos","bounded_empty","clock_restored","compact_width","conflicts","deadline_denied","decisions","denials","denied","desktop_width","effective_centavos","empty","exact_replay","exception_kind","exceptions","excess_centavos","finalized","forwarded_posts","history_count","invalid_denied","keyboard","linked","locked","management","no_leak","optional_accepted","ordered","original_centavos","overflow","own_count","own_officer","posts","recorded_centavos","redirects","required","restored","retained_exact","revision","rows","settlement_denied","stale_dispatched","storage_cleared","substage","unchanged","unlocked")) and ((.value|type)=="boolean" or (.value|type)=="number")))' "$QA_OUT/results.json" >/dev/null || receipt_rc=$?
+  if test "$receipt_rc" = 0; then
+    jq -c '.[]' "$QA_OUT/results.json"
+  else
+    mv "$QA_OUT/results.json" "$QA_PRIVATE/student-invalid-results.json"
+  fi
+else
+  receipt_rc=1
+fi
+if test "$student_rc" != 0; then exit "$student_rc"; fi
+test "$receipt_rc" = 0
+jq -e 'length==22 and all(.[]; .result=="PASS")' "$QA_OUT/results.json" >/dev/null
+grep -E '^Chromium [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' "$QA_PRIVATE/student.log" >> "$out/tool-versions.txt"
+echo "PASS student (22)" | tee -a "$out/stages.txt"
 stage=complete
