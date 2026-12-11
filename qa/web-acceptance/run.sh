@@ -230,7 +230,8 @@ fi
 # Only fixed numeric bounded counters and version, not raw stdout.
 counter="$(grep -E '^Review counters [0-9]{1,3} [0-9]{1,3} [0-9]{1,3} [0-9]{1,3} [0-9]{1,2}$' "$QA_PRIVATE/review.log" || true)"
 if [[ "$counter" =~ ^Review\ counters\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]] &&
-   (( BASH_REMATCH[1]<=24 && BASH_REMATCH[2]<=BASH_REMATCH[1] && BASH_REMATCH[3]<=180 && BASH_REMATCH[4]<=220 && BASH_REMATCH[5]<=10 )); then
+   (( BASH_REMATCH[1]<=26 && BASH_REMATCH[2]<=24 && BASH_REMATCH[2]<=BASH_REMATCH[1] && BASH_REMATCH[3]<=180 && BASH_REMATCH[4]<=220 && BASH_REMATCH[5]<=10 )) &&
+   (( review_rc!=0 || (BASH_REMATCH[1]==26 && BASH_REMATCH[2]==23) )); then
   echo "$counter" | tee -a "$out/stages.txt"
 else
   receipt_rc=1

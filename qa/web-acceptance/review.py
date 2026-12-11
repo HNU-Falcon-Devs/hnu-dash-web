@@ -580,7 +580,7 @@ def prepare(p,kind,why,operation=None,outcome=None,evidence=False,retry=False):
 
 def click_attempt(button):
     global action_attempts
-    assert action_attempts<24 and action_posts<24
+    assert action_attempts<26 and action_posts<24
     action_attempts+=1
     button.click()
 
@@ -1132,7 +1132,9 @@ def main_matrix(browser):
     assert layouts=={(c,k) for c in (False,True) for k in ('list','case','grant','lock','recovery')}
     close(dctx); close(hctx)
     assert not contexts and not errors and network_valid(network,complete=True)
-    assert action_attempts<=24 and action_posts<=action_attempts and rpc_count<=180 and sql_count<=220
+    assert action_attempts<=26 and action_posts<=24 and action_posts<=action_attempts and rpc_count<=180 and sql_count<=220
+    # Successful matrix: 23 action POSTs plus three local negative clicks (R11, R16, R17).
+    assert (action_attempts,action_posts)==(26,23)
     check(18,desktop_width=1280,compact_width=390,keyboard=True,overflow=False,exceptions=0,unchanged=True,clock_restored=True,guards_restored=True)
 
 def runtime():
