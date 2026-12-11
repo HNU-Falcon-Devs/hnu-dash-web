@@ -108,7 +108,22 @@ def validate(rows):
 def empty_network():
     return dict(abort_state=0,events=[],observer_error=False,overflow=False,total=0,unexpected_count=0)
 
+def exception_kind(exc,playwright_timeout=TimeoutError):
+    if isinstance(exc,AssertionError): return 1
+    if isinstance(exc,(TimeoutError,playwright_timeout)): return 2
+    if isinstance(exc,RuntimeError): return 3
+    return 4
+
+def classifier_self_test(playwright_timeout):
+    assert exception_kind(AssertionError(),playwright_timeout)==1
+    assert exception_kind(TimeoutError(),playwright_timeout)==2
+    assert exception_kind(playwright_timeout('synthetic timeout'),playwright_timeout)==2
+    assert exception_kind(RuntimeError(),playwright_timeout)==3
+    assert exception_kind(ValueError(),playwright_timeout)==4
+
 def self_test():
+    class SyntheticPlaywrightTimeout(Exception): pass
+    classifier_self_test(SyntheticPlaywrightTimeout)
     def good():
         rows=[dict(scenario=n,result='PASS',observed=dict(EXPECTED[i])) for i,n in enumerate(NAMES)]
         events=[dict(kind=3,stage=k,substage=k*1000+10,context=v[0],method=1,endpoint=v[1],detail=2,expected=1,abort_state=2) for k,v in LOSS_STAGES.items()]
@@ -137,6 +152,11 @@ def self_test():
     for mutate in mutations:
         rows=good(); mutate(rows); assert not validate(rows)
     print('PASS review receipt schema: 2 valid, 12 invalid')
+    # Retain acceptance of the historical R02 receipt and finer numeric failures.
+    for sub,kind in ((2004,4),(2005,1),(2006,2),(2012,4),(2999,3)):
+        partial[1]['observed']=dict(substage=sub,exception_kind=kind)
+        assert validate(partial)
+    print('PASS review classifier and historical/finer numeric receipts')
 
 def boundary():
     assert os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
@@ -150,6 +170,7 @@ def boottime():
 def step(n):
     global substage
     assert integer(n,0,999)
+    assert substage==0 or stage*1000+n>substage
     substage=stage*1000+n
     assert boottime()<deadline-35, 'review budget'
     assert not errors and network['unexpected_count']==0 and not network['overflow'] and not network['observer_error']
@@ -548,6 +569,7 @@ def link(p,url):
     a.click(); expect(p).to_have_url(url)
 def form(p,retry=False):
     f=p.get_by_role('form',name='Recover original request' if retry else 'Confirm review operation',exact=True)
+    expect(f).to_have_count(1)
     expect(f).to_be_visible()
     return f
 
@@ -566,20 +588,46 @@ def layout(p,compact,kind):
         target.focus(); assert target.evaluate("(e)=>document.activeElement===e")
     layouts.add((compact,kind))
 
+def combobox(f,name):
+    control=f.get_by_role('combobox',name=name,exact=True)
+    expect(control).to_have_count(1)
+    return control
+
 def prepare(p,kind,why,operation=None,outcome=None,evidence=False,retry=False):
+    # Reserve seven monotonically increasing offsets per preparation.
+    # Skipped controls retain their offset; all reached boundaries use step().
+    start=substage%1000
+    step(start+1)  # Form availability (including hydration).
     f=form(p,retry)
     if not retry:
-        if operation is not None: f.get_by_label('Operation',exact=True).select_option(label=operation)
+        if operation is not None:
+            step(start+2)
+            control=combobox(f,'Operation')
+            control.select_option(label=operation)
+            expect(control.locator('option:checked')).to_have_text(operation)
         if kind=='decision':
-            f.get_by_label('Outcome',exact=True).select_option(value=outcome)
-            f.get_by_label('Physical evidence examined',exact=True).select_option(value='yes' if evidence else 'no')
+            step(start+3)
+            control=combobox(f,'Outcome')
+            control.select_option(value=outcome)
+            expect(control).to_have_value(outcome)
+            step(start+4)
+            control=combobox(f,'Physical evidence examined')
+            value='yes' if evidence else 'no'
+            control.select_option(value=value)
+            expect(control).to_have_value(value)
     if kind!='grant':
+        step(start+5)
         f.get_by_label('Exact original reason' if retry else 'Reason',exact=True).fill(why)
+    step(start+6)
     f.get_by_role('checkbox').check()
-    return f.get_by_role('button',name='Recover exact request' if retry else 'Submit confirmed operation',exact=True)
+    step(start+7)
+    button=f.get_by_role('button',name='Recover exact request' if retry else 'Submit confirmed operation',exact=True)
+    expect(button).to_have_count(1)
+    return button
 
 def click_attempt(button):
     global action_attempts
+    step(substage%1000+1)  # Counted click boundary, including the existing caps.
     assert action_attempts<26 and action_posts<24
     action_attempts+=1
     button.click()
@@ -587,7 +635,7 @@ def click_attempt(button):
 def act(p,k,kind,why='',operation=None,outcome=None,evidence=False,retry=False,lose=False,rejected=False,original=None,expected=None):
     """A real browser click; observe exact intent before forwarding. No replay here
     unless explicitly requested by a scenario. A withheld response is real and complete."""
-    step(substage%1000+1)
+    step(substage%1000+1)  # Authoritative history snapshot.
     before=histories(); start=action_posts; seen=[]; saved_before=[]; callback_errors=[]
     url=p.url
     assert not (lose and (retry or rejected))
@@ -618,6 +666,7 @@ def act(p,k,kind,why='',operation=None,outcome=None,evidence=False,retry=False,l
             network['abort_state']=3
             try: route.abort()
             except Exception: pass
+    step(substage%1000+1)  # Interception registration.
     p.route('**/*',intercept)
     try:
         click_attempt(button)
@@ -774,7 +823,8 @@ def main_matrix(browser):
     g1,grow=grant_ui(h,R,'D',True,1)
     go(h,grant_url(R,'D')); main_text(h,'Grant state: Recorded active and effective')
     # Same-state request is not admitted by UI or RPC; no new append.
-    expect(h.get_by_label('Operation',exact=True).locator('option')).to_have_count(1)
+    step(substage%1000+1)
+    expect(combobox(form(h),'Operation').locator('option')).to_have_count(1)
     before=histories()
     rpc('H','set_dispute_review_grant_v1',dict(grant_args(g1),p_expected_revision='1',p_request_id=uid()),'55000','Review grant unchanged')
     unchanged(before)
@@ -1141,7 +1191,7 @@ def runtime():
     global app,api,private,actors,ids,orgs,P,http,deadline,stage,substage,report,network,expected_loss,errors,contexts
     global contexts_created,action_attempts,action_posts,rpc_count,sql_count,aging,restoring,restore_started,restored,events,checkpoint_count,layouts,expected_rows,baseline,expect
     boundary()
-    from playwright.sync_api import sync_playwright, expect
+    from playwright.sync_api import sync_playwright, expect, TimeoutError as PlaywrightTimeoutError
     app='http://127.0.0.1:3100'; api=os.environ['NEXT_PUBLIC_SUPABASE_URL']
     private=pathlib.Path(os.environ['QA_PRIVATE'])
     fixture=json.loads((private/'review-sessions.json').read_text())
@@ -1161,6 +1211,7 @@ def runtime():
         raise RuntimeError('review budget interrupted')
     signal.signal(signal.SIGTERM,interrupted); signal.signal(signal.SIGINT,interrupted)
     try:
+        classifier_self_test(PlaywrightTimeoutError)
         baseline=histories()
         with sync_playwright() as p:
             browser=p.chromium.launch()
@@ -1173,7 +1224,7 @@ def runtime():
     except BaseException as exc:
         failure=True
         idx=min(stage,18)-1
-        kind=1 if isinstance(exc,AssertionError) else 2 if isinstance(exc,TimeoutError) else 3 if isinstance(exc,RuntimeError) else 4
+        kind=exception_kind(exc,PlaywrightTimeoutError)
         report[idx]=dict(scenario=NAMES[idx],result='FAIL',observed=dict(substage=substage,exception_kind=kind))
         # Private stdout/stderr only; no raw exception in public receipts.
     finally:
