@@ -1,7 +1,7 @@
 import Link from "next/link";
 import {notFound} from "next/navigation";
 import {AppShell} from "@/components/layout/app-shell";
-import {uuid} from "@/features/offline-v2/contract";
+import {isUuid as uuid} from "@/app/organizations/[id]/validation";
 import {reviewAccess,sameActor} from "@/features/attendance-review/server";
 import {RecoveryLink} from "@/features/attendance-review/views";
 export const dynamic="force-dynamic";
