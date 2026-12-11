@@ -83,7 +83,7 @@ describe("privacy-first exact intent recovery",()=>{
     expect(sessionStorage.getItem(key)).toBeNull();
   });
   it("different account cannot recover original and stale mount does not erase changed intent",async()=>{
-    const s=await retained();let x=render(<RecoveryForm actor={foreign} student={reviewer} recoveryOnly/>);
+    const s=await retained();const x=render(<RecoveryForm actor={foreign} student={reviewer} recoveryOnly/>);
     expect(screen.getByText(/No retained request/)).toBeInTheDocument();expect(screen.queryByRole("form")).not.toBeInTheDocument();x.unmount();
     let finish!:(r:Outcome)=>void;
     vi.mocked(sendReview).mockImplementationOnce(async()=>new Promise(resolve=>{finish=resolve;}));show(true);recover(reason);

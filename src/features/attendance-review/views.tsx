@@ -80,7 +80,7 @@ export function GrantPanel({context,org,user,member,grant}:{context:Context;org:
     <p>Grant state: {grant.recorded_active===null?"No grant history":!grant.recorded_active?"Recorded revoked":grant.active?"Recorded active and effective":"Recorded active but ineffective"}</p>
     <p>Current Head revision {grant.head_revision} · Member revision {grant.membership_revision} · Grant revision {grant.revision}</p>
     {grant.recorded_membership_revision&&<p>Recorded membership revision: {grant.recorded_membership_revision}</p>}
-    <p className="text-sm">Only the owning verified Head manages grants. Delegation does not assign capture Staff or confer onward delegation, settlement or lock authority. The Backend verifies the target's live linked identity.</p>
+    <p className="text-sm">Only the owning verified Head manages grants. Delegation does not assign capture Staff or confer onward delegation, settlement or lock authority. The Backend verifies the target&apos;s live linked identity.</p>
     <RecoveryForm key={[context.session.actor,org,user,grant.head_revision,grant.membership_revision,grant.revision,grant.active,grant.recorded_active,member.role,member.active].join(":")} actor={context.session.actor} student={context.identity.student?.student_id??null} choices={choices}/>
   </CardContent></Card>;
 }
