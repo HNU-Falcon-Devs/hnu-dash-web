@@ -6,7 +6,7 @@ on:
       web_sha:
         description: Approved Web commit (full SHA)
         required: true
-        default: 'd47e4bedafeb189c376e566e29c188eea4b7e180'
+        default: '50447bb68c168c5c0fda30d03b732010d53e2fea'
         type: string
       backend_sha:
         description: Approved Backend commit (full SHA)
@@ -40,7 +40,7 @@ jobs:
             *) echo "BLOCKED: unapproved workflow ref"; exit 1 ;;
           esac
           [[ "$WEB_SHA" =~ ^[0-9a-f]{40}$ && "$BACKEND_SHA" =~ ^[0-9a-f]{40}$ ]]
-          test "$WEB_SHA" = 'd47e4bedafeb189c376e566e29c188eea4b7e180'
+          test "$WEB_SHA" = '50447bb68c168c5c0fda30d03b732010d53e2fea'
           test "$BACKEND_SHA" = '8f0d6a59ba8f69ed8e3155f34238dc4ff12580cd'
           [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$WORKFLOW_SHA" = "$GITHUB_SHA"
@@ -70,7 +70,7 @@ jobs:
           test "$(git -C harness rev-parse HEAD)" = "$WORKFLOW_SHA"
           test "$(git -C web rev-parse HEAD)" = "$WEB_SHA"
           test "$(git -C backend rev-parse HEAD)" = "$BACKEND_SHA"
-          test "$(git -C web rev-parse HEAD^{tree})" = 4e8a49e6ce390aaa0d367c211e503896648c3cb4
+          test "$(git -C web rev-parse HEAD^{tree})" = c3d3a72c78cd93ee0eb00cae02b7786f31d36f5c
           test "$(git -C backend rev-parse HEAD^{tree})" = f3d90e2a8a0b4a98c131df6fe0d387b5977b579f
           mkdir -p "$RUNNER_TEMP/dash-acceptance"
           {
@@ -106,5 +106,6 @@ jobs:
             ${{ runner.temp }}/dash-acceptance/signed-out/compact-dark.png
             ${{ runner.temp }}/dash-acceptance/authenticated/results.json
             ${{ runner.temp }}/dash-acceptance/operational/results.json
+            ${{ runner.temp }}/dash-acceptance/student/results.json
           retention-days: 7
           if-no-files-found: error
