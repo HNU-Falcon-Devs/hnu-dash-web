@@ -226,14 +226,14 @@ if test -f "$QA_PRIVATE/review-results.json" &&
   receipt_rc=0
 fi
 # Only fixed numeric bounded counters and version, not raw stdout.
-counter="$(grep -E '^Review counters [0-9]{1,3} [0-9]{1,3} [0-9]{1,3} [0-9]{1,3} [0-9]{1,2} "$QA_PRIVATE/review.log" || true)"
+counter="$(grep -E '^Review counters [0-9]{1,3} [0-9]{1,3} [0-9]{1,3} [0-9]{1,3} [0-9]{1,2}$' "$QA_PRIVATE/review.log" || true)"
 if [[ "$counter" =~ ^Review\ counters\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]] &&
    (( BASH_REMATCH[1]<=24 && BASH_REMATCH[2]<=BASH_REMATCH[1] && BASH_REMATCH[3]<=180 && BASH_REMATCH[4]<=220 && BASH_REMATCH[5]<=10 )); then
   echo "$counter" | tee -a "$out/stages.txt"
 else
   receipt_rc=1
 fi
-grep -E '^Chromium [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ "$QA_PRIVATE/review.log" >> "$out/tool-versions.txt" || true
+grep -E '^Chromium [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' "$QA_PRIVATE/review.log" >> "$out/tool-versions.txt" || true
 if test "$review_rc" != 0; then exit "$review_rc"; fi
 test "$receipt_rc" = 0
 jq -e 'length==18 and all(.[]; .result=="PASS")' "$out/review/results.json" >/dev/null
