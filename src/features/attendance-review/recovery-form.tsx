@@ -8,6 +8,10 @@ import {sendReview,type Outcome} from "./actions";
 const changed="dash:review-intent-changed",hydrating="!hydrating",unavailable="!unavailable";
 // Shared across mounts in this document; not a cross-tab lock.
 const inFlight=new Set<string>();
+// One exact observed unresolved entry per actor, for this document only.
+// A missing/replaced entry is not a disposition. No additional durable storage.
+const observed=new Map<string,string>();
+const changedIntent="!changed-intent";
 function subscribe(fn:()=>void){
   window.addEventListener(changed,fn);window.addEventListener("storage",fn);
   return ()=>{window.removeEventListener(changed,fn);window.removeEventListener("storage",fn);};
@@ -15,11 +19,23 @@ function subscribe(fn:()=>void){
 function read(key:string){
   try{return window.sessionStorage.getItem(key);}catch{return unavailable;}
 }
+function trackedRead(key:string){
+  const raw=read(key),known=observed.get(key);
+  if(known!==undefined)return raw===known?raw:changedIntent;
+  const saved=decode(raw);
+  if(raw!==null&&saved&&keyFor(saved.intent.actor)===key)observed.set(key,raw);
+  return raw;
+}
 function write(key:string,expected:string|null,value:string|null){
-  if(read(key)!==expected)throw Error("Intent changed");
+  if(trackedRead(key)!==expected)throw Error("Intent changed");
   if(value===null)window.sessionStorage.removeItem(key);
   else window.sessionStorage.setItem(key,value);
   if(read(key)!==value)throw Error("Intent not confirmed");
+  // Only a matched, verified disposition calls the clear path. Publish the
+  // memory transition before notifying other mounted forms of the new slot.
+  if(value===null){
+    if(observed.get(key)===expected)observed.delete(key);
+  }else observed.set(key,value);
   window.dispatchEvent(new Event(changed));
 }
 function decode(raw:string|null):Saved|null{
@@ -32,7 +48,7 @@ function label(i:Intent){
 }
 export function RecoveryForm({actor,student,choices=[],recoveryOnly=false}:{actor:string;student:string|null;choices?:Choice[];recoveryOnly?:boolean}){
   const key=keyFor(actor);
-  const raw=useSyncExternalStore(subscribe,()=>read(key),()=>hydrating);
+  const raw=useSyncExternalStore(subscribe,()=>trackedRead(key),()=>hydrating);
   const saved=decode(raw),ready=raw!==hydrating;
   const matched=saved?.intent.actor===actor&&(saved.intent.kind!=="decision"||saved.intent.student===student);
   const invalid=ready&&raw!==null&&(!saved||!matched);
@@ -50,7 +66,7 @@ export function RecoveryForm({actor,student,choices=[],recoveryOnly=false}:{acto
     if(!mounted.current||pending||done||inFlight.has(key)||!confirmed||!ready||invalid)return;
     inFlight.add(key);setPending(true);setFeedback(null);
     let original:Saved|null=null,stored:string|null=null;
-    const current=read(key);
+    const current=trackedRead(key);
     const retry=current!==null;
     try{
       if(current!==raw)throw Error("Intent changed");
@@ -72,13 +88,13 @@ export function RecoveryForm({actor,student,choices=[],recoveryOnly=false}:{acto
         }
         original={intent:i,digest:await digest(i,reason)};
         stored=JSON.stringify(original);
-        if(!mounted.current||read(key)!==null)throw Error("Intent changed");
+        if(!mounted.current||trackedRead(key)!==null)throw Error("Intent changed");
         write(key,null,stored);setInitiated(i.request);
       }
-      if(!mounted.current||!original||read(key)!==stored)throw Error("Intent changed");
+      if(!mounted.current||!original||trackedRead(key)!==stored)throw Error("Intent changed");
       const result:Outcome=await sendReview(original,reason,retry);
       if(!mounted.current)return;
-      if(read(key)!==stored){
+      if(trackedRead(key)!==stored){
         setFeedback({ok:false,text:"Stored intent changed. Do not send a replacement; seek authorized reconciliation."});setDone(true);return;
       }
       if(result.status==="confirmed"){
@@ -103,7 +119,8 @@ export function RecoveryForm({actor,student,choices=[],recoveryOnly=false}:{acto
   const hasForm=ready&&!invalid&&!done&&(recover||raw===null&&!recoveryOnly&&!!chosen);
   const kind=activeIntent?.kind??chosen?.draft.kind;
   return <section aria-label="Request recovery" className="space-y-3 rounded-lg border border-dash-control p-4">
-    {invalid&&<p role="alert">Original intent is unavailable, corrupted or belongs to a different linked identity. No new request will be sent. Seek authorized reconciliation.</p>}
+    {raw===changedIntent?<p role="alert">Stored intent changed or disappeared without a verified disposition. No new request will be sent. Seek authorized reconciliation.</p>:
+      invalid&&<p role="alert">Original intent is unavailable, corrupted or belongs to a different linked identity. No new request will be sent. Seek authorized reconciliation.</p>}
     {ready&&!invalid&&activeIntent&&!recover&&<p role="status">An unresolved request exists in this tab. <Link className="underline" href="/events/recovery">Recover the exact original request</Link>. No replacement is permitted.</p>}
     {ready&&raw===null&&recoveryOnly&&!done&&<p>No retained request is available in this tab. This does not prove that no earlier request committed. If an outcome was lost, seek authorized reconciliation before acting again.</p>}
     {original&&<div className="text-sm space-y-1">
@@ -134,7 +151,7 @@ export function RecoveryForm({actor,student,choices=[],recoveryOnly=false}:{acto
         <Button type="submit" variant={kind==="lock"?"danger":"primary"} isLoading={pending}>{recover?"Recover exact request":"Submit confirmed operation"}</Button>
       </fieldset>
     </form>}
-    {feedback&&<p ref={message} tabIndex={-1} role={feedback.ok?"status":"alert"}>{feedback.text}</p>}
+    {feedback&&raw!==changedIntent&&<p ref={message} tabIndex={-1} role={feedback.ok?"status":"alert"}>{feedback.text}</p>}
     {done&&<Button type="button" variant="outline" onClick={()=>window.location.reload()}>Reload authoritative state</Button>}
     {ready&&raw!==null&&<p className="text-sm text-dash-muted">If exact recovery is unavailable, stop and contact an authorized organization Head or platform administrator through the approved support process. A current list or lock status cannot establish the original outcome. Do not open a replacement request.</p>}
   </section>;
