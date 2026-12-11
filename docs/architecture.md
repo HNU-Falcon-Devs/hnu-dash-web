@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This repository owns only the HNU DASH Next.js frontend. The frontend implements synthetic development workflows for Google OAuth, organization and membership management, events and checkpoints, roster import and freezing, Staff assignment, activation, organizer coverage, prototype finalization and offline reconciliation. W-I2.1 consumes A4.1 publication-grace configuration for enrolled A2 events. Student self-view and further publication/settlement workflows remain deferred.
+This repository owns only the HNU DASH Next.js frontend. The frontend implements synthetic development workflows for Google OAuth, organization and membership management, events and checkpoints, roster import and freezing, Staff assignment, activation, organizer coverage, prototype finalization and offline reconciliation. W-I2.1 consumes A4.1 publication-grace configuration for enrolled A2 events. W-I2.2 adds caller-scoped student self-view and dispute submission, including original/effective results, administrative lock and external settlement reads. Officer adjudication, lock/clearance/settlement mutations and reporting remain deferred.
 
 ## Boundaries
 
@@ -54,3 +54,12 @@ Consumes the pinned [Backend A2 contract](https://github.com/HNU-Falcon-Devs/hnu
 ## W-I2.1 operational integration (synthetic only)
 
 Consumes the [pinned A4.1 contract](https://github.com/HNU-Falcon-Devs/hnu-dash-backend/blob/8f0d6a59ba8f69ed8e3155f34238dc4ff12580cd/docs/integration/attendance-publication-a4-1.md). Grace configuration is available only through scoped Backend reads and explicit revision-bound changes to editable, unfrozen A2 drafts. Preview and freeze require the reviewed grace and Backend preview token; no default is inferred from unavailable configuration. Finalization is not evidence of student publication or administrative lock, and original assessment is not settlement. The Events picker retains RLS-visible organizations and displays verified account affiliations without granting authority. Operations header and preparation accounting consume the registered organizer's validated refreshed evidence, matching exact event and preparation scope; unavailable or off-page evidence remains unknown. No local QA changes or institutional activation are implied.
+
+
+## W-I2.2 student portal (synthetic only)
+
+`/attendance` and `/attendance/[eventId]` use the existing verified account identity and Backend's A4.2 own effective projections (original A4.1 result preserved). List uses bounded stable offset pagination, detail reads administrative status and own A4.4 settlement only when locked; settlement history uses bounded exclusive revision cursors. Separate calls are not an atomic snapshot. No direct student/event table selector, aggregate, provisional result, payment processing or officer action. A4.3 clearance changes are reflected in effective slot disposition/revision. The Backend remains the sole authority for scope, admission and deadlines.
+
+The explicit dispute form retains one exact request UUID and raw reason in same-tab sessionStorage scoped to actor, linked student, event and checkpoint. Do not include sensitive document/evidence content. It persists before dispatch; unknown results retain the original payload, never auto-retry or substitute a new UUID. Initial definitive rejection permits a new explicit intent only after reload; later rejection cannot establish the earlier outcome. Current identity and own projection are checked before and after mutation; confirmed receipt is matched with current own dispute history, not an optimistic verdict. Same-tab recovery is not durable across browser/tab storage loss or concurrent tabs; Backend slot uniqueness remains authoritative. No appeal endpoint.
+
+Contracts pinned at Backend 8f0d6a59ba8f69ed8e3155f34238dc4ff12580cd: A4.1 publication, A4.2 disputes, A4.3 lock/clearance, A4.4 settlement integration docs and SQL. Registered browser QA guard retains its historical tuple; new W-I2.2 browser acceptance requires separately authorized synthetic fixture and tuple adaptation. No institutional release, A2-only creation cutover, provider, privacy or operational gate is waived.

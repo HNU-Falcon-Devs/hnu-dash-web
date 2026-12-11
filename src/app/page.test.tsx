@@ -33,7 +33,8 @@ describe("protected home page", () => {
     expect(events.compareDocumentPosition(organizations) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(events).toHaveClass("bg-dash-primary");
     expect(organizations).not.toHaveClass("bg-dash-primary");
-    expect(screen.queryByRole("link", { name: "Attendance" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "My attendance" })).toHaveAttribute("href", "/attendance");
+    expect(screen.getByRole("link", { name: "View my published attendance" })).toHaveAttribute("href", "/attendance");
     expect(screen.getByRole("link", { name: "Open organizations" })).toHaveAttribute("href", "/organizations");
     expect(screen.getByRole("link", { name: "Open events" })).toHaveAttribute("href", "/events");
   });

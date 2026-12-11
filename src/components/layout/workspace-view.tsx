@@ -7,7 +7,7 @@ export function WorkspaceView({ identity }: { identity?: AccountIdentity | null 
     <div id="dashboard" className="mx-auto max-w-[55rem] space-y-6 lg:py-6">
       <div>
         <h2 className="text-[1.75rem] font-bold leading-tight tracking-tight text-foreground sm:text-[2rem]">Attendance workspace</h2>
-        <p className="mt-2 text-sm leading-6 text-dash-muted sm:text-base">Work within your organization&apos;s permitted scope.</p>
+        <p className="mt-2 text-sm leading-6 text-dash-muted sm:text-base">View your own attendance or work within your organization&apos;s permitted scope.</p>
       </div>
       <p className="flex items-start gap-3 rounded-lg bg-dash-warning-bg p-4 text-sm leading-5 text-dash-warning-fg">
         <svg className="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z M12 9v5 M12 17h.01" /></svg>
@@ -24,6 +24,7 @@ export function WorkspaceView({ identity }: { identity?: AccountIdentity | null 
                 <div className="space-y-1 break-words">
                   <p className="font-medium">{identity.student.full_name}</p>
                   <p className="text-sm text-dash-muted">Student ID: {identity.student.student_id} · {identity.student.program_code} · Year {identity.student.year_level}</p>
+                  <Link className="dash-focus inline-flex min-h-10 items-center text-sm font-semibold text-dash-secondary underline" href="/attendance">View my published attendance</Link>
                 </div>
               ) : (
                 <div>

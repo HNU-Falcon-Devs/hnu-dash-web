@@ -7,7 +7,7 @@ import { WorkspaceView } from './workspace-view';
 import type { AccountIdentity } from '@/lib/account-identity';
 import { useWorkspaceAppearance } from '@/context/theme-context';
 
-export function AppShell({ userEmail, identity, activePath = "/", children }: { userEmail?: string; identity?: AccountIdentity | null; activePath?: "/" | "/organizations" | "/events" | "/settings"; children?: React.ReactNode } = {}) {
+export function AppShell({ userEmail, identity, activePath = "/", children }: { userEmail?: string; identity?: AccountIdentity | null; activePath?: "/" | "/organizations" | "/events" | "/attendance" | "/settings"; children?: React.ReactNode } = {}) {
   useWorkspaceAppearance(userEmail !== undefined);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
   const drawerRef = React.useRef<HTMLDivElement>(null);

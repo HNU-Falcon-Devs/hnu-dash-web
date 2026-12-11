@@ -8,7 +8,7 @@ describe('mobile navigation drawer', () => {
     render(<Providers><AppShell activePath="/events" /></Providers>);
     const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
     expect(within(nav).getAllByRole('link').map(link => [link.textContent, link.getAttribute('href')])).toEqual([
-      ['Home', '/'], ['Events', '/events'], ['Organizations', '/organizations'],
+      ['Home', '/'], ['Events', '/events'], ['My attendance', '/attendance'], ['Organizations', '/organizations'],
     ]);
     expect(within(nav).getByRole('link', { name: 'Events' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: 'Skip to main content' })).toHaveAttribute('href', '#main-content');
