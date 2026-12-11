@@ -231,7 +231,16 @@ student_schema='def bounded_int($lo;$hi): type=="number" and floor==. and . >= $
           requests:[{ordinal:1,stage:10,substage:1014,action:true,resource:1,navigation:false,dispatch_nav:0,status:200,response_nav:0,terminal:2,terminal_nav:1,ambiguous:false}]}}};
     if $selftest then
       sample as $s |
-      all([$s,($s|.[21].observed.network.correlation.requests[0].status=0),
+      ($s|.[21].result="PASS"|.[21].observed.network |=
+        (.events=[{kind:3,stage:12,substage:120150,context:2,method:1,endpoint:1,detail:2,expected:1,abort_state:2}]|
+         .unexpected_count=0|.abort_state=2|
+         .correlation.requests[0].terminal=1|
+         .correlation.requests += [(.correlation.requests[0]|.ordinal=2|.stage=12|.substage=12014|.status=0|.terminal=2)]|
+         .correlation.links=[{request:2,s10_match:2}])) as $pass |
+      ($s|.[21].result="NOT_RUN"|.[9].result="NOT_RUN"|.[21].observed.network |=
+        (.total=0|.unexpected_count=0|.events=[]|
+         .correlation={error:false,overflow:false,navigation_count:0,s10:0,links:[],requests:[]})) as $early |
+      all([$s,$pass,$early,($s|.[21].observed.network.correlation.requests[0].status=0),
            ($s|.[21].observed.network.correlation|= (.error=true|.s10=0|.links[0]={request:0,s10_match:0})),
            ($s|.[21].observed.network.events[0].context=1|.[21].observed.network.correlation.links[0]={request:0,s10_match:0})][]; receipt) and
       all([($s|del(.[21].observed.network.correlation)),
@@ -243,11 +252,15 @@ student_schema='def bounded_int($lo;$hi): type=="number" and floor==. and . >= $
            ($s|.[21].observed.network.correlation.links[0].s10_match=2),
            ($s|.[21].observed.network.correlation.links[0].request=0|.[21].observed.network.correlation.links[0].s10_match=0),
            ($s|.[21].observed.network.correlation.overflow=true),
-           ($s|.[21].result="PASS")][]; (try receipt catch false)|not)
+           ($s|.[21].result="PASS"),
+           ($pass|.[21].observed.network.correlation.error=true),
+           ($pass|.[21].observed.network.correlation.requests[1].ambiguous=true),
+           ($pass|.[21].observed.network.correlation.links[0].request=1|.[21].observed.network.correlation.links[0].s10_match=1),
+           ($pass|.[21].observed.network.correlation.s10=0)][]; (try receipt catch false)|not)
     else receipt end'
 bounded "$py" "$qa/student.py" --correlation-self-test
 bounded jq -ne --argjson selftest true "$student_schema" >/dev/null
-echo "PASS student correlation receipt schema: 4 valid, 10 invalid"
+echo "PASS student correlation receipt schema: 6 valid, 14 invalid"
 student_rc=0
 bounded "$py" "$qa/student.py" > "$QA_PRIVATE/student.log" 2>&1 || student_rc=$?
 receipt_rc=0
