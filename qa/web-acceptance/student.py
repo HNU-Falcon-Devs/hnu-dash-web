@@ -8,6 +8,7 @@ import signal
 from datetime import datetime, timedelta
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 from playwright.sync_api import sync_playwright, expect
 
@@ -367,6 +368,56 @@ failure=False
 restoration_ok=None
 b_event=None
 contexts=[]
+unexpected=[]
+# Fixed, bounded observational data only. Never retain raw network properties.
+network={'total':0,'unexpected_count':0,'overflow':False,'observer_error':False,
+         'abort_state':0,'events':[]}
+
+def endpoint_code(url):
+    parsed=urlsplit(url)
+    origin=(parsed.scheme,parsed.netloc)
+    path=parsed.path
+    if origin==('http','127.0.0.1:3100'):
+        return {
+            '/attendance/'+fresh:1,'/attendance/'+b_event:2,
+            '/attendance/'+draft:3,'/attendance':4,'/':5,'/login':6,
+            '/settings':7
+        }.get(path,12 if path.startswith('/_next/') else 8)
+    if origin in (('http','127.0.0.1:54321'),('http','localhost:54321')):
+        if path.startswith('/auth/v1/'): return 9
+        if path.startswith('/rest/v1/'): return 10
+        return 11
+    return 0
+
+def observe_network(kind,context_code,req=None,response=None,expected=0,status=0):
+    # No added browser action, wait, network I/O or raw evidence export.
+    # The original predicate has already been evaluated by the caller.
+    network['total']=min(network['total']+1,65535)
+    if network['total']>16:
+        network['overflow']=True
+        return
+    # Retain the known observation even if optional metadata access fails.
+    event={
+        'kind':kind,'stage':stage,'substage':substage,'context':context_code,
+        'method':0 if kind==2 else 1,'endpoint':0,
+        'detail':(status if 500<=status<=599 else 600) if kind==2 else 0,
+        'expected':2 if kind==2 else expected,'abort_state':network['abort_state']
+    }
+    try:
+        if kind==2:
+            req=response.request
+            event['expected']=int(any(req is accepted for accepted in expected_loss))
+            event['method']={'POST':1,'GET':2,'HEAD':3,'OPTIONS':4,'PUT':5,'PATCH':6,'DELETE':7}.get(req.method,0)
+        else:
+            event['detail']={'net::ERR_ABORTED':1,'net::ERR_FAILED':2,'net::ERR_CONNECTION_RESET':3,
+                             'net::ERR_CONNECTION_REFUSED':4,'net::ERR_TIMED_OUT':5,
+                             'net::ERR_CONNECTION_CLOSED':6,'net::ERR_BLOCKED_BY_CLIENT':7,
+                             'net::ERR_NAME_NOT_RESOLVED':8}.get(req.failure,0)
+        event['endpoint']=endpoint_code(req.url)
+    except Exception:
+        network['observer_error']=True
+    network['events'].append(event)
+
 try:
     set_stage(1)
     fresh,fc=create_event('Synthetic Fresh',[(True,5000),(True,0),(True,2000),(False,0)],accepted=(2,3))
@@ -381,11 +432,11 @@ try:
         browser=p.chromium.launch()
         print('Chromium',browser.version,flush=True)
         errors=[]
-        unexpected=[]
         expected_loss=[]  # Exact intercepted Request object only; retained until browser closure.
         def context(actor=None,viewport=None,scheme='light'):
             c=browser.new_context(service_workers='block',viewport=viewport or {'width':1280,'height':900},color_scheme=scheme)
             contexts.append(c)
+            context_code=len(contexts) if len(contexts)<=8 else 0
             c.route('**/*',lambda r:r.continue_() if any(r.request.url.startswith(x+'/') for x in (app,api)) else r.abort())
             if actor: c.add_cookies(actors[actor]['cookies'])
             q=c.new_page()
@@ -396,8 +447,17 @@ try:
                 # are distinguished from unexpected mutation failures.
                 if req.method=='POST' and not any(req is accepted for accepted in expected_loss):
                     unexpected.append(True)
+                    observe_network(1,context_code,req=req)
+                elif req.method=='POST':
+                    # The original predicate was false: exact identity match.
+                    observe_network(3,context_code,req=req,expected=1)
             q.on('requestfailed',failed)
-            q.on('response',lambda response:unexpected.append(True) if response.status>=500 else None)
+            def received(response):
+                status=response.status
+                if status>=500:
+                    unexpected.append(True)
+                    observe_network(2,context_code,response=response,status=status)
+            q.on('response',received)
             return c,q
         _,anon=context()
         set_stage(3)
@@ -727,8 +787,11 @@ try:
                 callback_failed(cb_stage,exc)
             finally:
                 try:
+                    network['abort_state']=1
                     r.abort()
+                    network['abort_state']=2
                 except Exception as exc:
+                    network['abort_state']=3
                     callback_failed(12005,exc)
         # The exact endpoint is intercepted only for the one explicit action.
         page.route(route(fresh),intercept)
@@ -1197,6 +1260,10 @@ try:
         browser.close()
         set_stage(2204)
         assert not errors and not unexpected
+        set_stage(2205)
+        assert not network['overflow']
+        set_stage(2206)
+        assert not network['observer_error']
         check(22,desktop_width=1280,compact_width=390,overflow=False,keyboard=True,exceptions=0)
 except BaseException as exc:
     failure=True
@@ -1226,6 +1293,18 @@ finally:
         # Keep the original failure stage and separately record restoration.
         if stage<=22:
             report[stage-1]['observed']['clock_restored']=restoration_ok
+    # Keep original scenario/failure receipts. S22 carries the bounded
+    # network summary even when an earlier scenario stopped the matrix.
+    network['unexpected_count']=min(len(unexpected),65535)
+    if not failure and stage==23 and (unexpected or network['overflow'] or network['observer_error']):
+        # Do not serialize PASS with contradictory late observations. No new
+        # browser activity or waits; the original network predicate is unchanged.
+        failure=True
+        report[21]['result']='FAIL'
+        report[21]['observed'].update(
+            substage=2207 if unexpected else (2205 if network['overflow'] else 2206),
+            exception_kind=1)
+    report[21]['observed']['network']=network
     (out/'results.json').write_text(json.dumps(report),encoding='utf8')
 if failure or stage!=23:
     raise SystemExit(1)
