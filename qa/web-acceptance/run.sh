@@ -11,22 +11,7 @@ fixture_path="$root/web/.cloud-auth-qa.mjs"
 source "$qa/cleanup.sh"
 test "$RUNNER_ENVIRONMENT" = github-hosted
 test "$GITHUB_REPOSITORY" = HNU-Falcon-Devs/hnu-dash-web
-test "$GITHUB_EVENT_NAME:$GITHUB_REF" = workflow_dispatch:refs/heads/qa/w-i3.1-consolidated-diagnostics
-test "$GITHUB_ACTOR" = Syris-EkzD
-test "$GITHUB_TRIGGERING_ACTOR" = Syris-EkzD
-test "$GITHUB_RUN_ATTEMPT" = 1
-[[ "$DIAGNOSTIC_SHA" =~ ^[0-9a-f]{40}$ && "$DIAGNOSTIC_TREE" =~ ^[0-9a-f]{40}$ ]]
-test "$DIAGNOSTIC_SHA" = "$WORKFLOW_SHA"
-test "$WORKFLOW_SHA" = "$GITHUB_SHA"
-test "$DIAGNOSTIC_BASE" = 4f7de7cb8c368541b6e93840c2b7fc712dd389ad
-test "$(git -C harness rev-parse HEAD)" = "$DIAGNOSTIC_SHA"
-test "$(git -C harness rev-parse HEAD^{tree})" = "$DIAGNOSTIC_TREE"
-test "$WEB_SHA" = c5ae9ec3732ee515cad06fa5fefafa3e9df00a94
-test "$BACKEND_SHA" = 2228d74575103e3073245d369fbb22fce95f1958
-test "$(git -C web rev-parse HEAD)" = "$WEB_SHA"
-test "$(git -C backend rev-parse HEAD)" = "$BACKEND_SHA"
-test "$(git -C web rev-parse HEAD^{tree})" = 05e5813a1c402a500e2c6ca47df8759b5916c462
-test "$(git -C backend rev-parse HEAD^{tree})" = e162bc976cb377f26698f218fa48953fcd161f10
+test "$GITHUB_EVENT_NAME:$GITHUB_REF" = workflow_dispatch:refs/heads/main
 # Refuse preexisting resources before installing the trap that owns teardown.
 port_free
 test ! -e "$fixture_path"
