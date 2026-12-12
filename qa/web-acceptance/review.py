@@ -157,6 +157,11 @@ def self_test():
         partial[1]['observed']=dict(substage=sub,exception_kind=kind)
         assert validate(partial)
     print('PASS review classifier and historical/finer numeric receipts')
+    partial[1]=dict(scenario='R02',result='PASS',observed=dict(EXPECTED[1]))
+    for sub in range(3001,3007):
+        partial[2]=dict(scenario='R03',result='FAIL',observed=dict(substage=sub,exception_kind=1))
+        assert validate(partial)
+    print('PASS R03 localized numeric receipts: 6 valid')
 
 def boundary():
     assert os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
@@ -565,7 +570,7 @@ def link(p,url):
     # Same-origin href is an exact fixture oracle; click the real Next Link.
     href=url[len(app):]
     a=p.locator('a[href='+json.dumps(href)+']')
-    assert a.count()==1
+    expect(a).to_have_count(1,timeout=8000)
     a.click(); expect(p).to_have_url(url)
 def form(p,retry=False):
     f=p.get_by_role('form',name='Recover original request' if retry else 'Confirm review operation',exact=True)
@@ -832,10 +837,16 @@ def main_matrix(browser):
     check(2,revision=1,receipt_exact=True,effective=True,unchanged=True)
 
     # R03: actual review-only discovery through normal navigation.
-    go(d,app+'/events')
+    go(d,app+'/events')  # 3001
+    step(2)
     link(d,app+'/organizations/'+R+'/events')
+    step(3)
     link(d,review_url(R))
-    main_text(d,'Attendance review'); layout(d,False,'list')
+    step(4)
+    expect(d.get_by_role('heading',name='Attendance review',exact=True)).to_be_visible()
+    step(5)
+    layout(d,False,'list')
+    step(6)
     page=review_events(R,'D')
     assert set(page)=={'organization_id','authority_token','items'} and page['organization_id']==R and page['authority_token']=='delegate:1:1'
     expected_order=sorted((main,lh,la),key=lambda e:(datetime.fromisoformat(initial[e][P+'a4_publications'][0]['published_at']),e),reverse=True)
