@@ -75,7 +75,7 @@ function instantKey(v:string):string {
 function submission(v:Row,event:string,checkpoint:string):boolean {
   return isUuid(v.dispute_id)&&v.event_id===event&&v.checkpoint_id===checkpoint&&isUuid(v.request_id)&&validReason(v.reason)&&instant(v.submitted_at);
 }
-function parseDispute(v:unknown,event:string,checkpoint:string):Dispute|null {
+export function parseDispute(v:unknown,event:string,checkpoint:string):Dispute|null {
   if(!row(v)||!exact(v,["dispute_id","event_id","checkpoint_id","request_id","reason","submitted_at","revision","status","decisions"])||
     !submission(v,event,checkpoint)||!integer(v.revision,3)||v.revision<1||!Array.isArray(v.decisions)||v.decisions.length!==v.revision-1)return null;
   const seen=new Set<string>();
@@ -91,7 +91,7 @@ function parseDispute(v:unknown,event:string,checkpoint:string):Dispute|null {
   if(v.status!==(v.decisions.at(-1)?.status??"SUBMITTED"))return null;
   return v as unknown as Dispute;
 }
-function parseSlot(v:unknown,event:string):Slot|null {
+export function parseSlot(v:unknown,event:string):Slot|null {
   if(!row(v)||!exact(v,["checkpoint_id","checkpoint_label","checkpoint_direction","checkpoint_sort_order","required","rate_centavos","accepted_evidence","missed_centavos","revision","disposition","effective_required","effective_satisfied","effective_missed_centavos","dispute"])||
     !isUuid(v.checkpoint_id)||!string(v.checkpoint_label,160)||!["IN","OUT"].includes(v.checkpoint_direction as string)||!integer(v.checkpoint_sort_order,2147483647)||
     typeof v.required!=="boolean"||typeof v.accepted_evidence!=="boolean"||!slotAmount(v.rate_centavos)||!slotAmount(v.missed_centavos)||!integer(v.revision,4)||
