@@ -14,12 +14,21 @@ on:
         default: '2228d74575103e3073245d369fbb22fce95f1958'
         type: string
 
+      diagnostic_sha:
+        description: Registered diagnostic harness commit (full SHA)
+        required: true
+        type: string
+      diagnostic_tree:
+        description: Registered diagnostic harness tree (full SHA)
+        required: true
+        type: string
+
 permissions:
   contents: read
 
 jobs:
   acceptance:
-    name: Synthetic Web acceptance
+    name: Synthetic Web diagnostic (non-authoritative)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -28,6 +37,9 @@ jobs:
       WEB_SHA: ${{ inputs.web_sha }}
       BACKEND_SHA: ${{ inputs.backend_sha }}
       WORKFLOW_SHA: ${{ github.workflow_sha }}
+      DIAGNOSTIC_SHA: ${{ inputs.diagnostic_sha }}
+      DIAGNOSTIC_TREE: ${{ inputs.diagnostic_tree }}
+      DIAGNOSTIC_BASE: '4f7de7cb8c368541b6e93840c2b7fc712dd389ad'
     steps:
       - name: Validate trigger and approved tuple before checkout
         shell: bash
@@ -36,7 +48,7 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$GITHUB_REPOSITORY" = HNU-Falcon-Devs/hnu-dash-web
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
-            workflow_dispatch:refs/heads/main) ;;
+            workflow_dispatch:refs/heads/qa/w-i3.1-consolidated-diagnostics) ;;
             *) echo "BLOCKED: unapproved workflow ref"; exit 1 ;;
           esac
           [[ "$WEB_SHA" =~ ^[0-9a-f]{40}$ && "$BACKEND_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -44,6 +56,11 @@ jobs:
           test "$BACKEND_SHA" = '2228d74575103e3073245d369fbb22fce95f1958'
           [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_ACTOR" = Syris-EkzD
+          test "$GITHUB_TRIGGERING_ACTOR" = Syris-EkzD
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          [[ "$DIAGNOSTIC_SHA" =~ ^[0-9a-f]{40}$ && "$DIAGNOSTIC_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$DIAGNOSTIC_SHA" = "$WORKFLOW_SHA"
           echo "QA_JOB_STARTED=$(awk '{print int($1)}' /proc/uptime)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -69,6 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C harness rev-parse HEAD)" = "$WORKFLOW_SHA"
+          test "$(git -C harness rev-parse HEAD^{tree})" = "$DIAGNOSTIC_TREE"
           test "$(git -C web rev-parse HEAD)" = "$WEB_SHA"
           test "$(git -C backend rev-parse HEAD)" = "$BACKEND_SHA"
           test "$(git -C web rev-parse HEAD^{tree})" = 05e5813a1c402a500e2c6ca47df8759b5916c462
@@ -79,6 +97,8 @@ jobs:
               echo "$dir"
               git -C "$dir" rev-parse HEAD HEAD^{tree}
             done
+            echo "mode=diagnostic-non-authoritative baseline=$DIAGNOSTIC_BASE"
+            echo "ref=$GITHUB_REF candidate=$DIAGNOSTIC_SHA tree=$DIAGNOSTIC_TREE"
             echo "run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
             node --version
             npm --version
@@ -105,7 +125,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: dash-web-acceptance
+          name: dash-web-acceptance-diagnostic
           path: |
             ${{ runner.temp }}/dash-acceptance/revision.txt
             ${{ runner.temp }}/dash-acceptance/stages.txt
