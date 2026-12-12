@@ -50,8 +50,225 @@ def integer(v, lo, hi):
 def equal_typed(actual, expected):
     return type(actual) is type(expected) and actual == expected
 
+# Desktop Head (context 1) only. References never leave this process.
+HEAD_STAGES=(2,4,5,5,7,8,9)
+
+def coordinates(stage,substage):
+    return integer(stage,1,18) and integer(substage,0,18999) and (substage==0 or substage//1000==stage)
+
+def empty_correlation():
+    return dict(error=False,overflow=False,navigation_count=0,requests=[],operations=[],links=[])
+
+class HeadCorrelation:
+    def __init__(self):
+        self.records=[]
+        self.operations=[]
+        self.links=[]
+        self.nav=0
+        self.error=False
+        self.overflow=False
+
+    def find(self,req):
+        return next((row for ref,row in self.records if ref is req),None)
+
+    def bad(self,row=None):
+        self.error=True
+        if row is not None: row['ambiguous']=True
+
+    def begin(self,stage,substage):
+        if len(self.operations)==26:
+            self.overflow=True
+            return 0
+        if self.operations and not self.operations[-1]['complete']: self.bad()
+        ordinal=len(self.operations)+1
+        self.operations.append(dict(ordinal=ordinal,stage=stage,substage=substage,request=0,complete=False))
+        return ordinal
+
+    def dispatch(self,req,stage,substage,action,endpoint):
+        row=self.find(req)
+        if row is not None: self.bad(row)
+        elif len(self.records)==32: self.overflow=True
+        else:
+            self.records.append((req,dict(ordinal=len(self.records)+1,stage=stage,substage=substage,
+                action=action,endpoint=endpoint,dispatch_nav=self.nav,status=0,response_nav=0,
+                terminal=0,terminal_nav=0,ambiguous=False)))
+
+    def navigated(self):
+        if self.nav==65535: self.bad()
+        else: self.nav+=1
+
+    def response(self,req,status):
+        row=self.find(req)
+        if row is None or row['status'] or row['terminal'] or not integer(status,100,999): self.bad(row)
+        else: row.update(status=min(status,600),response_nav=self.nav)
+
+    def terminal(self,req,kind):
+        row=self.find(req)
+        if row is None or row['terminal']: self.bad(row)
+        else:
+            row.update(terminal=kind,terminal_nav=self.nav)
+            if kind==1 and not row['status']: self.bad(row)
+
+    def bind(self,op,req):
+        row=self.find(req)
+        if not 1<=op==len(self.operations) or row is None:
+            self.bad(row); return
+        entry=self.operations[op-1]
+        if (entry['request'] or row['ambiguous'] or not row['action'] or row['stage']!=entry['stage']
+                or row['substage']<entry['substage'] or any(o['request']==row['ordinal'] for o in self.operations)):
+            self.bad(row); return
+        entry['request']=row['ordinal']
+
+    def finish(self,op,req):
+        row=self.find(req)
+        if not 1<=op==len(self.operations) or row is None:
+            self.bad(row); return
+        entry=self.operations[op-1]
+        if entry['complete'] or entry['request']!=row['ordinal'] or row['ambiguous']:
+            self.bad(row); return
+        entry['complete']=True
+
+    def link(self,event,req):
+        if len(self.links)==16:
+            self.bad(); return
+        if event['context']!=1 or event['method']!=1:
+            self.links.append((0,0)); return
+        row=self.find(req) if event['expected']!=2 else None
+        if row is None: self.bad()
+        self.links.append((row['ordinal'] if row else 0,len(self.operations)))
+
+    def snapshot(self,events,closed=False):
+        rows=[dict(row) for _,row in self.records]
+        ops=[dict(op) for op in self.operations]
+        if len(self.links)!=len(events): self.bad()
+        if closed and any(not row['terminal'] for row in rows): self.bad()
+        # A later ambiguous lifecycle must not turn a previous identity into proof.
+        for op in ops:
+            if op['request'] and rows[op['request']-1]['ambiguous']:
+                op.update(request=0,complete=False); self.bad()
+        bound={op['request']:op['ordinal'] for op in ops if op['request']}
+        links=[]
+        for i,event in enumerate(events):
+            req,current=self.links[i] if i<len(self.links) else (0,0)
+            if req:
+                row=rows[req-1]
+                if (row['ambiguous'] or row['endpoint']!=event['endpoint']
+                        or (event['kind']==2 and row['status']!=event['detail'])
+                        or (event['kind']!=2 and row['terminal']!=2)):
+                    self.bad(); req=0
+            operation=bound.get(req,0)
+            relation=1 if current and operation==current else 2 if 0<operation<current else 0
+            if operation>current: self.bad(); req=relation=0
+            links.append(dict(request=req,current=current,relation=relation))
+        return dict(error=self.error,overflow=self.overflow,navigation_count=self.nav,requests=rows,operations=ops,links=links)
+
+
+def correlation_valid(c,events,complete=False):
+    if type(c) is not dict or set(c)!=set(empty_correlation()): return False
+    if not (type(c['error']) is bool and type(c['overflow']) is bool and integer(c['navigation_count'],0,65535)
+            and type(c['requests']) is list and len(c['requests'])<=32 and type(c['operations']) is list and len(c['operations'])<=26
+            and type(c['links']) is list and len(c['links'])==len(events)): return False
+    rows,ops,nav=c['requests'],c['operations'],c['navigation_count']
+    if c['overflow'] and len(rows)!=32 and len(ops)!=26: return False
+    for i,r in enumerate(rows,1):
+        if type(r) is not dict or set(r)!={'ordinal','stage','substage','action','endpoint','dispatch_nav','status','response_nav','terminal','terminal_nav','ambiguous'}: return False
+        if not (integer(r['ordinal'],i,i) and coordinates(r['stage'],r['substage']) and type(r['action']) is bool
+                and integer(r['endpoint'],0,7) and integer(r['dispatch_nav'],0,nav)
+                and (integer(r['status'],0,0) or integer(r['status'],100,600))
+                and integer(r['response_nav'],0,nav) and integer(r['terminal'],0,2)
+                and integer(r['terminal_nav'],0,nav) and type(r['ambiguous']) is bool): return False
+        if r['ambiguous'] and not c['error']: return False
+        if (r['response_nav'] if not r['status'] else r['response_nav']<r['dispatch_nav']): return False
+        if (r['terminal_nav'] if not r['terminal'] else r['terminal_nav']<max(r['dispatch_nav'],r['response_nav'])): return False
+        if r['terminal']==1 and not r['status'] and not r['ambiguous']: return False
+    bound={}
+    prev=0
+    for i,o in enumerate(ops,1):
+        if type(o) is not dict or set(o)!={'ordinal','stage','substage','request','complete'}: return False
+        if not (integer(o['ordinal'],i,i) and coordinates(o['stage'],o['substage']) and o['substage']>prev
+                and integer(o['request'],0,len(rows)) and type(o['complete']) is bool): return False
+        prev=o['substage']
+        if not o['request']:
+            if o['complete']: return False
+        else:
+            r=rows[o['request']-1]
+            if o['request'] in bound or r['ambiguous'] or not r['action'] or r['stage']!=o['stage'] or r['substage']<o['substage']: return False
+            bound[o['request']]=i
+        if i<len(ops) and not o['complete'] and not c['error']: return False
+    for e,l in zip(events,c['links']):
+        if type(l) is not dict or set(l)!={'request','current','relation'}: return False
+        if not (integer(l['request'],0,len(rows)) and integer(l['current'],0,len(ops)) and integer(l['relation'],0,2)): return False
+        if e['context']!=1 or e['method']!=1:
+            if l!=dict(request=0,current=0,relation=0): return False
+            continue
+        if l['current'] and ops[l['current']-1]['stage']>e['stage']: return False
+        if not l['request']:
+            if l['relation'] or not (c['error'] or c['overflow']): return False
+            continue
+        r=rows[l['request']-1]
+        if r['ambiguous'] or e['expected']==2 or r['endpoint']!=e['endpoint'] or r['stage']>e['stage']: return False
+        if (r['status']!=e['detail'] if e['kind']==2 else r['terminal']!=2): return False
+        o=bound.get(l['request'],0)
+        if o>l['current']: return False
+        expected=1 if l['current'] and o==l['current'] else 2 if 0<o<l['current'] else 0
+        if l['relation']!=expected: return False
+    if complete:
+        return (not c['error'] and not c['overflow'] and tuple(o['stage'] for o in ops)==HEAD_STAGES
+                and all(o['complete'] for o in ops)
+                and all(r['terminal']==1 and 100<=r['status']<500 and (not r['action'] or r['ordinal'] in bound) for r in rows))
+    return True
+
+
+def correlation_self_test():
+    a,b,c=object(),object(),object()
+    failed=dict(context=1,method=1,kind=1,detail=1,endpoint=4,expected=0,stage=8)
+    outside=dict(failed,context=10,kind=3,expected=1)
+    h=HeadCorrelation()
+    op=h.begin(2,2002); h.dispatch(a,2,2013,True,4); h.bind(op,a); h.response(a,200); h.finish(op,a)
+    op=h.begin(8,8002); h.dispatch(b,8,8011,True,4); h.bind(op,b); h.response(b,200); h.finish(op,b)
+    h.navigated(); h.link(failed,b); h.terminal(b,2); h.link(failed,a); h.terminal(a,2)
+    h.dispatch(c,8,8011,False,4); h.link(failed,c); h.terminal(c,2); h.link(outside,object())
+    events=[failed,failed,failed,outside]
+    s=h.snapshot(events)
+    assert correlation_valid(s,events) and not s['error']
+    assert [l['relation'] for l in s['links']]==[1,2,0,0] and all(o['complete'] for o in s['operations'])
+    assert s['requests'][0]['stage']==2 and s['requests'][1]['terminal_nav']==1 and s['requests'][2]['status']==0
+    for mutate in (lambda x:x.update(raw='bad'),lambda x:x['links'][0].update(relation=2),
+                   lambda x:x['links'][3].update(request=1),lambda x:x['operations'][0].update(request=2),
+                   lambda x:x['requests'][1].update(status=True),lambda x:x['requests'][1].update(terminal_nav=2),
+                   lambda x:x['requests'][0].update(ambiguous=True),lambda x:x['links'][0].update(request=0)):
+        wrong=copy.deepcopy(s); mutate(wrong); assert not correlation_valid(wrong,events)
+    h.dispatch(a,8,8011,True,4)
+    s=h.snapshot(events); assert s['error'] and not s['operations'][0]['complete'] and s['links'][1]['relation']==0
+    assert correlation_valid(s,events) and not correlation_valid(s,events,True)
+    h=HeadCorrelation(); h.link(failed,c)
+    s=h.snapshot([failed]); assert s['error'] and s['links'][0]['request']==0 and correlation_valid(s,[failed])
+    h=HeadCorrelation(); op=h.begin(8,8002); h.dispatch(a,8,8011,True,4); h.bind(op,a)
+    assert not h.snapshot([])['operations'][0]['complete']
+    h.response(a,200); h.finish(op,a); h.terminal(a,1); assert h.snapshot([])['operations'][0]['complete']
+    h.response(a,200); h.terminal(a,2); assert h.snapshot([])['error']
+    h=HeadCorrelation(); op=h.begin(8,8002); h.dispatch(a,8,8011,True,4); h.bind(op,a); h.bind(op,a)
+    assert h.snapshot([])['error']
+    h=HeadCorrelation()
+    for _ in range(32): h.dispatch(object(),8,8011,False,4)
+    h.dispatch(c,8,8011,True,4); h.link(failed,c)
+    s=h.snapshot([failed]); assert s['overflow'] and s['error'] and len(s['requests'])==32 and correlation_valid(s,[failed])
+    h=HeadCorrelation(); h.dispatch(a,8,8011,False,4); h.link(failed,a)
+    s=h.snapshot([failed]); assert s['error'] and s['links'][0]['request']==0 and correlation_valid(s,[failed])
+    h=HeadCorrelation(); op=h.begin(8,8002); h.dispatch(a,8,8011,True,4); h.bind(op,a); h.finish(op,a)
+    s=h.snapshot([],closed=True); assert s['error'] and s['requests'][0]['terminal']==0 and s['operations'][0]['complete']
+    assert correlation_valid(s,[]) and not correlation_valid(s,[],True)
+    h=HeadCorrelation(); op=h.begin(8,8002); h.dispatch(a,8,8011,True,4); h.bind(op,a); h.finish(op,a); h.finish(op,a)
+    assert h.snapshot([])['error']
+    h=HeadCorrelation(); h.dispatch(a,8,8011,False,4)
+    server_error=dict(failed,kind=2,detail=503); h.link(server_error,a); h.response(a,503); h.terminal(a,1)
+    s=h.snapshot([server_error],closed=True); assert correlation_valid(s,[server_error]) and not s['error']
+    assert s['links'][0]==dict(request=1,current=0,relation=0)
+    print('PASS bounded Head request correlation and strict receipt checks')
+
+
 def network_valid(n, complete=False):
-    if type(n) is not dict or set(n) != {'abort_state','events','observer_error','overflow','total','unexpected_count'}:
+    if type(n) is not dict or set(n) != {'abort_state','events','observer_error','overflow','total','unexpected_count','correlation'}:
         return False
     if not (integer(n['total'],0,65535) and integer(n['unexpected_count'],0,n['total'])
             and integer(n['abort_state'],0,3) and type(n['observer_error']) is bool
@@ -78,10 +295,9 @@ def network_valid(n, complete=False):
     unexpected=sum(e['kind']!=3 for e in n['events'])
     if not n['observer_error'] and any(e['expected']==2 for e in n['events']): return False
     if (n['unexpected_count']<unexpected if n['overflow'] else n['unexpected_count']!=unexpected): return False
-    if complete:
-        return (not n['overflow'] and not n['observer_error'] and n['unexpected_count']==0
-                and n['total']==3 and sorted(seen)==[10,12,16] and n['abort_state']==2)
-    return True
+    if complete and not (not n['overflow'] and not n['observer_error'] and n['unexpected_count']==0
+                and n['total']==3 and sorted(seen)==[10,12,16] and n['abort_state']==2): return False
+    return correlation_valid(n['correlation'],n['events'],complete)
 
 def validate(rows):
     if type(rows) is not list or len(rows)!=18: return False
@@ -103,10 +319,13 @@ def validate(rows):
         else:
             if obs: return False
             stopped=True
+    n=rows[-1]['observed']['network']
+    if all(row['result']=='NOT_RUN' for row in rows): return n==empty_network()
+    if (n['correlation']['error'] or n['correlation']['overflow']) and not any(row['result']=='FAIL' for row in rows): return False
     return True
 
 def empty_network():
-    return dict(abort_state=0,events=[],observer_error=False,overflow=False,total=0,unexpected_count=0)
+    return dict(abort_state=0,events=[],observer_error=False,overflow=False,total=0,unexpected_count=0,correlation=empty_correlation())
 
 def exception_kind(exc,playwright_timeout=TimeoutError):
     if isinstance(exc,AssertionError): return 1
@@ -124,10 +343,16 @@ def classifier_self_test(playwright_timeout):
 def self_test():
     class SyntheticPlaywrightTimeout(Exception): pass
     classifier_self_test(SyntheticPlaywrightTimeout)
+    correlation_self_test()
     def good():
         rows=[dict(scenario=n,result='PASS',observed=dict(EXPECTED[i])) for i,n in enumerate(NAMES)]
         events=[dict(kind=3,stage=k,substage=k*1000+10,context=v[0],method=1,endpoint=v[1],detail=2,expected=1,abort_state=2) for k,v in LOSS_STAGES.items()]
-        rows[-1]['observed']['network']=dict(empty_network(),abort_state=2,total=3,events=events)
+        h=HeadCorrelation()
+        for i,stage in enumerate(HEAD_STAGES,1):
+            req=object(); sub=stage*1000+i*20; op=h.begin(stage,sub)
+            h.dispatch(req,stage,sub+1,True,4); h.bind(op,req); h.response(req,200); h.terminal(req,1); h.finish(op,req)
+        for event in events: h.link(event,object())
+        rows[-1]['observed']['network']=dict(empty_network(),abort_state=2,total=3,events=events,correlation=h.snapshot(events))
         return rows
     assert validate(good())
     partial=good()
@@ -162,6 +387,17 @@ def self_test():
         partial[2]=dict(scenario='R03',result='FAIL',observed=dict(substage=sub,exception_kind=1))
         assert validate(partial)
     print('PASS R03 localized numeric receipts: 6 valid')
+    rows=good(); n=rows[-1]['observed']['network']
+    n['correlation']['error']=True; assert not validate(rows)
+    rows[-1]=dict(scenario='R18',result='FAIL',observed=dict(substage=0,exception_kind=1,network=n))
+    assert validate(rows)
+    rows=good(); rows[-1]['observed']['network']['correlation']['operations'].pop(); assert not validate(rows)
+    rows=good(); rows[-1]['observed']['network']['correlation']['operations'][-1]['complete']=False; assert not validate(rows)
+    rows=good(); rows[-1]['observed']['network'].pop('correlation'); assert not validate(rows)
+    rows=[dict(scenario=n,result='NOT_RUN',observed={}) for n in NAMES]
+    rows[-1]['observed']['network']=empty_network(); assert validate(rows)
+    rows[-1]['observed']['network']['correlation']['error']=True; assert not validate(rows)
+    print('PASS Head correlation complete, partial and late-failure receipts')
 
 def boundary():
     assert os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
@@ -179,11 +415,13 @@ def step(n):
     substage=stage*1000+n
     assert boottime()<deadline-35, 'review budget'
     assert not errors and network['unexpected_count']==0 and not network['overflow'] and not network['observer_error']
+    assert not head_correlation.error and not head_correlation.overflow
 
 def check(n, **observed):
     global stage,substage
     assert stage==n and set(observed)==set(EXPECTED[n-1])
     assert not errors and network['unexpected_count']==0 and not network['overflow'] and not network['observer_error']
+    assert not head_correlation.error and not head_correlation.overflow
     assert all(equal_typed(observed[k],v) for k,v in EXPECTED[n-1].items())
     report[n-1]=dict(scenario=NAMES[n-1],result='PASS',observed=observed)
     stage+=1; substage=0
@@ -222,6 +460,7 @@ def rpc(actor,name,args=None,denial=None,expected_message=None):
     global rpc_count
     rpc_count+=1
     assert not errors and network['unexpected_count']==0 and not network['overflow'] and not network['observer_error']
+    assert not head_correlation.error and not head_correlation.overflow
     assert boottime()<deadline-35
     assert rpc_count<=180 and re.fullmatch(r'[a-z0-9_]+',name)
     req=Request(api+'/rest/v1/rpc/'+name,data=json.dumps(args or {}).encode(),
@@ -531,9 +770,10 @@ def network_event(kind,code,req,response=None):
         network['observer_error']=True
         network['events'].append(dict(kind=kind,stage=min(stage,18),substage=substage,context=code,method=1,
             endpoint=0,detail=500 if kind==2 else 0,expected=2,abort_state=network['abort_state']))
+    head_correlation.link(network['events'][-1],req)
 
 def context(browser,k=None,compact=False):
-    global contexts_created
+    global contexts_created,head_page
     code=10 if compact else (9 if k is None else {'H':1,'D':2,'T':3,'S':4,'A':5,'Q':6,'U':7,'X':8}[k])
     assert contexts_created<10 and len(contexts)<4
     contexts_created+=1
@@ -555,6 +795,28 @@ def context(browser,k=None,compact=False):
             action_posts+=1
             if action_posts>24: errors.append(True)
     p.on('requestfailed',failed); p.on('response',response); p.on('request',request)
+    if code==1:
+        if head_page is not None: head_correlation.bad()
+        head_page=p
+        main_frame=p.main_frame
+        def track_request(req):
+            try:
+                if req.method=='POST': head_correlation.dispatch(req,min(stage,18),substage,bool(req.headers.get('next-action')),endpoint_code(req.url))
+            except Exception: head_correlation.bad()
+        def track_response(res):
+            try:
+                if res.request.method=='POST': head_correlation.response(res.request,res.status)
+            except Exception: head_correlation.bad()
+        def track_terminal(req,kind):
+            try:
+                if req.method=='POST': head_correlation.terminal(req,kind)
+            except Exception: head_correlation.bad()
+        def track_navigation(frame):
+            if frame is main_frame: head_correlation.navigated()
+        p.on('request',track_request); p.on('response',track_response)
+        p.on('requestfinished',lambda req:track_terminal(req,1))
+        p.on('requestfailed',lambda req:track_terminal(req,2))
+        p.on('framenavigated',track_navigation)
     return c,p
 def close(c):
     c.close(); contexts.remove(c)
@@ -641,6 +903,7 @@ def act(p,k,kind,why='',operation=None,outcome=None,evidence=False,retry=False,l
     """A real browser click; observe exact intent before forwarding. No replay here
     unless explicitly requested by a scenario. A withheld response is real and complete."""
     step(substage%1000+1)  # Authoritative history snapshot.
+    op=head_correlation.begin(stage,substage) if p is head_page else None
     before=histories(); start=action_posts; seen=[]; saved_before=[]; callback_errors=[]
     url=p.url
     assert not (lose and (retry or rejected))
@@ -651,6 +914,7 @@ def act(p,k,kind,why='',operation=None,outcome=None,evidence=False,retry=False,l
         if seen:
             callback_errors.append(True); route.abort(); return
         seen.append(req)
+        if op is not None: head_correlation.bind(op,req)
         try:
             raw,i=saved(p,k,why)
             if original is not None: assert raw==original
@@ -689,18 +953,22 @@ def act(p,k,kind,why='',operation=None,outcome=None,evidence=False,retry=False,l
     if rejected:
         assert after==before
         assert slot(p,k)==(raw if retry else None)
+        if op is not None: head_correlation.finish(op,seen[0])
         return raw,i,None
     if retry:
         assert after==before and slot(p,k) is None
         matching=[r for r in after[kind] if r['actor_id']==i['actor'] and r['request_id']==i['request']]
         assert len(matching)==1
-        return raw,i,receipt_row(i,why,matching[0])
+        row=receipt_row(i,why,matching[0])
+        if op is not None: head_correlation.finish(op,seen[0])
+        return raw,i,row
     row=receipt_row(i,why,one_append(before,after,kind))
     if lose:
         assert slot(p,k)==raw
         # Exact failed Request observed within the same scenario; no broad loss exemption.
         assert sum(e['kind']==3 and e['stage']==stage for e in network['events'])==1
     else: assert slot(p,k) is None
+    if op is not None: head_correlation.finish(op,seen[0])
     return raw,i,row
 
 def deny_payload(p,k,why,raw):
@@ -1192,6 +1460,7 @@ def main_matrix(browser):
     assert len(expected_rows['grant'])==6 and len(expected_rows['decision'])==8 and len(expected_rows['lock'])==2
     assert layouts=={(c,k) for c in (False,True) for k in ('list','case','grant','lock','recovery')}
     close(dctx); close(hctx)
+    network['correlation']=head_correlation.snapshot(network['events'],closed=True)
     assert not contexts and not errors and network_valid(network,complete=True)
     assert action_attempts<=26 and action_posts<=24 and action_posts<=action_attempts and rpc_count<=180 and sql_count<=220
     # Successful matrix: 23 action POSTs plus three local negative clicks (R11, R16, R17).
@@ -1200,6 +1469,7 @@ def main_matrix(browser):
 
 def runtime():
     global app,api,private,actors,ids,orgs,P,http,deadline,stage,substage,report,network,expected_loss,errors,contexts
+    global head_correlation,head_page
     global contexts_created,action_attempts,action_posts,rpc_count,sql_count,aging,restoring,restore_started,restored,events,checkpoint_count,layouts,expected_rows,baseline,expect
     boundary()
     from playwright.sync_api import sync_playwright, expect, TimeoutError as PlaywrightTimeoutError
@@ -1214,6 +1484,7 @@ def runtime():
     stage=1; substage=0
     report=[dict(scenario=n,result='NOT_RUN',observed={}) for n in NAMES]
     network=empty_network(); expected_loss=[]; errors=[]; contexts=[]
+    head_correlation=HeadCorrelation(); head_page=None
     contexts_created=action_attempts=action_posts=rpc_count=sql_count=checkpoint_count=0
     aging=None; restoring=False; restore_started=False; restored=set(); events={}; layouts=set()
     expected_rows={k:[] for k in ('grant','submission','decision','lock')}
@@ -1231,6 +1502,7 @@ def runtime():
                 main_matrix(browser)
             finally:
                 browser.close()
+        network['correlation']=head_correlation.snapshot(network['events'],closed=True)
         assert stage==19 and network_valid(network,complete=True) and not errors
     except BaseException as exc:
         failure=True
@@ -1245,6 +1517,10 @@ def runtime():
             failure=True
             idx=min(stage,18)-1
             report[idx]=dict(scenario=NAMES[idx],result='FAIL',observed=dict(substage=substage,exception_kind=8))
+        network['correlation']=head_correlation.snapshot(network['events'],closed=True)
+        if not failure and (stage!=19 or errors or not network_valid(network,complete=True)):
+            failure=True
+            report[-1]=dict(scenario='R18',result='FAIL',observed=dict(substage=substage,exception_kind=1))
         report[-1]['observed']['network']=network
         temp=private/'review-results.tmp'
         temp.write_text(json.dumps(report,separators=(',',':')),encoding='utf-8')
