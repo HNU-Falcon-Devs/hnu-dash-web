@@ -180,7 +180,7 @@ export function ClearanceDesk({actor,linked,admin,organizations}:{actor:string;l
   function changeMode(v:Mode|""){setMode(v);onChoose(null);}
   return <div className="space-y-5">
     <p>Clearance and external settlement are separate from dispute review and capture. Only Backend-authorized current scope is usable. No payment processing or official receipt issuance.</p>
-    <div id="clearance-confirmation"><ClearanceRecovery key={generation} actor={actor} linked={linked} choice={choice} onDisposition={()=>{onChoose(null);setMode("");}}/></div>
+    <div id="clearance-confirmation"><ClearanceRecovery key={generation} actor={actor} linked={linked} choice={choice} onSettled={()=>setMode("")} onDisposition={()=>{onChoose(null);setMode("");}}/></div>
     {notice&&<p role="alert">{notice}</p>}
     <label className="block">Organization<select className={field} value={org} onChange={e=>{setOrg(e.target.value);changeMode("");}}><option value="">Choose organization</option>
       {organizations.map(x=><option key={x.id} value={x.id}>{x.name} · {x.role==="leader"?"Head":"Staff"}</option>)}</select></label>

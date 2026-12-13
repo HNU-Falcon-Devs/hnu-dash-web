@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { AppShell } from "@/components/layout/app-shell";
 import { reviewAccess,sameActor } from "@/features/attendance-review/server";
-import { obj } from "@/features/offline-v2/contract";
 import { ClearanceDesk } from "@/features/clearance-settlement/desk";
 
 export const dynamic="force-dynamic";
@@ -14,8 +13,7 @@ export default async function ClearancePage(){
     if(roles.length){
       const r=await c.session.client.from("organizations").select("id,name").in("id",roles.map(x=>x.organization_id));
       if(!r.error&&Array.isArray(r.data))for(const raw of r.data){
-        const x=obj(raw);
-        if(x&&typeof x.id==="string"&&typeof x.name==="string"&&roles.some(y=>y.organization_id===x.id))names.set(x.id,x.name);
+        if(raw&&typeof raw==="object"&&!Array.isArray(raw)&&typeof raw.id==="string"&&typeof raw.name==="string"&&roles.some(y=>y.organization_id===raw.id))names.set(raw.id,raw.name);
       }
     }
   }catch{/* Verified role scope remains; names are presentation only. */}

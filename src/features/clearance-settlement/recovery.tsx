@@ -49,7 +49,7 @@ function toValues(kind:keyof typeof valueFields,strings:Record<string,string>):V
   }
   return v;
 }
-export function ClearanceRecovery({actor,linked,choice,onDisposition}:{actor:string;linked:string|null;choice:Choice|null;onDisposition:()=>void}){
+export function ClearanceRecovery({actor,linked,choice,onDisposition,onSettled}:{actor:string;linked:string|null;choice:Choice|null;onDisposition:()=>void;onSettled?:()=>void}){
   const key=keyFor(actor);
   const raw=useSyncExternalStore(subscribe,()=>trackedRead(key),()=>hydrating);
   const saved=decode(raw),meta=saved&&saved.meta.actor===actor?saved.meta:null;
@@ -90,7 +90,7 @@ export function ClearanceRecovery({actor,linked,choice,onDisposition}:{actor:str
       if(!mounted.current)return;
       if(trackedRead(key)!==stored)throw Error("Intent changed");
       if(result.status==="confirmed"||result.status==="rejected"&&!recovering){
-        write(key,stored,null);setOriginal(null);setValues({});setDone(true);
+        write(key,stored,null);setOriginal(null);setValues({});setDone(true);onSettled?.();
         setNotice({ok:result.status==="confirmed",text:result.status==="confirmed"?(result.replayed?"Exact historical receipt confirmed. Refresh current state.":"Original request receipt confirmed. Refresh current state."):result.message});
       }else setNotice({ok:false,text:result.message+" Original intent retained. Do not submit a replacement."});
     }catch{
