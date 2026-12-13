@@ -134,7 +134,8 @@ export function settlementCursor(v:unknown):string|null|undefined {
   return v===undefined?null:isRevision(v)?v:undefined;
 }
 export const SETTLEMENT_PAGE_SIZE=20;
-function settlementReceipt(v:unknown,d:Detail,sid:string):SettlementReceipt|null {
+export type SettlementScope={original:Pick<Original,"event_id"|"organization_id">;effective:Pick<Effective,"revision"|"assessed_centavos">};
+export function settlementReceipt(v:unknown,d:SettlementScope,sid:string):SettlementReceipt|null {
   if(!row(v)||!exact(v,["event_id","student_id","organization_id","revision","action","reversed_revision","amount_centavos","assessment_revision","external_reference","reason","season_id","season_revision","schedule_revision","actor_id","authority_token","request_id","recorded_at"])||
     v.event_id!==d.original.event_id||v.organization_id!==d.original.organization_id||v.student_id!==sid||
     !isRevision(v.revision)||!amount(v.amount_centavos)||v.amount_centavos===0||!integer(v.assessment_revision,d.effective.revision)||
@@ -147,7 +148,7 @@ function settlementReceipt(v:unknown,d:Detail,sid:string):SettlementReceipt|null
   } else if(v.action!=="reverse"||rev%BigInt(2)!==BigInt(0)||!isRevision(v.reversed_revision)||BigInt(v.reversed_revision)!==rev-BigInt(1)||v.external_reference!==null||!validReason(v.reason)||!v.authority_token.startsWith("head:"))return null;
   return v as unknown as SettlementReceipt;
 }
-export function parseSettlement(v:unknown,d:Detail,sid:string,before:string|null):Settlement|null {
+export function parseSettlement(v:unknown,d:SettlementScope,sid:string,before:string|null):Settlement|null {
   if(!row(v)||!exact(v,["event_id","student_id","organization_id","assessment_revision","settlement_revision","assessed_centavos","recorded_centavos","outstanding_centavos","excess_centavos","status","active_receipt","authority_token","clearance_active","season_id","season_revision","schedule_revision","history"])||
     v.event_id!==d.original.event_id||v.organization_id!==d.original.organization_id||v.student_id!==sid||v.authority_token!==null||
     v.assessment_revision!==d.effective.revision||v.assessed_centavos!==d.effective.assessed_centavos||!amount(v.assessed_centavos)||!amount(v.recorded_centavos)||

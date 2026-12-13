@@ -2,8 +2,9 @@ import {beforeEach,describe,it,expect,vi} from "vitest";
 import {getVerifiedSession,sameVerifiedSession} from "@/lib/auth";
 import {isIdentityTransportSafe} from "@/lib/supabase/env";
 import type {createClient} from "@/lib/supabase/server";
-import {studentAccess,readAttendance,readDetail,readLock,readSettlement} from "./server";
+import {studentAccess,readAttendance,readDetail,readLock,readSettlement,readOwnCorrections} from "./server";
 import {submitDispute} from "./actions";
+import {correctionReceipt} from "@/features/clearance-settlement/test-fixtures";
 import {actor,email,event,foreign,identity,attendance,withSubmission,locked,unlocked,settlement,intent,submission,checkpoint} from "./test-fixtures";
 
 vi.mock("@/lib/auth",()=>({getVerifiedSession:vi.fn(),sameVerifiedSession:vi.fn()}));
@@ -11,10 +12,11 @@ vi.mock("@/lib/supabase/env",()=>({isIdentityTransportSafe:vi.fn()}));
 const rpc=vi.fn<(name:string,args?:unknown)=>Promise<{data:unknown;error:{code:string;message:string}|null}>>();
 const ok=(data:unknown)=>({data,error:null});
 const fail=(code:string,message="Synthetic denial")=>({data:null,error:{code,message}});
+let corrections:unknown;
 let account:unknown,detail:unknown,lock:unknown,mutation:Awaited<ReturnType<typeof rpc>>,list:unknown;
 const auth={status:"authenticated" as const,actor,email,client:{rpc} as unknown as Awaited<ReturnType<typeof createClient>>};
 beforeEach(()=>{
-  vi.resetAllMocks();account=identity;detail=attendance();lock=unlocked;mutation=ok({...submission,replayed:false});list=[];
+  vi.resetAllMocks();corrections=[];account=identity;detail=attendance();lock=unlocked;mutation=ok({...submission,replayed:false});list=[];
   vi.mocked(getVerifiedSession).mockResolvedValue(auth);vi.mocked(sameVerifiedSession).mockResolvedValue(true);vi.mocked(isIdentityTransportSafe).mockReturnValue(true);
   rpc.mockImplementation(async(name,args)=>{
     switch(name){
@@ -23,6 +25,7 @@ beforeEach(()=>{
       case "get_my_effective_attendance_v1":return (args as {p_event_id:string}).p_event_id===event?ok(detail):fail("42501");
       case "get_event_administrative_lock_v1":return ok(lock);
       case "get_attendance_settlement_v1":return ok(settlement(attendance()));
+      case "get_clearance_corrections_v1":return corrections===null?fail("42501"):ok(corrections);
       case "submit_attendance_dispute_v1":if(!mutation.error)detail=withSubmission();return mutation;
       default:throw Error("unexpected RPC");
     }
@@ -49,6 +52,20 @@ describe("student-scoped reads and actions",()=>{
     expect(rpc.mock.calls.some(([n])=>n==="get_attendance_settlement_v1")).toBe(false);
     lock=locked;expect((await readLock(c,d)).status).toBe("available");expect((await readSettlement(c,d,locked,null)).status).toBe("available");
     expect(rpc).toHaveBeenCalledWith("get_attendance_settlement_v1",{p_event_id:event,p_student_id:null,p_limit:21,p_before_revision:null});
+  });
+  it("reads clearance history only for locked own published scope, validates identity and immutable receipts",async()=>{
+    const c=await linked(),d=attendance(0);
+    expect(await readOwnCorrections(c,d,unlocked)).toEqual({status:"unavailable"});
+    expect(rpc.mock.calls.some(([n])=>n==="get_clearance_corrections_v1")).toBe(false);
+    expect(await readOwnCorrections(c,d,locked)).toEqual({status:"available",value:[]});
+    expect(rpc).toHaveBeenCalledWith("get_clearance_corrections_v1",{p_event_id:event,p_student_id:identity.student.student_id});
+    const row={...correctionReceipt,student_id:identity.student.student_id,actor_id:foreign};
+    d.effective={...d.effective,status:"NOT_REQUIRED",required_checkpoint_count:0,excused_checkpoint_count:1,revision:1};
+    corrections=[row];expect(await readOwnCorrections(c,d,locked)).toEqual({status:"available",value:[row]});
+    corrections=[{...row,student_id:"FOREIGN"}];expect(await readOwnCorrections(c,d,locked)).toEqual({status:"unavailable"});
+    corrections=null;expect(await readOwnCorrections(c,d,locked)).toEqual({status:"denied"});
+    corrections=[row];account={...identity,student:{...identity.student,student_id:"OTHER"}};
+    expect(await readOwnCorrections(c,d,locked)).toEqual({status:"scope-changed"});
   });
   it("submits exactly named args and validates current own history including replay after lock",async()=>{
     expect(await submitDispute(intent,false)).toEqual({status:"confirmed",replayed:false});
