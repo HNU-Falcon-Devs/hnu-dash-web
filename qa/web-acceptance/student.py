@@ -10,6 +10,151 @@ from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHand
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
+# POST-only diagnostic for context 2. Ordinals are local, never browser IDs.
+class PostCorrelation:
+    def __init__(self):
+        self.records=[]  # (Request reference, sanitized row), at most 32
+        self.links=[]    # One ordinal per retained original network event (at most 16)
+        self.s10=None
+        self.s10_seen=False
+        self.nav=0
+        self.error=False
+        self.overflow=False
+
+    def find(self,req):
+        return next((row for ref,row in self.records if ref is req),None)
+
+    def bad(self,row=None):
+        self.error=True
+        if row is not None:
+            row['ambiguous']=True
+
+    def dispatch(self,req,stage,substage,action,resource,navigation):
+        row=self.find(req)
+        if row is not None:
+            self.bad(row)
+        elif len(self.records)==32:
+            self.overflow=True
+        else:
+            self.records.append((req,{'ordinal':len(self.records)+1,'stage':stage,'substage':substage,
+                'action':action,'resource':resource,'navigation':navigation,'dispatch_nav':self.nav,
+                'status':0,'response_nav':0,'terminal':0,'terminal_nav':0,'ambiguous':False}))
+
+    def navigated(self):
+        if self.nav==65535:
+            self.bad()
+        else:
+            self.nav+=1
+
+    def response(self,req,status):
+        row=self.find(req)
+        if row is None or row['status'] or row['terminal'] or not 100<=status:
+            self.bad(row)
+        else:
+            row.update(status=min(status,600),response_nav=self.nav)
+
+    def terminal(self,req,kind):
+        row=self.find(req)
+        if row is None or row['terminal']:
+            self.bad(row)
+        else:
+            row.update(terminal=kind,terminal_nav=self.nav)
+            if kind==1 and not row['status']:
+                self.bad(row)
+
+    def mark_s10(self,req):
+        row=self.find(req)
+        if self.s10_seen or row is None or row['ambiguous'] or not row['action'] or row['stage']!=10:
+            self.s10=None
+            self.bad()
+        else:
+            self.s10=req
+        self.s10_seen=True
+
+    def link(self,event,req):
+        # Association is by object identity, never URL or callback stage.
+        row=self.find(req) if event['context']==2 and event['method']==1 else None
+        if row is None and event['context']==2 and event['method']==1:
+            self.bad()
+        self.links.append(row['ordinal'] if row is not None else 0)
+
+    def snapshot(self,events,s10_pass=False):
+        # Derive relationships only after callbacks have settled. A missing or
+        # duplicate observation is unknown, not evidence of a different POST.
+        rows=[dict(row) for _,row in self.records]
+        counted=self.find(self.s10) if self.s10 is not None else None
+        s10=counted['ordinal'] if counted is not None and not counted['ambiguous'] else 0
+        if (self.s10_seen or s10_pass) and not s10:
+            self.bad()
+        if len(self.links)!=len(events):
+            self.bad()
+        links=[]
+        for i,event in enumerate(events):
+            ordinal=self.links[i] if i<len(self.links) else 0
+            if ordinal:
+                row=rows[ordinal-1]
+                if (row['ambiguous'] or (event['kind']==2 and row['status']!=event['detail'])
+                    or (event['kind']!=2 and row['terminal']!=2)):
+                    self.bad()
+                    ordinal=0
+            links.append({'request':ordinal,'s10_match':(1 if ordinal==s10 else 2) if ordinal and s10 else 0})
+        return {'overflow':self.overflow,'error':self.error,'navigation_count':self.nav,
+                's10':s10,'requests':rows,'links':links}
+
+
+def correlation_self_test():
+    a,b,c=object(),object(),object()
+    failed={'context':2,'method':1,'kind':1,'detail':1}
+    outside=dict(failed,context=1)
+    h=PostCorrelation()
+    h.dispatch(b,9,900,False,2,False)
+    h.dispatch(a,10,1014,True,1,False)
+    h.response(a,200)
+    h.navigated()
+    h.link(failed,a)  # Existing failure observer can run before terminal bookkeeping.
+    h.terminal(a,2)
+    h.link(failed,b)
+    h.terminal(b,2)  # No response before failure; earlier dispatch.
+    h.link(outside,c)
+    h.mark_s10(a)  # Correlation does not depend on when the counted reference was recorded.
+    s=h.snapshot([failed,failed,outside],True)
+    assert s['s10']==2 and s['links']==[{'request':2,'s10_match':1},{'request':1,'s10_match':2},{'request':0,'s10_match':0}]
+    assert s['requests'][0]['stage']==9 and s['requests'][0]['status']==0
+    assert s['requests'][1]['response_nav']==0 and s['requests'][1]['terminal_nav']==1 and not s['error']
+    h.dispatch(a,10,1015,True,1,False)
+    s=h.snapshot([failed,failed,outside],True)
+    assert s['error'] and s['s10']==0 and s['links'][0]=={'request':0,'s10_match':0}
+    h=PostCorrelation()
+    h.link(failed,c)
+    assert h.snapshot([failed])['links']==[{'request':0,'s10_match':0}] and h.error
+    h=PostCorrelation()
+    h.dispatch(a,10,1014,True,1,False)
+    h.mark_s10(a)
+    h.response(a,200)
+    h.terminal(a,1)
+    assert h.snapshot([],True)['requests'][0]['terminal']==1 and not h.error
+    h.response(a,200)
+    h.terminal(a,2)
+    assert h.snapshot([],True)['s10']==0 and h.error
+    h=PostCorrelation()
+    h.dispatch(a,10,1014,True,1,False)
+    h.mark_s10(a)
+    h.mark_s10(a)
+    assert h.snapshot([],True)['s10']==0 and h.error
+    h=PostCorrelation()
+    for _ in range(32):
+        h.dispatch(object(),9,900,False,4,False)
+    h.dispatch(c,10,1014,True,1,False)
+    h.link(failed,c)
+    s=h.snapshot([failed])
+    assert s['overflow'] and s['error'] and len(s['requests'])==32 and s['links'][0]['request']==0
+    print('PASS bounded POST correlation self-test')
+
+
+if __name__=='__main__' and __import__('sys').argv[1:]==['--correlation-self-test']:
+    correlation_self_test()
+    raise SystemExit(0)
+
 from playwright.sync_api import sync_playwright, expect
 
 app = 'http://127.0.0.1:3100'
@@ -373,6 +518,8 @@ unexpected=[]
 network={'total':0,'unexpected_count':0,'overflow':False,'observer_error':False,
          'abort_state':0,'events':[]}
 
+correlation=PostCorrelation()
+
 def endpoint_code(url):
     parsed=urlsplit(url)
     origin=(parsed.scheme,parsed.netloc)
@@ -417,6 +564,7 @@ def observe_network(kind,context_code,req=None,response=None,expected=0,status=0
     except Exception:
         network['observer_error']=True
     network['events'].append(event)
+    correlation.link(event,req)
 
 try:
     set_stage(1)
@@ -458,6 +606,38 @@ try:
                     unexpected.append(True)
                     observe_network(2,context_code,response=response,status=status)
             q.on('response',received)
+            if context_code==2:
+                # Only cached Playwright properties and the existing page's events.
+                # Keep these callbacks separate from the original failure predicate.
+                main_frame=q.main_frame
+                def track_request(req):
+                    try:
+                        if req.method=='POST':
+                            correlation.dispatch(req,stage,substage,action_request(req,fresh),
+                                {'fetch':1,'xhr':2,'document':3}.get(req.resource_type,4),
+                                req.is_navigation_request())
+                    except Exception:
+                        correlation.bad()
+                def track_response(res):
+                    try:
+                        if res.request.method=='POST':
+                            correlation.response(res.request,res.status)
+                    except Exception:
+                        correlation.bad()
+                def track_terminal(req,kind):
+                    try:
+                        if req.method=='POST':
+                            correlation.terminal(req,kind)
+                    except Exception:
+                        correlation.bad()
+                def track_navigation(frame):
+                    if frame is main_frame:
+                        correlation.navigated()
+                q.on('request',track_request)
+                q.on('response',track_response)
+                q.on('requestfinished',lambda req:track_terminal(req,1))
+                q.on('requestfailed',lambda req:track_terminal(req,2))
+                q.on('framenavigated',track_navigation)
             return c,q
         _,anon=context()
         set_stage(3)
@@ -714,6 +894,7 @@ try:
             if not action_request(req,fresh):
                 return
             zero_posts.append(True)
+            correlation.mark_s10(req)
             try:
                 zero_intents.append(body_state(page,fresh,fc[1],other_reason))
             except Exception as exc:
@@ -1264,6 +1445,8 @@ try:
         assert not network['overflow']
         set_stage(2206)
         assert not network['observer_error']
+        set_stage(2208)
+        assert not correlation.error and not correlation.overflow
         check(22,desktop_width=1280,compact_width=390,overflow=False,keyboard=True,exceptions=0)
 except BaseException as exc:
     failure=True
@@ -1296,13 +1479,15 @@ finally:
     # Keep original scenario/failure receipts. S22 carries the bounded
     # network summary even when an earlier scenario stopped the matrix.
     network['unexpected_count']=min(len(unexpected),65535)
-    if not failure and stage==23 and (unexpected or network['overflow'] or network['observer_error']):
+    network['correlation']=correlation.snapshot(network['events'],report[9]['result']=='PASS')
+    if not failure and stage==23 and (unexpected or network['overflow'] or network['observer_error']
+                                     or correlation.error or correlation.overflow):
         # Do not serialize PASS with contradictory late observations. No new
         # browser activity or waits; the original network predicate is unchanged.
         failure=True
         report[21]['result']='FAIL'
         report[21]['observed'].update(
-            substage=2207 if unexpected else (2205 if network['overflow'] else 2206),
+            substage=2207 if unexpected else (2205 if network['overflow'] else (2206 if network['observer_error'] else 2208)),
             exception_kind=1)
     report[21]['observed']['network']=network
     (out/'results.json').write_text(json.dumps(report),encoding='utf8')
