@@ -67,7 +67,7 @@ describe("exact request and receipt bindings",()=>{
     expect(parseMeta({...m,f:{...m.f,student:target}})).toBeNull();
     expect(parseMeta({...m,f:{...m.f,amount:5000}})).toBeNull();
     expect(parseSaved({...s,values})).toBeNull();
-    for(const change of [{student:"QA-003"},{amount:4999},{reference:reference.trim()}])expect(await digest(m,{...values,...change},linked)).not.toBe(s.digest);
+    for(const changed of [{...values,student:"QA-003"},{...values,amount:4999},{...values,reference:reference.trim()}])expect(await digest(m,changed,linked)).not.toBe(s.digest);
     expect(await digest(m,values,"QA-004")).not.toBe(s.digest);
     expect(await digest({...m,f:{...m.f,seasonRev:"3"}},values,linked)).not.toBe(s.digest);
     expect(parseValues(m,{...values,student:linked},linked)).toBeNull();

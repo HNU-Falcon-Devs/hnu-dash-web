@@ -1,6 +1,7 @@
 import { getVerifiedSession,sameVerifiedSession,type VerifiedSession } from "@/lib/auth";
 import { parseIdentity } from "@/lib/account-identity";
 import { isUuid } from "@/app/organizations/[id]/validation";
+import { correctionHistory,type Correction } from "@/features/clearance-settlement/contract";
 import { parseList,parseDetail,parseLock,parseSettlement,PAGE_SIZE,SETTLEMENT_PAGE_SIZE,type Attendance,type Detail,type Lock,type Settlement } from "./contract";
 
 type Session=Extract<VerifiedSession,{status:"authenticated"}>;
@@ -64,6 +65,17 @@ export async function readSettlement(context:StudentContext,detail:Detail,lock:L
     if(!await sameStudent(context))return {status:"scope-changed"};
     if(result.error)return failed(result.error.code);
     const parsed=parseSettlement(result.data,detail,context.student,before);
+    return parsed?{status:"available",value:parsed}:{status:"unavailable"};
+  }catch{return {status:"unavailable"};}
+}
+
+export async function readOwnCorrections(context:StudentContext,detail:Detail,lock:Lock):Promise<Read<Correction[]>> {
+  if(lock.status!=="LOCKED"||lock.event_id!==detail.original.event_id)return {status:"unavailable"};
+  try {
+    const result=await context.session.client.rpc("get_clearance_corrections_v1",{p_event_id:detail.original.event_id,p_student_id:context.student});
+    if(!await sameStudent(context))return {status:"scope-changed"};
+    if(result.error)return failed(result.error.code);
+    const parsed=correctionHistory(result.data,detail.original.organization_id,detail.original.event_id,context.student,detail.effective.revision);
     return parsed?{status:"available",value:parsed}:{status:"unavailable"};
   }catch{return {status:"unavailable"};}
 }
