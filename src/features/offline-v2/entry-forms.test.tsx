@@ -47,6 +47,66 @@ describe("registered entry interaction",()=>{
     await waitFor(()=>expect(sessionStorage.getItem(key)).toBeNull());
     expect(createRegisteredEvent).toHaveBeenLastCalledWith(intent,true);
   });
+  it("renders no v1 creation form in recovery-only mode without a pending intent",()=>{
+    const view=render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} enabled={false} recoveryOnly/>);
+    expect(view.container).toBeEmptyDOMElement();
+    expect(createRegisteredEvent).not.toHaveBeenCalled();
+  });
+  it("offers only explicit exact retry for a pending v1 intent in recovery-only mode",async()=>{
+    sessionStorage.setItem(key,JSON.stringify(intent));
+    vi.mocked(createRegisteredEvent).mockResolvedValue({status:"unconfirmed",message:"Response lost"});
+    render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} enabled={false} recoveryOnly/>);
+    const form=screen.getByRole("form",{name:"Recover pending historical event creation"});
+    expect(within(form).getByText(/Only this original payload can be retried/)).toBeInTheDocument();
+    expect(within(form).queryByLabelText("Event title")).not.toBeInTheDocument();
+    expect(within(form).queryByLabelText("Starts (Philippine time)")).not.toBeInTheDocument();
+    expect(within(form).queryByRole("button",{name:"Create draft event"})).not.toBeInTheDocument();
+    fireEvent.click(within(form).getByLabelText(/Retry this exact original request/));
+    fireEvent.submit(form);
+    await waitFor(()=>expect(screen.getByRole("alert")).toHaveTextContent("Response lost"));
+    expect(createRegisteredEvent).toHaveBeenCalledExactlyOnceWith(intent,true);
+    expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(intent);
+  });
+  it("keeps a pending v1 request blocking new A2 creation",()=>{
+    sessionStorage.setItem(key,JSON.stringify(intent));
+    render(<><RegisteredCreateForm actor={ACTOR} organizationId={ORG} enabled={false} recoveryOnly/>
+      <RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled population={null}/></>);
+    expect(screen.getByRole("form",{name:"Recover pending historical event creation"})).toBeInTheDocument();
+    expect(screen.getByText(/An unresolved request belongs to the other obligation version/)).toBeInTheDocument();
+    expect(screen.queryByRole("form",{name:"Create A2 draft event"})).not.toBeInTheDocument();
+    expect(createRegisteredEvent).not.toHaveBeenCalled();
+  });
+  it("keeps a pending A2 request recoverable only through the A2 form",async()=>{
+    const a2Intent={obligationVersion:2,actorId:ACTOR,organizationId:ORG,requestId:OUT,title:"Synthetic A2 event",
+      startsAt:"2027-01-01T08:00:00+08:00",endsAt:"2027-01-01T13:00:00+08:00",
+      audience:{regular:{mode:"selected",pairs:[{program_code:"BSIT",year_level:1}]},officer:{mode:"disabled",pairs:[]}}};
+    sessionStorage.setItem(key,JSON.stringify(a2Intent));
+    vi.mocked(createRegisteredEvent).mockResolvedValue({status:"unconfirmed",message:"Response lost"});
+    render(<><RegisteredCreateForm actor={ACTOR} organizationId={ORG} enabled={false} recoveryOnly/>
+      <RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled={false} population={null}/></>);
+    expect(screen.queryByRole("form",{name:"Recover pending historical event creation"})).not.toBeInTheDocument();
+    expect(screen.getByText(/An unresolved request belongs to the other obligation version/)).toBeInTheDocument();
+    const form=screen.getByRole("form",{name:"Create A2 draft event"});
+    expect(within(form).queryByLabelText("Event title")).not.toBeInTheDocument();
+    fireEvent.click(within(form).getByLabelText(/Retry this exact original request/));
+    fireEvent.submit(form);
+    await waitFor(()=>expect(screen.getByRole("alert")).toHaveTextContent("Response lost"));
+    expect(createRegisteredEvent).toHaveBeenCalledExactlyOnceWith(a2Intent,true);
+    expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(a2Intent);
+  });
+  it("fails closed when creation intent storage is corrupt or unavailable",()=>{
+    sessionStorage.setItem(key,"{invalid");
+    const corrupt=render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} enabled={false} recoveryOnly/>);
+    expect(corrupt.getByRole("alert")).toHaveTextContent("Creation intent storage is unavailable or invalid");
+    expect(corrupt.queryByRole("form")).not.toBeInTheDocument();
+    corrupt.unmount();
+    const getItem=vi.spyOn(Storage.prototype,"getItem").mockImplementation(()=>{throw new Error("storage blocked");});
+    render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} enabled={false} recoveryOnly/>);
+    expect(screen.getByRole("alert")).toHaveTextContent("Creation intent storage is unavailable or invalid");
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
+    expect(createRegisteredEvent).not.toHaveBeenCalled();
+    getItem.mockRestore();
+  });
   it("does not expose a previous account's pending intent",()=>{
     sessionStorage.setItem(key,JSON.stringify(intent));
     render(<RegisteredCreateForm actor={OUT} organizationId={ORG} enabled={false}/>);

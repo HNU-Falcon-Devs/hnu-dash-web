@@ -173,13 +173,8 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                         </ul>}
                       <EntryPager root={successorHref} offset={successorOffset} hasNext={successorOffset+ENTRY_PAGE_SIZE<successor.total} name="policy-2 events"/>
                     </>}
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardHeader><CardTitle>Create historical-obligation policy-2 draft event</CardTitle></CardHeader>
-                  <CardContent>
-                    {successor ? <RegisteredCreateForm key={successor.actor+":"+id} actor={successor.actor} organizationId={id} enabled={successor.creation_enabled}/> :
-                      <p>Creation unavailable until the Backend capability and account are verified.</p>}
+                    <RegisteredCreateForm key={auth.actor+":"+id+":legacy-recovery"} actor={auth.actor}
+                      organizationId={id} enabled={false} version={1} recoveryOnly/>
                   </CardContent>
                 </Card>
                 <Card><CardHeader><CardTitle>A2 obligation events</CardTitle></CardHeader><CardContent className="space-y-4">

@@ -35,6 +35,7 @@ const draft = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  sessionStorage.clear();
   vi.mocked(getVerifiedSession).mockResolvedValue({ status: "authenticated", email: "staff@hnu.edu.ph",actor:EVENT,client:{from,rpc} } as unknown as VerifiedSession);
   vi.mocked(sameVerifiedSession).mockResolvedValue(true);
   orgOne.mockResolvedValue({ data: { id: ORG, name: "COECS", slug: "coecs" }, error: null });
@@ -74,7 +75,8 @@ describe("organization-scoped draft event page", () => {
   it("shows create and edit controls when Backend approves active leader or admin", async () => {
     rpc.mockResolvedValue({ data: true, error: null });
     await display();
-    expect(screen.getByRole("form", { name: "Create draft event" })).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Create draft event" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Recover pending historical event creation" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Manage roster" }))
       .toHaveAttribute("href", `/organizations/${ORG}/events/${EVENT}/roster`);
     expect(screen.getByRole("link", { name: "Manage Staff & activation" }))
@@ -90,7 +92,8 @@ describe("organization-scoped draft event page", () => {
     rpc.mockResolvedValue({ data: true, error: null });
     eventRange.mockResolvedValue({ data: [{ ...draft, state: "OPEN" }, { ...draft, id: "event-frozen", roster_frozen_at: "2026-12-01T00:00:00Z" }], count:2, error: null });
     await display();
-    expect(screen.getByRole("form", { name: "Create draft event" })).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Create draft event" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Recover pending historical event creation" })).not.toBeInTheDocument();
     expect(screen.queryByText("Edit draft")).not.toBeInTheDocument();
   });
 
@@ -150,17 +153,55 @@ describe("organization-scoped draft event page", () => {
   });
 });
 
-it("lists explicit A2 routes separately from historical events and exposes A2 creation only when admitted",async()=>{
+it("lists historical and A2 operations separately while exposing only A2 creation",async()=>{
   rpc.mockResolvedValue({data:true,error:null});
+  vi.mocked(entryList).mockResolvedValue({actor:EVENT,creation_enabled:true,total:1,items:[{
+    event_id:EVENT,organization_id:ORG,title:"Historical policy-2",starts_at:draft.starts_at,ends_at:draft.ends_at,
+    target_year_levels:[1,3],state:"DRAFT",
+  }] as never});
   vi.mocked(obligationList).mockResolvedValue({actor:EVENT,email:"staff@hnu.edu.ph",creation_enabled:true,total:1,population:[{program_code:"BSIT",year_level:1}],
     items:[{policy_version:2,obligation_version:2,event_id:EVENT,organization_id:ORG,title:"A2 synthetic",starts_at:draft.starts_at,ends_at:draft.ends_at,
       state:"DRAFT",roster_frozen_at:null,opened_at:null,closed_at:null,sync_deadline:null,
       audience:{regular:{mode:"selected",pairs:[{program_code:"BSIT",year_level:1}]},officer:{mode:"disabled",pairs:[]}}}]});
   await display();
+  const historical=screen.getByRole("list",{name:"Registered policy-2 events"});
+  expect(within(historical).getByText("Historical policy-2")).toBeInTheDocument();
+  expect(within(historical).getByRole("link",{name:"View checkpoints and edit draft"})).toHaveAttribute("href",`/organizations/${ORG}/events/${EVENT}/checkpoints?policy=2`);
+  expect(within(historical).getByRole("link",{name:"Manage roster"})).toHaveAttribute("href",`/organizations/${ORG}/events/${EVENT}/roster?policy=2`);
+  expect(within(historical).getByRole("link",{name:"Manage Staff & operations"})).toHaveAttribute("href",`/organizations/${ORG}/events/${EVENT}/operations?policy=2`);
   const list=screen.getByRole("list",{name:"A2 obligation events"});
   expect(within(list).getByRole("link",{name:"Manage roster"})).toHaveAttribute("href",`/organizations/${ORG}/events/${EVENT}/roster?policy=2&obligation=2`);
   expect(screen.getByRole("form",{name:"Create A2 draft event"})).toBeInTheDocument();
-  expect(screen.getByRole("form",{name:"Create draft event"})).toBeInTheDocument();
+  expect(screen.queryByRole("form",{name:"Create draft event"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("form",{name:"Recover pending historical event creation"})).not.toBeInTheDocument();
+});
+
+it("shows exact legacy creation recovery without exposing new v1 fields when discovery is unavailable",async()=>{
+  rpc.mockResolvedValue({data:true,error:null});
+  vi.mocked(entryList).mockResolvedValue(null);
+  sessionStorage.setItem("dash:entry:create:"+EVENT+":"+ORG,JSON.stringify({
+    actorId:EVENT,organizationId:ORG,requestId:"33333333-3333-4333-8333-333333333333",title:"Pending historical event",
+    startsAt:"2027-01-01T08:00:00+08:00",endsAt:"2027-01-01T13:00:00+08:00",yearLevels:[1,2],
+  }));
+  await display();
+  const recovery=screen.getByRole("form",{name:"Recover pending historical event creation"});
+  expect(within(recovery).getByText("Pending historical event")).toBeInTheDocument();
+  expect(within(recovery).getByLabelText(/Retry this exact original request/)).toBeRequired();
+  expect(within(recovery).queryByLabelText("Event title")).not.toBeInTheDocument();
+  expect(within(recovery).queryByRole("button",{name:"Create draft event"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("form",{name:"Create A2 draft event"})).not.toBeInTheDocument();
+});
+
+it("keeps A2 new creation disabled when its own authoritative admission response is false",async()=>{
+  rpc.mockResolvedValue({data:true,error:null});
+  vi.mocked(entryList).mockResolvedValue({items:[],total:0,creation_enabled:true,actor:EVENT});
+  vi.mocked(obligationList).mockResolvedValue({actor:EVENT,email:"staff@hnu.edu.ph",creation_enabled:false,total:0,
+    population:[{program_code:"BSIT",year_level:1}],items:[]});
+  await display();
+  const form=screen.getByRole("form",{name:"Create A2 draft event"});
+  expect(within(form).queryByLabelText("Event title")).not.toBeInTheDocument();
+  expect(within(form).queryByRole("button",{name:"Create A2 draft event"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("form",{name:"Create draft event"})).not.toBeInTheDocument();
 });
 
 it("does not publish event or population data after the verified actor changes",async()=>{
