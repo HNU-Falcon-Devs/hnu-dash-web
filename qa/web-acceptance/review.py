@@ -344,6 +344,7 @@ def self_test():
     class SyntheticPlaywrightTimeout(Exception): pass
     classifier_self_test(SyntheticPlaywrightTimeout)
     correlation_self_test()
+    locator_self_test()
     def good():
         rows=[dict(scenario=n,result='PASS',observed=dict(EXPECTED[i])) for i,n in enumerate(NAMES)]
         events=[dict(kind=3,stage=k,substage=k*1000+10,context=v[0],method=1,endpoint=v[1],detail=2,expected=1,abort_state=2) for k,v in LOSS_STAGES.items()]
@@ -398,6 +399,42 @@ def self_test():
     rows[-1]['observed']['network']=empty_network(); assert validate(rows)
     rows[-1]['observed']['network']['correlation']['error']=True; assert not validate(rows)
     print('PASS Head correlation complete, partial and late-failure receipts')
+
+def locator_self_test():
+    # Pure mocks: exercise selector wiring and destination readiness, not browser timing.
+    from unittest.mock import Mock, patch
+    p=Mock(); control=Mock(); checks=Mock(); samples=set()
+    p.evaluate.return_value=True
+    p.get_by_role.return_value=control
+    control.evaluate.return_value=True
+    control.get_by_role.return_value=control
+    control.first=control
+    with patch.dict(globals(),expect=checks,layouts=samples,step=Mock(),substage=11010):
+        why='  exact original café\n'
+        prepare(p,'decision',why,retry=True)
+        control.get_by_role.assert_any_call('textbox',name='Exact original reason',exact=True)
+        control.fill.assert_called_once_with(why)
+        checks.return_value.to_have_value.assert_called_once_with(why)
+        reason_control(control,False)
+        control.get_by_role.assert_any_call('textbox',name='Reason',exact=True)
+        p.reset_mock(); checks.reset_mock()
+        layout(p,False,'recovery')
+        p.get_by_role.assert_called_once_with('form',name='Recover original request',exact=True)
+        assert p.keyboard.press.call_count==2 and (False,'recovery') in samples
+        p.reset_mock(); checks.reset_mock()
+        layout(p,True,'list')
+        p.get_by_role.assert_any_call('heading',name='Attendance review',exact=True)
+        assert (True,'list') in samples and not p.keyboard.press.called
+        p.reset_mock(); checks.reset_mock()
+        checks.return_value.to_be_visible.side_effect=AssertionError
+        try:
+            layout(p,True,'lock')
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('unready positive form qualified')
+        assert not p.evaluate.called and (True,'lock') not in samples
+    print('PASS exact reason and layout readiness wiring (mocked)')
 
 def boundary():
     assert os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
@@ -841,10 +878,17 @@ def form(p,retry=False):
     return f
 
 def layout(p,compact,kind):
+    # Wait for the intended destination, never qualify a loading-state fallback.
+    assert kind in ('list','grant','case','lock','recovery')
+    if kind=='list':
+        heading=p.get_by_role('heading',name='Attendance review',exact=True)
+        expect(heading).to_be_visible()
+        f=None
+    else:
+        f=form(p,kind=='recovery')
     # No DOM dump. Observe real viewport, scroll width, visible keyboard focus.
     assert p.evaluate("()=>innerWidth===%d && document.documentElement.scrollWidth<=innerWidth" % (390 if compact else 1280))
-    f=p.get_by_role('form',name=re.compile('^(Confirm review operation|Recover original request)$'))
-    if f.count()==1:
+    if f is not None:
         target=f.get_by_role('checkbox')
         target.focus()
         assert target.evaluate("(e)=>document.activeElement===e")
@@ -857,6 +901,11 @@ def layout(p,compact,kind):
 
 def combobox(f,name):
     control=f.get_by_role('combobox',name=name,exact=True)
+    expect(control).to_have_count(1)
+    return control
+
+def reason_control(f,retry):
+    control=f.get_by_role('textbox',name='Exact original reason' if retry else 'Reason',exact=True)
     expect(control).to_have_count(1)
     return control
 
@@ -884,7 +933,9 @@ def prepare(p,kind,why,operation=None,outcome=None,evidence=False,retry=False):
             expect(control).to_have_value(value)
     if kind!='grant':
         step(start+5)
-        f.get_by_label('Exact original reason' if retry else 'Reason',exact=True).fill(why)
+        control=reason_control(f,retry)
+        control.fill(why)
+        expect(control).to_have_value(why)
     step(start+6)
     f.get_by_role('checkbox').check()
     step(start+7)
@@ -1276,7 +1327,7 @@ def main_matrix(browser):
     assert slot(a,'A')==raw
     check(10,forwarded_posts=1,revision=2,receipt_exact=True,retained_exact=True,reason_absent=True,digest_match=True,disappeared=True)
     go(a,app+'/events/recovery'); layout(a,False,'recovery')
-    expect(form(a,True).get_by_label('Exact original reason',exact=True)).to_have_value('')
+    expect(reason_control(form(a,True),True)).to_have_value('')
     deny_payload(a,'A',awhy.strip(),raw)
     before=histories()
     replay=recover(a,'A',raw,awhy,'decision'); assert replay==arow
@@ -1322,7 +1373,7 @@ def main_matrix(browser):
     h.get_by_role('link',name='Recover the exact original request',exact=True).click()
     expect(h).to_have_url(app+'/events/recovery')
     assert h.evaluate("()=>window.__qaDocument")==sentinel and h.evaluate("()=>window.__qaUUIDCalls")==0
-    expect(form(h,True).get_by_label('Exact original reason',exact=True)).to_have_value('')
+    expect(reason_control(form(h,True),True)).to_have_value('')
     layout(h,True,'recovery')
     h.evaluate("()=>window.__qaRestoreUUID()")
     unchanged(before); assert action_posts==posts; privacy(h,hwhy)
@@ -1406,7 +1457,7 @@ def main_matrix(browser):
         unchanged(before)
         go(h,review_url(R,la,ad)); main_text(h,'Capture: FINALIZED · Administrative status: LOCKED'); no_form(h)
         go(u,lock_url(R,la)); main_text(u,'Administrative status: LOCKED'); no_form(u)
-        go(u,app+'/events/recovery'); expect(form(u,True).get_by_label('Exact original reason',exact=True)).to_have_value('')
+        go(u,app+'/events/recovery'); expect(reason_control(form(u,True),True)).to_have_value('')
         deny_payload(u,'U',uwhy.strip(),raw)
         assert recover(u,'U',raw,uwhy,'lock')==urow
         rpc('U','lock_event_attendance_v1',lock_args(ui,uwhy.strip()),'23505','Clearance request conflicts')
