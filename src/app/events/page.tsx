@@ -44,7 +44,7 @@ export default async function EventsPage() {
             Choose an organization to view its events. Only organizations accessible to your account appear here.
           </p>
         </div>
-        <div className="flex flex-wrap gap-4"><Link className="underline text-dash-secondary" href="/events/recovery">Recover a review or lock request</Link><Link className="underline text-dash-secondary" href="/events/clearance">Clearance, settlement and request recovery</Link></div>
+        <div className="flex flex-wrap gap-4"><Link className="underline text-dash-secondary" href="/events/recovery">Recover a review or lock request</Link><Link className="underline text-dash-secondary" href="/events/clearance">Clearance, settlement and request recovery</Link>{identity?.student&&identity.organization_roles.some(r=>r.role==="leader")&&<Link className="underline text-dash-secondary" href="/events/audit">Organization audit reporting</Link>}</div>
         <Card>
           <CardHeader><CardTitle>Your organizations</CardTitle></CardHeader>
           <CardContent>

@@ -1,0 +1,22 @@
+@media print {
+  body:has(.audit-report-page) *:not(:has(.audit-print-ready[data-print-approved="true"])):not(.audit-print-ready[data-print-approved="true"]):not(.audit-print-ready[data-print-approved="true"] *) {
+    display: none !important;
+  }
+  body:has(.audit-report-page), body:has(.audit-report-page) *:has(.audit-print-ready[data-print-approved="true"]), .audit-print-ready[data-print-approved="true"], .audit-print-ready[data-print-approved="true"] * {
+    color: #000 !important;
+    background: #fff !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+  body:has(.audit-report-page) *:has(.audit-print-ready[data-print-approved="true"]) {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+  }
+  .audit-print-ready[data-print-approved="true"] { font-size: 10pt; }
+  .audit-print-ready[data-print-approved="true"] .audit-row { overflow-wrap: anywhere; white-space: pre-wrap; font-size: 9pt; break-inside: avoid; border-bottom: 1px solid #ccc; }
+  .audit-print-ready[data-print-approved="true"] h2, .audit-print-ready[data-print-approved="true"] h3 { break-after: avoid; }
+}
