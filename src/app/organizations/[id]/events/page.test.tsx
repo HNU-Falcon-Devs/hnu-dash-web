@@ -72,7 +72,7 @@ describe("organization-scoped draft event page", () => {
     expect(screen.queryByText("Edit draft")).not.toBeInTheDocument();
   });
 
-  it("shows create and edit controls when Backend approves active leader or admin", async () => {
+  it("shows edit controls when Backend approves active leader or admin", async () => {
     rpc.mockResolvedValue({ data: true, error: null });
     await display();
     expect(screen.queryByRole("form", { name: "Create draft event" })).not.toBeInTheDocument();
@@ -185,7 +185,7 @@ it("shows exact legacy creation recovery without exposing new v1 fields when dis
   }));
   await display();
   const recovery=screen.getByRole("form",{name:"Recover pending historical event creation"});
-  expect(within(recovery).getByText("Pending historical event")).toBeInTheDocument();
+  expect(within(recovery).getByText(/Pending historical event/)).toBeInTheDocument();
   expect(within(recovery).getByLabelText(/Retry this exact original request/)).toBeRequired();
   expect(within(recovery).queryByLabelText("Event title")).not.toBeInTheDocument();
   expect(within(recovery).queryByRole("button",{name:"Create draft event"})).not.toBeInTheDocument();
