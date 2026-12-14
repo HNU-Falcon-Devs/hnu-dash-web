@@ -23,7 +23,7 @@ describe("A2 setup interaction",()=>{
   it("retains exact A2 intent across version forms and gate/population changes",async()=>{
     sessionStorage.setItem(key,JSON.stringify(intent));
     vi.mocked(createRegisteredEvent).mockResolvedValue({status:"unconfirmed",message:"Response lost"});
-    render(<><RegisteredCreateForm actor={ACTOR} organizationId={ORG} enabled/><RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled={false} population={null}/></>);
+    render(<><RegisteredCreateForm actor={ACTOR} organizationId={ORG} enabled/><RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled={false} population={null} publicationEligibility="unavailable"/></>);
     expect(screen.queryByRole("form",{name:"Create draft event"})).not.toBeInTheDocument();
     expect(screen.getByText(/An unresolved request belongs to the other obligation version/)).toBeInTheDocument();
     const form=screen.getByRole("form",{name:"Create A2 draft event"});
@@ -32,6 +32,7 @@ describe("A2 setup interaction",()=>{
     await screen.findByText("Response lost");
     expect(createRegisteredEvent).toHaveBeenCalledExactlyOnceWith(intent,true);
     expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(intent);
+    expect(screen.queryByText(/Creation gates were closed at the publication check/)).not.toBeInTheDocument();
   });
   it("creates canonical mixed-program A2 payload without legacy year fields",async()=>{
     vi.mocked(createRegisteredEvent).mockResolvedValue({status:"unconfirmed",message:"Response lost"});

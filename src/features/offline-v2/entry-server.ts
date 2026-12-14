@@ -1,5 +1,6 @@
 // Cookie-backed consumer only. No service role, privileged fixture or direct v2 table read.
 import { createClient } from "@/lib/supabase/server";
+import { parseStaffCandidates,parsePublicationEligibility,STAFF_PAGE_SIZE,staffOffsetOk } from "@/lib/pilot-scoped-reads";
 import { parsePublicationGrace, type GraceRead } from "./publication-grace";
 import { uuid, parsePreparation, parsePage, compareTime, compareText } from "./contract";
 import { parseManaged, parseManagedList, parseRoster, ENTRY_PAGE_SIZE, type ManagedBase } from "./entry-contract";
@@ -86,6 +87,21 @@ export async function entryStaff(context: NonNullable<Awaited<ReturnType<typeof 
       (a,b)=>compareTime(a.assigned_at,b.assigned_at)||compareText(a.assignment_id,b.assignment_id));
     return page && page.length <= ENTRY_PAGE_SIZE && await sameEntryIdentity(context) ? page : null;
   } catch { return null; }
+}
+export async function entryStaffCandidates(context:NonNullable<Awaited<ReturnType<typeof managedEntry>>>,offset:number){
+  try{
+    const d=context.detail;
+    if(!staffOffsetOk(offset)||!d.capabilities.can_assign||!uuid(d.organization_id)||!uuid(d.event_id)||!await sameEntryIdentity(context))return null;
+    const r=await context.client.rpc("list_staff_candidates_v1",{p_organization_id:d.organization_id,p_purpose:"event",p_event_id:d.event_id,p_limit:STAFF_PAGE_SIZE,p_offset:offset});
+    return r.error||!await sameEntryIdentity(context)?null:parseStaffCandidates(r.data);
+  }catch{return null;}
+}
+export async function readPublicationEligibility(auth:EntryIdentity,org:string){
+  try{
+    if(!uuid(org)||!await sameEntryIdentity(auth))return null;
+    const r=await auth.client.rpc("get_publication_eligibility_v1",{p_organization_id:org});
+    return r.error||!await sameEntryIdentity(auth)?null:parsePublicationEligibility(r.data);
+  }catch{return null;}
 }
 export async function readPublicationGrace(context:NonNullable<Awaited<ReturnType<typeof managedEntry>>>):Promise<GraceRead> {
   try {

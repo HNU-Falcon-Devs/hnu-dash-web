@@ -1,0 +1,52 @@
+import {beforeEach,it,expect,vi} from "vitest";
+import {render,screen,fireEvent,within,waitFor} from "@testing-library/react";
+import {ClearanceDesk} from "./desk";
+import {loadDesignationCandidates,loadMembers,loadGrant} from "./actions";
+import {actor,linked,org,foreign,scheduleData} from "./test-fixtures";
+vi.mock("./actions",()=>({loadSeason:vi.fn(),loadSchedule:vi.fn(),loadMembers:vi.fn(),loadDesignationCandidates:vi.fn(),loadGrant:vi.fn(),loadEvents:vi.fn(),loadParticipants:vi.fn(),loadClearance:vi.fn(),loadSettlement:vi.fn()}));
+vi.mock("./recovery",()=>({ClearanceRecovery:()=>null,trackedRead:()=>null}));
+const id=(n:number)=>"33333333-3333-4333-8333-"+String(n).padStart(12,"0");
+const list=Array.from({length:100},(_,i)=>({user_id:id(i+1),full_name:i===0?"Synthetic Staff":null}));
+const organization={id:org,name:"Synthetic org",role:"leader" as const};
+beforeEach(()=>vi.resetAllMocks());
+function open(){
+  render(<ClearanceDesk actor={actor} linked={linked} admin={false} organizations={[organization,{...organization,id:foreign,name:"Other org"}]}/>);
+  fireEvent.change(screen.getByLabelText("Organization"),{target:{value:org}});
+  fireEvent.change(screen.getByLabelText("Operation area"),{target:{value:"grant"}});
+}
+it("pages eligible named and unlabeled Staff, clears selection on failed page and distinguishes authorized empty",async()=>{
+  vi.mocked(loadDesignationCandidates).mockResolvedValueOnce(list).mockResolvedValueOnce(null).mockResolvedValueOnce([]);
+  open();
+  fireEvent.click(screen.getByRole("button",{name:"Load / refresh eligible Staff"}));
+  const select=await screen.findByLabelText("Select eligible Staff");
+  expect(within(select).getByRole("option",{name:"Synthetic Staff · "+id(1)})).toHaveValue(id(1));
+  expect(within(select).getByRole("option",{name:"Name unavailable · "+id(2)})).toHaveValue(id(2));
+  fireEvent.change(select,{target:{value:id(2)}});
+  fireEvent.click(screen.getByRole("button",{name:"More Staff"}));
+  await screen.findByRole("alert");
+  expect(loadDesignationCandidates).toHaveBeenLastCalledWith({actor,linked},org,100);
+  expect(screen.queryByLabelText("Select eligible Staff")).not.toBeInTheDocument();
+  expect(screen.queryByText(/No eligible Staff/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Load / refresh eligible Staff"}));
+  await screen.findByText(/No eligible Staff on this authorized page/);
+  expect(loadDesignationCandidates).toHaveBeenLastCalledWith({actor,linked},org,0);
+  expect(screen.queryByRole("button",{name:"More Staff"})).not.toBeInTheDocument();
+});
+it("keeps stale revocation outside the eligible designation list and resets on organization change",async()=>{
+  vi.mocked(loadDesignationCandidates).mockResolvedValue([]);
+  vi.mocked(loadMembers).mockResolvedValue([{user:foreign,role:"staff",active:false,revision:"2"}]);
+  vi.mocked(loadGrant).mockResolvedValue({grant:{organization_id:org,user_id:foreign,head_revision:scheduleData.head_revision,membership_revision:"2",revision:"1",designated:true,active:false},member:{role:"staff",active:false,revision:"2"}});
+  open();
+  fireEvent.click(screen.getByRole("button",{name:"Load / refresh eligible Staff"}));
+  await screen.findByText(/No eligible Staff on this authorized page/);
+  fireEvent.click(screen.getByRole("button",{name:"Find existing or stale designation to revoke"}));
+  const select=await screen.findByLabelText("Select membership to inspect for revocation (Auth user UUID)");
+  fireEvent.change(select,{target:{value:foreign}});
+  fireEvent.click(screen.getByRole("button",{name:"Inspect settlement designation"}));
+  expect(await screen.findByRole("button",{name:"Revoke designation"})).toBeEnabled();
+  expect(loadGrant).toHaveBeenCalledWith({actor,linked},org,foreign);
+  expect(screen.queryByRole("button",{name:"Grant settlement designation"})).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Organization"),{target:{value:foreign}});
+  await waitFor(()=>expect(screen.queryByRole("button",{name:"Revoke designation"})).not.toBeInTheDocument());
+  expect(screen.queryByLabelText("Select membership to inspect for revocation (Auth user UUID)")).not.toBeInTheDocument();
+});

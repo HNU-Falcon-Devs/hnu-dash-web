@@ -2,7 +2,7 @@ import {beforeEach,describe,it,expect,vi} from "vitest";
 import {createClient} from "@/lib/supabase/server";
 import {revalidatePath} from "next/cache";
 import {createRegisteredEvent,mutateRegisteredEvent} from "./entry-actions";
-import {entryList,managedEntry,canFreeze} from "./entry-server";
+import {entryList,managedEntry,canFreeze,entryStaffCandidates,readPublicationEligibility} from "./entry-server";
 import {registeredOrganizerContext,registeredOrganizerRpc} from "./registered-transport";
 import {organizerContext,type ManagedEvent,type CreationIntent} from "./entry-contract";
 import {ACTOR,ORG,EVENT,IN,OUT,context,openSummary} from "./test-fixtures";
@@ -81,6 +81,43 @@ describe("registered cookie-backed actions",()=>{
     const result=await createRegisteredEvent(intent,true);
     expect(result).toMatchObject({status:"rejected",message:expect.stringMatching(/no committed receipt/i)});
     expect(rpc.mock.calls.filter(([name])=>name==="create_event_v2")).toHaveLength(1);
+  });
+  it("reads bounded event Staff candidates in exact scope and rejects malformed/denied/changed identity results",async()=>{
+    const ctx=(await managedEntry(ORG,EVENT,ACTOR))!;
+    const original=rpc.getMockImplementation()!;
+    let response:{data:unknown;error:{code:string}|null}=ok([{user_id:IN,full_name:"Synthetic Staff"},{user_id:OUT,full_name:null}]);
+    rpc.mockImplementation(async(name,args)=>name==="list_staff_candidates_v1"?response:original(name,args));
+    expect(await entryStaffCandidates(ctx,100)).toEqual(response.data);
+    expect(rpc).toHaveBeenCalledWith("list_staff_candidates_v1",{p_organization_id:ORG,p_purpose:"event",p_event_id:EVENT,p_limit:100,p_offset:100});
+    response=ok([]);
+    expect(await entryStaffCandidates(ctx,0)).toEqual([]);
+    response=ok([{user_id:IN,full_name:null,extra:true}]);
+    expect(await entryStaffCandidates(ctx,0)).toBeNull();
+    response=ok([{user_id:IN,full_name:null}]);
+    getUser.mockResolvedValue({data:{user:{id:OUT}},error:null});
+    expect(await entryStaffCandidates(ctx,0)).toBeNull();
+    getUser.mockResolvedValue({data:{user:{id:ACTOR}},error:null});
+    rpc.mockImplementation(async(name,args)=>name==="list_staff_candidates_v1"?denied:original(name,args));
+    expect(await entryStaffCandidates(ctx,0)).toBeNull();
+    expect(await entryStaffCandidates(ctx,-100)).toBeNull();
+  });
+  it("reads publication status independently from creation and discards denied or mismatched identity",async()=>{
+    const ctx=(await managedEntry(ORG,EVENT,ACTOR))!;
+    const original=rpc.getMockImplementation()!;
+    let response:{data:unknown;error:{code:string}|null}=ok({status:"enabled"});
+    rpc.mockImplementation(async(name,args)=>name==="get_publication_eligibility_v1"?response:original(name,args));
+    for(const status of ["enabled","disabled","unavailable"]){
+      response=ok({status});expect(await readPublicationEligibility(ctx,ORG)).toBe(status);
+    }
+    expect(rpc).toHaveBeenCalledWith("get_publication_eligibility_v1",{p_organization_id:ORG});
+    response=ok({status:"disabled",extra:true});expect(await readPublicationEligibility(ctx,ORG)).toBeNull();
+    response=denied;expect(await readPublicationEligibility(ctx,ORG)).toBeNull();
+    response=ok({status:"enabled"});
+    rpc.mockImplementation(async(name,args)=>{
+      if(name==="get_publication_eligibility_v1"){getUser.mockResolvedValue({data:{user:{id:OUT}},error:null});return response;}
+      return original(name,args);
+    });
+    expect(await readPublicationEligibility(ctx,ORG)).toBeNull();
   });
   it("rejects wrong version, org, and actor before dispatching setup mutations",async()=>{
     expect(await managedEntry(EVENT,EVENT)).toBeNull();
