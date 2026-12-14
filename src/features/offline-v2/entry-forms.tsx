@@ -3,10 +3,12 @@
 import { createContext, useContext, useState, useActionState, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { flushSync } from "react-dom";
 import { EventFields } from "@/app/organizations/[id]/events/event-form";
 import { formatManila, validateDraftEvent } from "@/app/organizations/[id]/events/validation";
-import { createRegisteredEvent, mutateRegisteredEvent, type SetupKind, type SetupState } from "./entry-actions";
-import { uuid } from "./contract";
+import { createRegisteredEvent, mutateRegisteredEvent, type SetupKind, type SetupState, type ConfirmedSetupRefresh } from "./entry-actions";
+import { uuid, sameTime } from "./contract";
 import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/checkpoints/validation";
 import { ENTRY_PAGE_SIZE, parseIntent } from "./entry-contract";
 import { draftObligation, parseObligationIntent, isObligationIntent, isObligationEvent, ruleForm, type EntryIntent, type EntryEvent, type Pair } from "./obligation-contract";
@@ -127,20 +129,46 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
   </section>;
 }
 
-const SetupBoundary=createContext<{begin:()=>boolean;finish:(reload:boolean)=>void}|null>(null);
-export function RegisteredSetupBoundary({children}:{children:ReactNode}) {
-  const lock=useRef(false);
+function includesConfirmed(event:EntryEvent|undefined,expected:ConfirmedSetupRefresh):boolean {
+  return !!event&&(expected.kind==="checkpoint"?event.checkpoints.some(p=>p.checkpoint_id===expected.checkpointId):
+    event.state!=="DRAFT"&&sameTime(event.opened_at,expected.openedAt));
+}
+const SetupBoundary=createContext<{begin:()=>boolean;finish:(reload:boolean,confirmed?:SetupState)=>void;active:()=>boolean}|null>(null);
+export function RegisteredSetupBoundary({children,event}:{children:ReactNode;event?:EntryEvent}) {
+  const router=useRouter();
+  const lock=useRef(false),live=useRef(false),currentEvent=useRef(event);
+  const feedback=useRef<HTMLParagraphElement>(null);
   const [busy,setBusy]=useState(false),[blocked,setBlocked]=useState(false);
+  const [confirmed,setConfirmed]=useState<SetupState|null>(null);
+  const refreshed=confirmed?.confirmedRefresh?includesConfirmed(event,confirmed.confirmedRefresh):false;
+  const awaiting=confirmed!==null&&!refreshed;
+  useLayoutEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
+  useLayoutEffect(()=>{currentEvent.current=event;lock.current=busy||blocked||awaiting;},[event,busy,blocked,awaiting]);
+  useEffect(()=>{if(confirmed)feedback.current?.focus();},[confirmed]);
   const begin=()=>{
-    if(lock.current) return false;
-    lock.current=true;setBusy(true);return true;
+    if(lock.current||!live.current) return false;
+    lock.current=true;
+    // Action-state transitions may defer parent updates until the action
+    // resolves. Lock the visible sibling controls before dispatch as well.
+    flushSync(()=>{setBusy(true);setConfirmed(null);});
+    return true;
   };
-  const finish=(reload:boolean)=>{
-    lock.current=reload;setBusy(false);setBlocked(reload);
+  const finish=(reload:boolean,result?:SetupState)=>{
+    if(!live.current)return;
+    lock.current=reload||!!result;setBusy(false);setBlocked(reload&&!result);
+    if(result?.confirmedRefresh){
+      setConfirmed(result);
+      // A Server Action revalidation may already have delivered fresh props.
+      // Otherwise request one read-only refresh; never unlock on dispatch alone.
+      if(!includesConfirmed(currentEvent.current,result.confirmedRefresh)){
+        try{router.refresh();}catch{/* keep confirmed feedback and reload fallback */}
+      }
+    }
   };
-  return <SetupBoundary.Provider value={{begin,finish}}>
-    <fieldset disabled={busy||blocked} aria-busy={busy} className="min-w-0 space-y-6">{children}</fieldset>
-    {blocked&&<p role="status">Review authoritative event state before another setup action. <Button type="button" variant="outline" onClick={()=>window.location.reload()}>Reload event</Button></p>}
+  return <SetupBoundary.Provider value={{begin,finish,active:()=>live.current}}>
+    <fieldset disabled={busy||blocked||awaiting} aria-busy={busy} className="min-w-0 space-y-6">{children}</fieldset>
+    {confirmed&&<p ref={feedback} tabIndex={-1} role="status" aria-live="polite">{confirmed.message} {refreshed?"Authoritative event state refreshed.":"Refreshed event state has not been verified. Reload if it remains unavailable."}</p>}
+    {(blocked||awaiting)&&<p role="status">Review authoritative event state before another setup action. <Button type="button" variant="outline" onClick={()=>window.location.reload()}>Reload event</Button></p>}
   </SetupBoundary.Provider>;
 }
 
@@ -161,9 +189,11 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
   const observed=event.checkpoints.find(p=>p.checkpoint_id===storedId);
   const storageBlocked=isCreate&&raw!==null&&!storedId;
   const [state,action,pending]=useActionState(async(prior:SetupState, form:FormData):Promise<SetupState>=>{
-    if(lock.current||prior.reloadRequired||(boundary&&!boundary.begin())) return {status:"error",message:"Reload current event state before another action.",reloadRequired:true};
+    if(lock.current||prior.reloadRequired) return {status:"error",message:"Reload current event state before another action.",reloadRequired:true};
+    if(boundary&&!boundary.begin())return prior;
     lock.current=true;
     let reload=true;
+    let confirmed:SetupState|undefined;
     try {
       if(isCreate) {
         const saved=readIntent(key);
@@ -182,12 +212,22 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
       if(assignmentId) form.set("assignment_id",assignmentId);
       if(staffOffset!==undefined) form.set("staff_offset",String(staffOffset));
       const result=a2?await mutateRegisteredEvent(kind,event.organization_id,event.event_id,event.actor_id,form,2,event.role):await mutateRegisteredEvent(kind,event.organization_id,event.event_id,event.actor_id,form);
-      if(!live.current)return {status:"error",message:"Scope changed. Reload and reconcile original outcome.",reloadRequired:true};
-      if(isCreate&&result.status==="success"&&readIntent(key)===form.get("checkpoint_id")) writeIntent(key,null);
+      const refreshable=result.status==="success"&&result.confirmedRefresh&&boundary?.active();
+      // Opening can remove this form during the action's route revalidation.
+      // The scope-keyed boundary survives that expected removal.
+      if(!live.current&&!refreshable)return {status:"error",message:"Scope changed. Reload and reconcile original outcome.",reloadRequired:true};
+      if(isCreate&&result.status==="success"){
+        if(readIntent(key)!==form.get("checkpoint_id"))return {status:"error",message:"Stored checkpoint intent changed. Reload and reconcile before acting again.",reloadRequired:true};
+        writeIntent(key,null);
+      }
       reload=result.reloadRequired===true;
+      if(refreshable){
+        confirmed=result;
+        return {status:"success",message:""};
+      }
       return result;
     } catch { return {status:"error",message:"Outcome unconfirmed. Reload and reconcile authoritative state before acting again.",reloadRequired:true}; }
-    finally {lock.current=false;boundary?.finish(reload);}
+    finally {lock.current=false;boundary?.finish(reload,confirmed);}
   },initial);
   useEffect(()=>{if(state.message) feedback.current?.focus();},[state]);
   return <form action={action} aria-label={label} aria-busy={pending} className="space-y-3">

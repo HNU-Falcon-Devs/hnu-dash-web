@@ -1,5 +1,6 @@
 import {beforeEach,describe,it,expect,vi} from "vitest";
 import {createClient} from "@/lib/supabase/server";
+import {revalidatePath} from "next/cache";
 import {createRegisteredEvent,mutateRegisteredEvent} from "./entry-actions";
 import {entryList,managedEntry,canFreeze} from "./entry-server";
 import {registeredOrganizerContext,registeredOrganizerRpc} from "./registered-transport";
@@ -94,6 +95,39 @@ describe("registered cookie-backed actions",()=>{
     detail=ready;
     expect((await mutateRegisteredEvent("open",ORG,EVENT,ACTOR,form({confirm_open:"yes"}))).message).toMatch(/No effective prepared Staff/);
     expect(rpc.mock.calls.some(([name])=>name==="open_event_v2"||name==="freeze_event_roster_v2")).toBe(false);
+  });
+  it("returns an opening refresh marker only after the receipt matches the scoped reread",async()=>{
+    detail=ready;
+    const impl=rpc.getMockImplementation()!;
+    rpc.mockImplementation(async(name,args)=>{
+      if(name==="open_event_v2"){
+        detail=open;
+        return ok({policy_version:2,event_id:EVENT,event_state:"OPEN",opened_at:opened,active_assignment_count:0,prepared_assignment_count:0});
+      }
+      return impl(name,args);
+    });
+    vi.mocked(revalidatePath).mockImplementationOnce(()=>{throw Error("route refresh unavailable");});
+    const result=await mutateRegisteredEvent("open",ORG,EVENT,ACTOR,form({confirm_open:"yes",ack_no_prepared:"yes"}));
+    expect(result).toMatchObject({status:"success",confirmedRefresh:{kind:"open",openedAt:opened}});
+    expect(rpc.mock.calls.filter(([name])=>name==="open_event_v2")).toHaveLength(1);
+    detail=ready;
+    rpc.mockImplementation(async(name,args)=>name==="open_event_v2"
+      ?ok({policy_version:2,event_id:EVENT,event_state:"OPEN",opened_at:opened,active_assignment_count:0,prepared_assignment_count:0}):impl(name,args));
+    expect(await mutateRegisteredEvent("open",ORG,EVENT,ACTOR,form({confirm_open:"yes",ack_no_prepared:"yes"}))).toMatchObject({status:"error",reloadRequired:true});
+  });
+  it("requires the confirmed checkpoint to exist in the authoritative reread before returning a refresh marker",async()=>{
+    const impl=rpc.getMockImplementation()!;
+    const checkpoint={...context.checkpoints[0],opens_at:"2027-01-01T01:00:00Z"};
+    const fields={checkpoint_id:IN,label:checkpoint.label,direction:"IN",opens_at:"2027-01-01T09:00",closes_at:"2027-01-01T10:00",sort_order:"1"};
+    const result=ok({policy_version:2,event_id:EVENT,...checkpoint});
+    rpc.mockImplementation(async(name,args)=>name==="save_event_checkpoint_v2"?result:impl(name,args));
+    expect(await mutateRegisteredEvent("create-checkpoint",ORG,EVENT,ACTOR,form(fields))).toMatchObject({status:"error",reloadRequired:true});
+    rpc.mockImplementation(async(name,args)=>{
+      if(name==="save_event_checkpoint_v2"){detail={...draft,checkpoints:[checkpoint]};return result;}
+      return impl(name,args);
+    });
+    expect(await mutateRegisteredEvent("create-checkpoint",ORG,EVENT,ACTOR,form(fields))).toMatchObject({status:"success",confirmedRefresh:{kind:"checkpoint",checkpointId:IN}});
+    expect(revalidatePath).toHaveBeenCalledWith("/organizations/"+ORG+"/events/"+EVENT+"/checkpoints");
   });
   it("refreshes and reports readiness changes rather than auto-acknowledging",async()=>{
     detail={...ready,active_assignment_count:1,prepared_assignment_count:1};

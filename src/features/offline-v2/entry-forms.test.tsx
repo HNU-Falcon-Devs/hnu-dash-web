@@ -1,9 +1,11 @@
 import {beforeEach,describe,it,expect,vi} from "vitest";
-import {fireEvent,render,screen,waitFor,within} from "@testing-library/react";
+import {act,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {RegisteredCreateForm,RegisteredOpenForm,RegisteredSetupBoundary,RegisteredSetupForm} from "./entry-forms";
 import {createRegisteredEvent,mutateRegisteredEvent} from "./entry-actions";
 import {ACTOR,ORG,EVENT,IN,OUT,context} from "./test-fixtures";
 import type {ManagedEvent,CreationIntent} from "./entry-contract";
+const refresh=vi.hoisted(()=>vi.fn());
+vi.mock("next/navigation",()=>({useRouter:()=>({refresh})}));
 vi.mock("./entry-actions",()=>({createRegisteredEvent:vi.fn(),mutateRegisteredEvent:vi.fn()}));
 const intent:CreationIntent={actorId:ACTOR,organizationId:ORG,requestId:IN,title:"Synthetic event",startsAt:"2027-01-01T08:00:00+08:00",endsAt:"2027-01-01T13:00:00+08:00",yearLevels:[1,2]};
 const key="dash:entry:create:"+ACTOR+":"+ORG;
@@ -155,6 +157,62 @@ describe("registered entry interaction",()=>{
     expect(screen.queryByRole("button",{name:"Create draft event"})).not.toBeInTheDocument();
     expect(createRegisteredEvent).not.toHaveBeenCalled();
   });
+  it("unlocks checkpoint creation only when the confirmed checkpoint is in refreshed props",async()=>{
+    const draft={...event,roster_frozen_at:null,roster_count:null,capabilities:{...event.capabilities,can_edit:true}};
+    const cpKey="dash:entry:checkpoint:"+ACTOR+":"+ORG+":"+EVENT;
+    let created="";
+    vi.mocked(mutateRegisteredEvent).mockImplementation(async(_kind,_org,_event,_actor,form)=>{
+      created=String(form.get("checkpoint_id"));
+      expect(sessionStorage.getItem(cpKey)).toBe(created);
+      return {status:"success",message:"Backend confirmed the operation.",reloadRequired:true,confirmedRefresh:{kind:"checkpoint",checkpointId:created}};
+    });
+    const page=(e:ManagedEvent)=><RegisteredSetupBoundary event={e}>
+      {e.checkpoints.map(x=><p key={x.checkpoint_id}>{x.label}</p>)}
+      <RegisteredSetupForm event={e} kind="create-checkpoint" label="Create checkpoint">
+        <input name="label" defaultValue="New checkpoint"/><input name="direction" defaultValue="IN"/>
+        <input name="opens_at" defaultValue="2027-01-01T09:00"/><input name="closes_at" defaultValue="2027-01-01T10:00"/>
+        <input name="sort_order" defaultValue="3"/>
+      </RegisteredSetupForm>
+    </RegisteredSetupBoundary>;
+    const {rerender}=render(page(draft));
+    fireEvent.submit(screen.getByRole("form",{name:"Create checkpoint"}));
+    await screen.findByText(/Refreshed event state has not been verified/);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button",{name:"Create checkpoint"})).toBeDisabled();
+    expect(sessionStorage.getItem(cpKey)).toBeNull();
+    expect(screen.getByRole("button",{name:"Reload event"})).toBeVisible();
+    await act(async()=>{fireEvent.submit(screen.getByRole("form",{name:"Create checkpoint"}));});
+    expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1);
+    rerender(page({...draft,checkpoints:[...draft.checkpoints,{...draft.checkpoints[0],checkpoint_id:created,label:"New checkpoint",sort_order:3}]}));
+    expect(screen.getByText("New checkpoint")).toBeVisible();
+    expect(screen.getByText(/Authoritative event state refreshed/)).toBeVisible();
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Create checkpoint"})).toBeEnabled());
+    expect(screen.queryByRole("button",{name:"Reload event"})).not.toBeInTheDocument();
+  });
+  it("keeps opening confirmation after the open form disappears during route revalidation",async()=>{
+    let finish!:(s:Awaited<ReturnType<typeof mutateRegisteredEvent>>)=>void;
+    vi.mocked(mutateRegisteredEvent).mockImplementationOnce(async()=>new Promise(resolve=>{finish=resolve;}));
+    const page=(e:ManagedEvent)=><RegisteredSetupBoundary event={e}>
+      <p>{e.state}</p>
+      {e.capabilities.can_open&&<RegisteredOpenForm event={e}/>}
+      <RegisteredSetupForm event={e} kind="assign" label="Assign event Staff"/>
+    </RegisteredSetupBoundary>;
+    const {rerender}=render(page(event));
+    fireEvent.click(screen.getByLabelText(/I confirm opening/));
+    fireEvent.click(screen.getByLabelText(/I acknowledge opening/));
+    fireEvent.submit(screen.getByRole("form",{name:"Open policy-2 event"}));
+    await waitFor(()=>expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button",{name:"Assign event Staff"})).toBeDisabled();
+    const openedAt=context.starts_at;
+    rerender(page({...event,state:"OPEN",opened_at:openedAt,capabilities:{...event.capabilities,can_open:false}}));
+    expect(screen.getByRole("button",{name:"Assign event Staff"})).toBeDisabled();
+    await act(async()=>finish({status:"success",message:"Backend confirmed the operation.",reloadRequired:true,confirmedRefresh:{kind:"open",openedAt}}));
+    expect(screen.getByText("OPEN")).toBeVisible();
+    expect(screen.getByText(/Authoritative event state refreshed/)).toBeVisible();
+    expect(screen.queryByRole("button",{name:"Open policy-2 event"})).not.toBeInTheDocument();
+    expect(screen.getByRole("button",{name:"Assign event Staff"})).toBeEnabled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
   it("requires separate labelled confirmation for zero prepared staff and gates other setup actions",async()=>{
     vi.mocked(mutateRegisteredEvent).mockResolvedValue({status:"error",message:"Outcome unconfirmed",reloadRequired:true});
     render(<RegisteredSetupBoundary><RegisteredOpenForm event={event}/><RegisteredSetupForm event={event} kind="assign" label="Assign event Staff"/></RegisteredSetupBoundary>);
@@ -166,5 +224,6 @@ describe("registered entry interaction",()=>{
     await waitFor(()=>expect(screen.getByRole("button",{name:"Reload event"})).toBeInTheDocument());
     expect(screen.getByRole("button",{name:"Assign event Staff"})).toBeDisabled();
     expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
   });
 });
