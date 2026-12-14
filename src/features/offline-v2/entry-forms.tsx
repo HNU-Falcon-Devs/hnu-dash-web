@@ -116,7 +116,7 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
       {publicationEligibility==="enabled"?"Publication is enabled at this read: a new event would enroll for original attendance publication."
         :publicationEligibility==="disabled"?"Warning: publication is disabled at this read. A new event would not enroll for original attendance publication."
         :publicationEligibility==="unavailable"?"Creation gates were closed at the publication check. Publication eligibility is unavailable."
-        :"Publication eligibility could not be verified."} Gates can change before creation. Only the created event's publication grace confirms its enrollment.
+        :"Publication eligibility could not be verified."} Gates can change before creation. Only the created event&apos;s publication grace confirms its enrollment.
     </p>}
     {!hideRecoveryForm&&(foreignIntent?<p role="status">An unresolved request belongs to the other obligation version. Reconcile it there before creating any new event.</p>:raw===storageFailure||ready&&raw!==null&&!intent
       ? <p role="alert">Creation intent storage is unavailable or invalid. No new request will be sent. Resolve the original workflow with support.</p>
