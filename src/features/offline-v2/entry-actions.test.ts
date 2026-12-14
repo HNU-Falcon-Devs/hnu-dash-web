@@ -72,6 +72,16 @@ describe("registered cookie-backed actions",()=>{
     expect(rpc.mock.calls.filter(([name])=>name==="create_event_v2")).toHaveLength(1);
     expect(from).not.toHaveBeenCalled();
   });
+  it("treats an unreceipted retired v1 retry as a terminal rejection",async()=>{
+    const impl=rpc.getMockImplementation()!;
+    rpc.mockImplementation(async(name,args)=>name==="create_event_v2"
+      ?{data:null,error:{code:"55000",message:"Policy-2 obligation-version-1 creation is retired; use create_event_obligations_v2"}}
+      :impl(name,args));
+    const result=await createRegisteredEvent(intent,true);
+    expect(result.status).toBe("rejected");
+    expect(result.message).toMatch(/no committed receipt/i);
+    expect(rpc.mock.calls.filter(([name])=>name==="create_event_v2")).toHaveLength(1);
+  });
   it("rejects wrong version, org, and actor before dispatching setup mutations",async()=>{
     expect(await managedEntry(EVENT,EVENT)).toBeNull();
     expect(await managedEntry(ORG,EVENT,OUT)).toBeNull();
