@@ -67,6 +67,19 @@ describe("registered entry interaction",()=>{
     expect(createRegisteredEvent).toHaveBeenCalledExactlyOnceWith(intent,true);
     expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(intent);
   });
+  it("clears a terminally rejected pending v1 intent and unblocks A2 creation",async()=>{
+    sessionStorage.setItem(key,JSON.stringify(intent));
+    vi.mocked(createRegisteredEvent).mockResolvedValue({status:"rejected",message:"This pending v1 request has no committed receipt. New v1 creation is retired; discard it and create a new A2 event."});
+    render(<><RegisteredCreateForm actor={ACTOR} organizationId={ORG} enabled={false} recoveryOnly/>
+      <RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled population={[{program_code:"BSIT",year_level:1}]}/></>);
+    const form=screen.getByRole("form",{name:"Recover pending historical event creation"});
+    fireEvent.click(within(form).getByLabelText(/Retry this exact original request/));
+    fireEvent.submit(form);
+    await waitFor(()=>expect(sessionStorage.getItem(key)).toBeNull());
+    await waitFor(()=>expect(screen.queryByRole("form",{name:"Recover pending historical event creation"})).not.toBeInTheDocument());
+    expect(screen.getByRole("form",{name:"Create A2 draft event"})).toBeInTheDocument();
+    expect(createRegisteredEvent).toHaveBeenCalledExactlyOnceWith(intent,true);
+  });
   it("keeps a pending v1 request blocking new A2 creation",()=>{
     sessionStorage.setItem(key,JSON.stringify(intent));
     render(<><RegisteredCreateForm actor={ACTOR} organizationId={ORG} enabled={false} recoveryOnly/>
