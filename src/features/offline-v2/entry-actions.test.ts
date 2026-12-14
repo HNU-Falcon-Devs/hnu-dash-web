@@ -19,7 +19,7 @@ const intent:CreationIntent={actorId:ACTOR,organizationId:ORG,requestId:IN,title
 const receipt={policy_version:2,event_id:EVENT,organization_id:ORG,created_by:ACTOR,request_id:IN,created_at:frozen,state:"DRAFT",replayed:true};
 const ok=(data:unknown)=>({data,error:null});
 const denied={data:null,error:{code:"42501"}};
-const rpc=vi.fn<(name:string,args?:unknown)=>Promise<{data:unknown;error:{code:string}|null}>>();
+const rpc=vi.fn<(name:string,args?:unknown)=>Promise<{data:unknown;error:{code:string;message?:string}|null}>>();
 const getUser=vi.fn(async()=>({data:{user:{id:ACTOR}},error:null}));
 const from=vi.fn();
 let detail:ManagedEvent,enabled:boolean,creation:unknown;
@@ -71,6 +71,15 @@ describe("registered cookie-backed actions",()=>{
     expect((await createRegisteredEvent({...intent,title:"Changed original"},true)).status).toBe("conflict");
     expect(rpc.mock.calls.filter(([name])=>name==="create_event_v2")).toHaveLength(1);
     expect(from).not.toHaveBeenCalled();
+  });
+  it("treats an unreceipted retired v1 retry as a terminal rejection",async()=>{
+    const impl=rpc.getMockImplementation()!;
+    rpc.mockImplementation(async(name,args)=>name==="create_event_v2"
+      ?{data:null,error:{code:"55000",message:"Policy-2 obligation-version-1 creation is retired; use create_event_obligations_v2"}}
+      :impl(name,args));
+    const result=await createRegisteredEvent(intent,true);
+    expect(result).toMatchObject({status:"rejected",message:expect.stringMatching(/no committed receipt/i)});
+    expect(rpc.mock.calls.filter(([name])=>name==="create_event_v2")).toHaveLength(1);
   });
   it("rejects wrong version, org, and actor before dispatching setup mutations",async()=>{
     expect(await managedEntry(EVENT,EVENT)).toBeNull();

@@ -40,8 +40,8 @@ function restore(raw:string|null,actor:string,org:string):EntryIntent|null {
   catch { return null; }
 }
 
-export function RegisteredCreateForm({actor,organizationId,enabled,version=1,population=null}:{
-  actor:string;organizationId:string;enabled:boolean;version?:1|2;population?:Pair[]|null;
+export function RegisteredCreateForm({actor,organizationId,enabled,version=1,population=null,recoveryOnly=false}:{
+  actor:string;organizationId:string;enabled:boolean;version?:1|2;population?:Pair[]|null;recoveryOnly?:boolean;
 }) {
   // Only normalized event setup and a random request UUID are retained; no student,
   // token, credential or evidence data. A new account has a separate storage key.
@@ -93,9 +93,9 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
         writeIntent(key,null);
         return {status:"success",message:"Backend confirmed the original draft receipt and refreshed event. "+(result.replayed?"Exact replay. ":"")+"Event ID: "+result.eventId};
       }
-      // A definitive rejection of the first dispatch proves no creation;
-      // after ambiguity even a later denial is not proof of the original outcome.
-      if(result.status==="rejected"&&!retry) writeIntent(key,null);
+      // A definitive Backend rejection proves no creation, including on retry.
+      // Ambiguous transport and inaccessible-authority outcomes remain stored.
+      if(result.status==="rejected") writeIntent(key,null);
       return {status:"error",message:result.message};
     } catch {
       return {status:"error",message:"Creation outcome unavailable. If an original intent exists, retry only that intent."};
@@ -103,11 +103,13 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
   },initial);
   useEffect(()=>{if(state.message) feedback.current?.focus();},[state]);
   const ready=raw!==initialStorage&&raw!==storageFailure;
+  const hideRecoveryForm=recoveryOnly&&(raw===initialStorage||ready&&raw===null);
+  if(hideRecoveryForm&&!state.message)return null;
   return <section className="space-y-3">
-    {!enabled&&<p role="status">New policy-2 creation is disabled by the Backend. Existing registered events and exact creation recovery remain available.</p>}
-    {foreignIntent?<p role="status">An unresolved request belongs to the other obligation version. Reconcile it there before creating any new event.</p>:raw===storageFailure||ready&&raw!==null&&!intent
+    {!enabled&&!recoveryOnly&&<p role="status">New policy-2 creation is disabled by the Backend. Existing registered events and exact creation recovery remain available.</p>}
+    {!hideRecoveryForm&&(foreignIntent?<p role="status">An unresolved request belongs to the other obligation version. Reconcile it there before creating any new event.</p>:raw===storageFailure||ready&&raw!==null&&!intent
       ? <p role="alert">Creation intent storage is unavailable or invalid. No new request will be sent. Resolve the original workflow with support.</p>
-      : <form action={action} aria-label={version===2?"Create A2 draft event":"Create draft event"} className="space-y-4" aria-busy={pending}>
+      : <form action={action} aria-label={recoveryOnly?"Recover pending historical event creation":version===2?"Create A2 draft event":"Create draft event"} className="space-y-4" aria-busy={pending}>
         {intent ? <fieldset disabled={pending} className="space-y-3">
           <legend>Unresolved original creation request</legend>
           <p>{intent.title} · {formatManila(intent.startsAt)} – {formatManila(intent.endsAt)}</p>
@@ -120,8 +122,8 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
           {version===2&&population&&<AudienceFields population={population}/>}
           <Button type="submit" isLoading={pending}>{version===2?"Create A2 draft event":"Create draft event"}</Button>
         </fieldset>}
-        {state.message&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite">{state.message}</p>}
-      </form>}
+      </form>)}
+    {state.message&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite">{state.message}</p>}
   </section>;
 }
 
