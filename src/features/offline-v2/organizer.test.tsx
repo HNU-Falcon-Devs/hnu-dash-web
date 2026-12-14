@@ -375,6 +375,8 @@ describe("registered Operations evidence presentation",()=>{
     await waitFor(()=>expect(accounting).toHaveTextContent("Accounting: completed"));
     expect(state).toHaveTextContent("SYNCING");
     expect(screen.getByText(/Uploads are sealed; no new uploads are admitted/)).toBeVisible();
+    expect(screen.getByText(/Eligible Staff may still complete their preparation during SYNCING if it has not been terminally accounted for and the acknowledged count matches/)).toBeVisible();
+    expect(screen.getByText(/completion or permitted loss accounting/)).toBeVisible();
     h.setSummary({...ready,event_state:"FINALIZED",reconciliation_confirmed:true,can_finalize:false,finalized_at:cutoff,finalized_by:ACTOR,finalized_records:1});
     h.setResults([{event_id:EVENT,student_id:"000001",status:"ABSENT",required_checkpoint_count:2,accepted_checkpoint_count:0}]);
     fireEvent.click(screen.getByRole("button",{name:"Refresh authoritative evidence"}));
@@ -396,6 +398,10 @@ describe("registered Operations evidence presentation",()=>{
     h.setSummary(syncing);
     fireEvent.click(screen.getByRole("button",{name:"Refresh authoritative evidence"}));
     expect(await screen.findByText(/SYNCING is the upload and completion stage/)).toBeVisible();
+    expect(screen.getByText(/upload saved evidence before the upload deadline and seal/)).toBeVisible();
+    expect(screen.getByText(/even after the deadline or seal, until terminal accounting/)).toBeVisible();
+    expect(screen.getByText(/unresolved preparations still need accounting/)).toBeVisible();
+    expect(screen.getByText(/Exact authorized replays return existing receipts; they do not admit new uploads/)).toBeVisible();
     expect(screen.getByText(/does not prove every student attended/)).toBeVisible();
     expect(screen.queryByRole("form",{name:"Finalize event manually"})).not.toBeInTheDocument();
     expect(h.mutate).not.toHaveBeenCalled();
