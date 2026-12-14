@@ -4,6 +4,7 @@ import { createContext, useContext, useState, useActionState, useEffect, useLayo
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { flushSync } from "react-dom";
 import { EventFields } from "@/app/organizations/[id]/events/event-form";
 import { formatManila, validateDraftEvent } from "@/app/organizations/[id]/events/validation";
 import { createRegisteredEvent, mutateRegisteredEvent, type SetupKind, type SetupState, type ConfirmedSetupRefresh } from "./entry-actions";
@@ -146,7 +147,11 @@ export function RegisteredSetupBoundary({children,event}:{children:ReactNode;eve
   useEffect(()=>{if(confirmed)feedback.current?.focus();},[confirmed]);
   const begin=()=>{
     if(lock.current||!live.current) return false;
-    lock.current=true;setBusy(true);setConfirmed(null);return true;
+    lock.current=true;
+    // Action-state transitions may defer parent updates until the action
+    // resolves. Lock the visible sibling controls before dispatch as well.
+    flushSync(()=>{setBusy(true);setConfirmed(null);});
+    return true;
   };
   const finish=(reload:boolean,result?:SetupState)=>{
     if(!live.current)return;

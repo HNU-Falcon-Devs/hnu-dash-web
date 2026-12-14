@@ -181,12 +181,12 @@ describe("registered entry interaction",()=>{
     expect(screen.getByRole("button",{name:"Create checkpoint"})).toBeDisabled();
     expect(sessionStorage.getItem(cpKey)).toBeNull();
     expect(screen.getByRole("button",{name:"Reload event"})).toBeVisible();
-    fireEvent.submit(screen.getByRole("form",{name:"Create checkpoint"}));
+    await act(async()=>{fireEvent.submit(screen.getByRole("form",{name:"Create checkpoint"}));});
     expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1);
     rerender(page({...draft,checkpoints:[...draft.checkpoints,{...draft.checkpoints[0],checkpoint_id:created,label:"New checkpoint",sort_order:3}]}));
     expect(screen.getByText("New checkpoint")).toBeVisible();
     expect(screen.getByText(/Authoritative event state refreshed/)).toBeVisible();
-    expect(screen.getByRole("button",{name:"Create checkpoint"})).toBeEnabled();
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Create checkpoint"})).toBeEnabled());
     expect(screen.queryByRole("button",{name:"Reload event"})).not.toBeInTheDocument();
   });
   it("keeps opening confirmation after the open form disappears during route revalidation",async()=>{
@@ -202,6 +202,7 @@ describe("registered entry interaction",()=>{
     fireEvent.click(screen.getByLabelText(/I acknowledge opening/));
     fireEvent.submit(screen.getByRole("form",{name:"Open policy-2 event"}));
     await waitFor(()=>expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button",{name:"Assign event Staff"})).toBeDisabled();
     const openedAt=context.starts_at;
     rerender(page({...event,state:"OPEN",opened_at:openedAt,capabilities:{...event.capabilities,can_open:false}}));
     expect(screen.getByRole("button",{name:"Assign event Staff"})).toBeDisabled();
