@@ -50,7 +50,13 @@ export async function createRegisteredEvent(raw: EntryIntent, retry: boolean): P
     if(!await sameEntryIdentity(auth)) return {status:"unconfirmed",message:"Account changed; retain the original creation request."};
     if(result.error) {
       if(result.error.code==="23505") return {status:"conflict",message:"Original request conflicts. Retain it and escalate; do not replace the request."};
-      if(["42501","22023","55000"].includes(result.error.code)&&!retry)
+      if(result.error.code==="55000") {
+        const retiredV1=!a2&&result.error.message?.includes("Policy-2 obligation-version-1 creation is retired");
+        return {status:"rejected",message:retiredV1
+          ?"This pending v1 request has no committed receipt. New v1 creation is retired; discard it and create a new A2 event."
+          :"The organization or event state no longer permits this creation. Reload and review current state."};
+      }
+      if(["42501","22023"].includes(result.error.code)&&!retry)
         return {status:"rejected",message:"Backend rejected this initial creation request. No legacy creation was attempted."};
       return {status:"unconfirmed",message:"Creation is unconfirmed. Only the original request and payload may be retried."};
     }
