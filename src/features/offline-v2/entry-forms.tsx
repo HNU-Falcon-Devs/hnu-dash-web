@@ -103,10 +103,11 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
   },initial);
   useEffect(()=>{if(state.message) feedback.current?.focus();},[state]);
   const ready=raw!==initialStorage&&raw!==storageFailure;
-  if(recoveryOnly&&(raw===initialStorage||ready&&raw===null))return null;
+  const hideRecoveryForm=recoveryOnly&&(raw===initialStorage||ready&&raw===null);
+  if(hideRecoveryForm&&!state.message)return null;
   return <section className="space-y-3">
     {!enabled&&!recoveryOnly&&<p role="status">New policy-2 creation is disabled by the Backend. Existing registered events and exact creation recovery remain available.</p>}
-    {foreignIntent?<p role="status">An unresolved request belongs to the other obligation version. Reconcile it there before creating any new event.</p>:raw===storageFailure||ready&&raw!==null&&!intent
+    {!hideRecoveryForm&&(foreignIntent?<p role="status">An unresolved request belongs to the other obligation version. Reconcile it there before creating any new event.</p>:raw===storageFailure||ready&&raw!==null&&!intent
       ? <p role="alert">Creation intent storage is unavailable or invalid. No new request will be sent. Resolve the original workflow with support.</p>
       : <form action={action} aria-label={recoveryOnly?"Recover pending historical event creation":version===2?"Create A2 draft event":"Create draft event"} className="space-y-4" aria-busy={pending}>
         {intent ? <fieldset disabled={pending} className="space-y-3">
@@ -121,8 +122,8 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
           {version===2&&population&&<AudienceFields population={population}/>}
           <Button type="submit" isLoading={pending}>{version===2?"Create A2 draft event":"Create draft event"}</Button>
         </fieldset>}
-        {state.message&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite">{state.message}</p>}
-      </form>}
+      </form>)}
+    {state.message&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite">{state.message}</p>}
   </section>;
 }
 
