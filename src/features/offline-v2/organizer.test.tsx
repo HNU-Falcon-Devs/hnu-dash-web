@@ -167,15 +167,51 @@ describe("fixture-only manager interactions",()=>{
     fireEvent.click(screen.getByRole("button",{name:"Refresh authoritative evidence"}));
     fireEvent.click(await screen.findByRole("button",{name:"Open closure dialog"}));
     const form=await screen.findByRole("form",{name:"Close event manually"});
-    const input=within(form).getByRole("textbox",{name:"Effective start Entry"});
+    const input=within(form).getByLabelText("Effective start Entry",{exact:true});
     const button=within(form).getByRole("button",{name:"Close event manually"});
     expect(button).toBeDisabled();
     fireEvent.change(input,{target:{value:"bad"}});
     expect(input).toBeEnabled();
     expect(within(form).getByRole("alert")).toHaveTextContent(/Invalid schedule/);
-    fireEvent.change(input,{target:{value:context.checkpoints[0].opens_at}});
+    fireEvent.change(input,{target:{value:"2027-01-01T11:00"}});
+    expect(within(form).getByRole("alert")).toHaveTextContent(/Invalid schedule/);
+    fireEvent.change(input,{target:{value:"2027-01-01T09:00"}});
     expect(within(form).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(form).getByText(/Manila offset: 2027-01-01T09:00:00.000001\+08:00 · UTC: 2027-01-01T01:00:00.000001Z/)).toBeVisible();
+    expect(within(form).getByLabelText("Fractional seconds for Effective start Entry")).toHaveValue("000001");
     expect(h.mutate).not.toHaveBeenCalled();
+  });
+  it("converts Manila closure edits exactly and retries the immutable request after response loss",async()=>{
+    const h=harness();await h.manager.refresh();
+    h.mutate.mockImplementationOnce(async()=>{h.setSummary(syncing);throw Error("lost response");});
+    render(<RegisteredOrganizer manager={h.manager}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Open closure dialog"}));
+    const form=screen.getByRole("form",{name:"Close event manually"});
+    const start=within(form).getByLabelText("Effective start Entry",{exact:true});
+    expect(start).toHaveAttribute("type","datetime-local");
+    fireEvent.change(start,{target:{value:"2027-01-01T08:59:59"}});
+    fireEvent.change(within(form).getByLabelText("Fractional seconds for Effective start Entry"),{target:{value:"123456"}});
+    expect(within(form).getByText(/Manila offset: 2027-01-01T08:59:59.123456\+08:00 · UTC: 2027-01-01T00:59:59.123456Z/)).toBeVisible();
+    fireEvent.click(within(form).getByRole("checkbox",{name:/acknowledge closure may/}));
+    fireEvent.change(within(form).getByRole("textbox",{name:"Reason"}),{target:{value:"Extend effective window"}});
+    fireEvent.click(within(form).getByRole("checkbox",{name:/explicitly confirm/}));
+    fireEvent.submit(form);
+    await screen.findByRole("form",{name:"Retry exact request"});
+    expect(h.mutate).toHaveBeenCalledTimes(1);
+    const first=h.mutate.mock.calls[0];
+    expect(first[0]).toBe("close_event_v2");
+    expect(first[1].p_windows).toEqual([
+      {checkpoint_id:context.checkpoints[0].checkpoint_id,opens_at:"2027-01-01T00:59:59.123456Z",closes_at:"2027-01-01T02:00:00.000000Z"},
+      {checkpoint_id:context.checkpoints[1].checkpoint_id,opens_at:"2027-01-01T03:00:00.000000Z",closes_at:"2027-01-01T04:00:00.000000Z"}
+    ]);
+    expect(screen.queryByRole("form",{name:"Close event manually"})).not.toBeInTheDocument();
+    h.mutate.mockImplementationOnce(async(_name,args)=>({data:closeReceipt(args,true),error:null}));
+    const retry=screen.getByRole("form",{name:"Retry exact request"});
+    fireEvent.click(within(retry).getByRole("checkbox",{name:/explicitly confirm/}));
+    fireEvent.submit(retry);
+    await screen.findByText(/Backend confirmed/);
+    expect(h.mutate.mock.calls[1]).toEqual(first);
+    expect(h.session.pending).toBeNull();
   });
   it("keeps authoritative page/filter after rejected multi-page action",async()=>{
     const h=harness(context,{...syncing,sealed:true,submitted_claims:201,pending_exceptions:201});
@@ -338,6 +374,7 @@ describe("registered Operations evidence presentation",()=>{
     fireEvent.click(screen.getByRole("button",{name:"Refresh authoritative evidence"}));
     await waitFor(()=>expect(accounting).toHaveTextContent("Accounting: completed"));
     expect(state).toHaveTextContent("SYNCING");
+    expect(screen.getByText(/Uploads are sealed; no new uploads are admitted/)).toBeVisible();
     h.setSummary({...ready,event_state:"FINALIZED",reconciliation_confirmed:true,can_finalize:false,finalized_at:cutoff,finalized_by:ACTOR,finalized_records:1});
     h.setResults([{event_id:EVENT,student_id:"000001",status:"ABSENT",required_checkpoint_count:2,accepted_checkpoint_count:0}]);
     fireEvent.click(screen.getByRole("button",{name:"Refresh authoritative evidence"}));
@@ -349,6 +386,18 @@ describe("registered Operations evidence presentation",()=>{
     await screen.findByText(/Evidence unavailable, denied or changed/);
     expect(state).toHaveTextContent("Current state unavailable");
     expect(accounting).toHaveTextContent("Current accounting unavailable");
+    expect(h.mutate).not.toHaveBeenCalled();
+  });
+  it("explains collection and the upload handoff without dispatching operations",async()=>{
+    const h=harness();await h.manager.refresh();
+    render(<RegisteredOrganizer manager={h.manager}/>);
+    expect(screen.getByText(/OPEN is collection only, not upload admission/)).toBeVisible();
+    expect(screen.queryByText(/SYNCING is the upload and completion stage/)).not.toBeInTheDocument();
+    h.setSummary(syncing);
+    fireEvent.click(screen.getByRole("button",{name:"Refresh authoritative evidence"}));
+    expect(await screen.findByText(/SYNCING is the upload and completion stage/)).toBeVisible();
+    expect(screen.getByText(/does not prove every student attended/)).toBeVisible();
+    expect(screen.queryByRole("form",{name:"Finalize event manually"})).not.toBeInTheDocument();
     expect(h.mutate).not.toHaveBeenCalled();
   });
   it("does not attribute another preparation's accounting to initial history",async()=>{

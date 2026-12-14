@@ -142,6 +142,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
             <p>Frozen roster entries: {d.roster_count??"Not frozen"}. Configured checkpoints: {d.checkpoints.length}.</p>
             <p>Effective active Staff assignments: {d.active_assignment_count}; effective prepared Staff assignments: {d.prepared_assignment_count}.</p>
             <p>Preparation is not proof of scanning, evidence completeness or synchronization. Frozen DRAFT events may be prepared before opening.</p>
+            <p>Workflow: Staff collect while OPEN → Head closes collection → Staff upload and complete during SYNCING, subject to the Backend deadline and seal → Head seals, reconciles and finalizes when permitted{a2?"; enrolled A2 events publish at finalization":""}. Load current organizer evidence below before taking action.</p>
             {d.opened_at&&<p>Opened at: {formatManila(d.opened_at)}</p>}
             {d.capabilities.can_open?<RegisteredOpenForm key={scope+":"+d.prepared_assignment_count} event={d}/>:<p>Opening is unavailable in the current state or setup.</p>}
           </CardContent></Card>
