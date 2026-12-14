@@ -42,30 +42,48 @@ function Reason({required=true}:{required?:boolean}) {
 function Acknowledge() {
   return <label className="flex gap-2"><input type="checkbox" name="acknowledge"/> I acknowledge unused assignments or no preparations; this is not proof of synchronization.</label>;
 }
+type LocalInstant={local:string;fraction:string};
+function manilaWindowInput(value:string):LocalInstant {
+  const shifted=addHours(value,8);
+  return shifted?{local:shifted.slice(0,19),fraction:shifted.slice(20,26)}:{local:"",fraction:""};
+}
+function offsetWindowInput({local,fraction}:LocalInstant):string {
+  // datetime-local may omit zero seconds. Fractional seconds are separate
+  // because native controls cannot reliably preserve six decimal digits.
+  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(local)||!/^\d{0,6}$/.test(fraction))return "";
+  const offset=(local.length===16?local+":00":local)+"."+fraction.padEnd(6,"0")+"+08:00";
+  return utc(offset)?offset:"";
+}
 function CloseForm({context,submit,disabled}:{context:FixtureContext;submit:(o:Operation)=>void;disabled:boolean}) {
-  const [windows,setWindows]=useState<Window[]>(()=>context.checkpoints.map(w=>({
-    checkpoint_id:w.checkpoint_id,opens_at:w.opens_at,closes_at:w.closes_at
+  const [localWindows,setLocalWindows]=useState(()=>context.checkpoints.map(w=>({
+    checkpoint_id:w.checkpoint_id,opens_at:manilaWindowInput(w.opens_at),closes_at:manilaWindowInput(w.closes_at)
   })));
+  const windows:Window[]=localWindows.map(w=>({checkpoint_id:w.checkpoint_id,opens_at:offsetWindowInput(w.opens_at),closes_at:offsetWindowInput(w.closes_at)}));
   const normalized=normalizeWindows(context,windows);
   const overlap=normalized!==null&&overlaps(normalized);
   const changed=normalized!==null&&changedWindows(context,normalized);
   const early=utc(new Date().toISOString())!<utc(context.ends_at)!;
-  function update(i:number,key:"opens_at"|"closes_at",v:string) {
-    setWindows(old=>old.map((w,j)=>i===j?{...w,[key]:v}:w));
+  function update(i:number,key:"opens_at"|"closes_at",part:keyof LocalInstant,v:string) {
+    setLocalWindows(old=>old.map((w,j)=>i===j?{...w,[key]:{...w[key],[part]:v}}:w));
   }
   return <ExplicitForm label="Close event manually" disabled={disabled} invalid={!normalized} onSubmit={data=>{
     submit({kind:"close",windows,overlap:checked(data,"overlap"),earlyAcknowledged:checked(data,"early"),why:value(data,"why")});
   }}>
     <p>Original windows are immutable. Independently extend the start earlier or the end later. Each interval is half-open [start, end). Backend closure uses server time.</p>
-    <p>Use ISO date and time with seconds, explicit UTC offset or Z, and up to six fractional digits.</p>
+    <p>All dates and times below are Philippine time (Asia/Manila, UTC+08:00), regardless of your device timezone. Fractional seconds (0–6 digits) preserve the exact planned precision; leave blank for zero.</p>
     {context.checkpoints.map((p,i)=><fieldset key={p.checkpoint_id} className="space-y-2">
       <legend>{p.label} ({p.direction})</legend>
       <p>Planned: {p.opens_at} — {p.closes_at}</p>
-      <label className="block">Effective start {p.label}<input className={field} required value={windows[i].opens_at}
-        onChange={e=>update(i,"opens_at",e.target.value)}/></label>
-      <label className="block">Effective end {p.label}<input className={field} required value={windows[i].closes_at}
-        onChange={e=>update(i,"closes_at",e.target.value)}/></label>
-      <p>UTC: {utc(windows[i].opens_at)??"Invalid"} — {utc(windows[i].closes_at)??"Invalid"}</p>
+      {(["opens_at","closes_at"] as const).map(key=>{
+        const label="Effective "+(key==="opens_at"?"start ":"end ")+p.label;
+        return <div key={key} className="space-y-1">
+          <label className="block">{label}<input type="datetime-local" step={1} className={field} required value={localWindows[i][key].local}
+            onChange={e=>update(i,key,"local",e.target.value)}/></label>
+          <label className="block text-sm">Fractional seconds for {label}<input type="text" inputMode="numeric" pattern="[0-9]{0,6}" className={field}
+            value={localWindows[i][key].fraction} onChange={e=>update(i,key,"fraction",e.target.value)}/></label>
+          <p className="break-all text-sm">Manila offset: {windows[i][key]||"Invalid"} · UTC: {utc(windows[i][key])??"Invalid"}</p>
+        </div>;
+      })}
     </fieldset>)}
     {!normalized&&<p role="alert">Invalid schedule: do not shorten, shift or omit any planned window.</p>}
     {overlap&&<label className="flex gap-2"><input name="overlap" type="checkbox" required/> I acknowledge overlapping effective windows.</label>}
@@ -190,6 +208,15 @@ function Organizer({manager,registered=false,onEvidence}:{manager:Manager;regist
         <p>Known preparations: {s.known_preparations}; accounted: {s.accounted_preparations}; completed: {s.completed_preparations}; loss-accounted: {s.loss_accounted_preparations}; unused assignments: {s.unused_assignments}.</p>
         <p>Submitted claims: {s.submitted_claims}; eligible: {s.eligible_claims}; rejected: {s.rejected_claims}; pending exceptions: {s.pending_exceptions}; provisional winners: {s.provisional_winners}.</p>
         <p>Known preparations are not all devices; received claims are not official attendance. No timer closes, seals or finalizes.</p>
+        {registered&&<div className="space-y-2 rounded-lg border p-3">
+          <h3 className="font-semibold">Staff and Head handoff</h3>
+          {s.event_state==="DRAFT"?<p>Prepare assigned Staff and freeze the roster before opening collection.</p>:
+            s.event_state==="OPEN"?<p>OPEN is collection only, not upload admission. Staff collect on prepared devices; when collection is finished, the Head explicitly closes the event to begin synchronization.</p>:
+            s.event_state==="SYNCING"&&!s.sealed?<p>SYNCING is the upload and completion stage. Staff stop collection and upload saved evidence before the upload deadline and seal, subject to Backend admission. Preparation completion is separate: Staff declare their durable acknowledged count during SYNCING, even after the deadline or seal, until terminal accounting, subject to Backend authorization and count validation. The Head refreshes evidence and seals only when permitted: before the deadline every known preparation must be completed; at or after the deadline unresolved preparations still need accounting.</p>:
+            s.event_state==="SYNCING"?<p>Uploads are sealed; no new uploads are admitted. Eligible Staff may still complete their preparation during SYNCING if it has not been terminally accounted for and the acknowledged count matches. The Head checks remaining accounting (completion or permitted loss accounting), reviews individual exceptions, confirms reconciliation when evidence is ready, then finalizes only when the Backend permits it.</p>:
+            <p>Capture is finalized; no new collection or uploads are admitted. {c.obligation_version===2?"Original attendance is published at finalization only for enrolled A2 events; check publication separately.":"Finalization does not establish student publication."}</p>}
+          <p className="text-sm">A completed preparation accounts for the declared and received evidence; it does not prove every student attended. The Backend controls deadlines, admission and readiness. Exact authorized replays return existing receipts; they do not admit new uploads.</p>
+        </div>}
         {s.event_state==="OPEN"&&<>
           <Button type="button" size="sm" disabled={blocked} onClick={()=>setClosureOpen(true)}>Open closure dialog</Button>
           <Modal isOpen={closureOpen&&!blocked} onClose={closeDialog} title="Confirm event closure"

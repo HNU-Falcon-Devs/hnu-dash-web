@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Card,CardHeader,CardTitle,CardContent } from "@/components/ui/card";
 import { formatManila } from "@/app/organizations/[id]/events/validation";
-import { centavos,eligible,PAGE_SIZE,SETTLEMENT_PAGE_SIZE,type Attendance,type Detail,type Lock,type Settlement } from "./contract";
+import { centavos,eligible,disputeDeadlineState,PAGE_SIZE,SETTLEMENT_PAGE_SIZE,type Attendance,type Detail,type Lock,type Settlement } from "./contract";
 import type { Read } from "./server";
 import { DisputeForm } from "./dispute-form";
 
@@ -81,13 +81,15 @@ function SettlementView({read,lock,root,before}:{read:Read<Settlement>;lock:Read
       </>}
   </CardContent></Card>;
 }
-export function AttendanceDetail({detail,lock,settlement,actor,student,before}:{detail:Detail;lock:Read<Lock>;settlement:Read<Settlement>;actor:string;student:string;before:string|null}){
+export function AttendanceDetail({detail,lock,settlement,actor,student,before,readAt}:{detail:Detail;lock:Read<Lock>;settlement:Read<Settlement>;actor:string;student:string;before:string|null;readAt:string|null}){
   const o=detail.original,root="/attendance/"+o.event_id;
+  const deadlineState=disputeDeadlineState(o,readAt);
   return <div className="space-y-5">
     <Link className={link} href="/attendance">Back to my attendance</Link>
     <header className="space-y-2 break-words"><h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{o.title}</h2><p className="text-dash-muted">{o.organization_name} · {o.category==="regular"?"Regular participant":"Officer participant"}</p></header>
     <Card><CardHeader><CardTitle>Published attendance</CardTitle></CardHeader><CardContent className="space-y-3">
       <p>Capture state: FINALIZED</p><p>Published {date(o.published_at)}.</p><p>Dispute deadline: {date(o.dispute_deadline)}.</p>
+      <p role="status">{deadlineState==="elapsed"?"Dispute deadline elapsed at the page read. New dispute submission is unavailable; exact original request recovery remains available.":deadlineState==="before"?"Dispute deadline had not elapsed at the page read; this information may become stale.":"Dispute deadline status is unknown. New dispute submission is unavailable until checked."} Reload this page to check current attendance and deadline. The Backend determines actual admission.</p>
       {lock.status==="available"?<p>Administrative status: {lock.value.status==="LOCKED"?"Locked":"Not locked"}{lock.value.locked_at&&" · "+date(lock.value.locked_at)}.</p>:<p role="alert">Administrative status unavailable. New dispute submission is disabled until verified.</p>}
       <p className="text-sm text-dash-muted">Capture finalization and administrative lock are separate. Current results can reflect adjudication or clearance corrections; original results remain unchanged. The Backend determines admission using its own clock.</p>
       <Summary item={detail}/>
@@ -102,7 +104,7 @@ export function AttendanceDetail({detail,lock,settlement,actor,student,before}:{
           <p>Submitted {date(p.dispute.submitted_at)}</p><p className="whitespace-pre-wrap">Reason: {p.dispute.reason}</p>
           {p.dispute.decisions.map(d=><div key={d.revision} className="space-y-1 border-t border-dash-border pt-2"><p className="font-semibold">{d.escalation?"Administrative escalation":"Decision"} · {statusText(d.status)}</p><p>{date(d.decided_at)}</p><p className="whitespace-pre-wrap">Reason: {d.reason}</p><p>Physical evidence examined: {d.physical_evidence_examined?"Recorded as yes":"Recorded as no"}</p></div>)}
         </section>}
-        {p.required&&!p.accepted_evidence&&<DisputeForm key={[actor,student,o.event_id,p.checkpoint_id].join(":")} scope={{actor,student,event:o.event_id,checkpoint:p.checkpoint_id}} revision={detail.effective.revision} enabled={eligible(p)&&lock.status==="available"&&lock.value.status==="UNLOCKED"} label={p.checkpoint_label}/>}
+        {p.required&&!p.accepted_evidence&&<DisputeForm key={[actor,student,o.event_id,p.checkpoint_id].join(":")} scope={{actor,student,event:o.event_id,checkpoint:p.checkpoint_id}} revision={detail.effective.revision} enabled={eligible(p)&&deadlineState==="before"&&lock.status==="available"&&lock.value.status==="UNLOCKED"} label={p.checkpoint_label}/>}
       </CardContent></Card>)}
     </section>
     <SettlementView read={settlement} lock={lock} root={root} before={before}/>

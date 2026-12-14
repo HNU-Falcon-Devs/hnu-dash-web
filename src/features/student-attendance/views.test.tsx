@@ -16,7 +16,7 @@ describe("student portal presentation",()=>{
   });
   it("renders original and effective results separately, lock and settlement distinct",()=>{
     const d=excused();
-    render(<AttendanceDetail detail={d} lock={{status:"available",value:locked}} settlement={{status:"available",value:settlement(d,5000)}} actor={actor} student={student} before={null}/>);
+    render(<AttendanceDetail detail={d} lock={{status:"available",value:locked}} settlement={{status:"available",value:settlement(d,5000)}} actor={actor} student={student} before={null} readAt="2026-12-07T08:00:00Z"/>);
     expect(within(screen.getByRole("region",{name:"Original published result"})).getByText("₱50.00 original assessment")).toBeInTheDocument();
     expect(within(screen.getByRole("region",{name:"Current effective result"})).getByText("₱0.00 effective assessment")).toBeInTheDocument();
     expect(screen.getByText("Capture state: FINALIZED")).toBeInTheDocument();expect(screen.getByText(/Administrative status: Locked/)).toBeInTheDocument();
@@ -24,13 +24,42 @@ describe("student portal presentation",()=>{
     expect(screen.queryByRole("button",{name:"Submit dispute"})).not.toBeInTheDocument();
   });
   it("permits zero-rate original miss but not an already submitted slot",()=>{
-    const {rerender}=render(<AttendanceDetail detail={attendance(0)} lock={{status:"available",value:unlocked}} settlement={{status:"unavailable"}} actor={actor} student={student} before={null}/>);
+    const {rerender}=render(<AttendanceDetail detail={attendance(0)} lock={{status:"available",value:unlocked}} settlement={{status:"unavailable"}} actor={actor} student={student} before={null} readAt="2026-12-07T08:00:00Z"/>);
     expect(screen.getByRole("button",{name:"Submit dispute"})).toBeEnabled();expect(screen.getByText("Settlement is not available before administrative lock.")).toBeInTheDocument();
-    rerender(<AttendanceDetail detail={withSubmission(0)} lock={{status:"available",value:unlocked}} settlement={{status:"unavailable"}} actor={actor} student={student} before={null}/>);
+    rerender(<AttendanceDetail detail={withSubmission(0)} lock={{status:"available",value:unlocked}} settlement={{status:"unavailable"}} actor={actor} student={student} before={null} readAt="2026-12-07T08:00:00Z"/>);
     expect(screen.queryByRole("button",{name:"Submit dispute"})).not.toBeInTheDocument();
   });
+  it.each(["2026-12-08T08:00:00.123456Z","2026-12-08T08:00:00.123457Z"])("suppresses fresh composition at or after the deadline (%s)",readAt=>{
+    render(<AttendanceDetail detail={attendance()} lock={{status:"available",value:unlocked}} settlement={{status:"unavailable"}} actor={actor} student={student} before={null} readAt={readAt}/>);
+    expect(screen.getByText(/Dispute deadline elapsed at the page read/)).toBeVisible();
+    expect(screen.queryByLabelText("Reason")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button",{name:"Submit dispute"})).not.toBeInTheDocument();
+    fireEvent.submit(screen.getByRole("form",{name:"Dispute Entry"}));
+    expect(submitDispute).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(key)).toBeNull();
+  });
+  it("distinguishes an instant just before the deadline and unknown read time",()=>{
+    const {rerender}=render(<AttendanceDetail detail={attendance()} lock={{status:"available",value:unlocked}} settlement={{status:"unavailable"}} actor={actor} student={student} before={null} readAt="2026-12-08T08:00:00.123455Z"/>);
+    expect(screen.getByText(/may become stale/)).toBeVisible();
+    expect(screen.getByRole("button",{name:"Submit dispute"})).toBeEnabled();
+    rerender(<AttendanceDetail detail={attendance()} lock={{status:"available",value:unlocked}} settlement={{status:"unavailable"}} actor={actor} student={student} before={null} readAt={null}/>);
+    expect(screen.getByText(/Dispute deadline status is unknown/)).toBeVisible();
+    expect(screen.queryByRole("button",{name:"Submit dispute"})).not.toBeInTheDocument();
+  });
+  it("keeps exact pending recovery available on an elapsed and locked event",async()=>{
+    sessionStorage.setItem(key,JSON.stringify(intent));
+    vi.mocked(submitDispute).mockResolvedValue({status:"confirmed",replayed:true});
+    render(<AttendanceDetail detail={withSubmission()} lock={{status:"available",value:locked}} settlement={{status:"unavailable"}} actor={actor} student={student} before={null} readAt="2026-12-09T08:00:00Z"/>);
+    expect(screen.getByText(/Dispute deadline elapsed/)).toBeVisible();
+    expect(screen.queryByRole("button",{name:"Submit dispute"})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/Recover this exact original request/));
+    fireEvent.submit(screen.getByRole("form",{name:"Dispute Entry"}));
+    await screen.findByText(/Backend confirmed the original submission receipt/);
+    expect(submitDispute).toHaveBeenCalledExactlyOnceWith(intent,true);
+    expect(sessionStorage.getItem(key)).toBeNull();
+  });
   it("does not interpret unavailable settlement as outstanding or zero",()=>{
-    render(<AttendanceDetail detail={attendance()} lock={{status:"available",value:locked}} settlement={{status:"unavailable"}} actor={actor} student={student} before={null}/>);
+    render(<AttendanceDetail detail={attendance()} lock={{status:"available",value:locked}} settlement={{status:"unavailable"}} actor={actor} student={student} before={null} readAt="2026-12-07T08:00:00Z"/>);
     expect(screen.getByText(/No paid, unpaid or zero balance is assumed/)).toBeInTheDocument();expect(screen.queryByText("Outstanding assessment")).not.toBeInTheDocument();
   });
 });

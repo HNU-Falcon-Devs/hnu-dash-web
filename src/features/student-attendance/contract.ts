@@ -72,6 +72,13 @@ function instantKey(v:string):string {
   const micros=(v.match(/\.(\d+)/)?.[1]??"").padEnd(6,"0");
   return new Date(Date.parse(v)).toISOString().slice(0,23)+micros.slice(3);
 }
+// Read-time UX preflight only; the Backend still decides actual admission.
+export function disputeDeadlineState(original:Original,readAt:string|null):"elapsed"|"before"|"unknown" {
+  if(!instant(readAt)||!instant(original.published_at)||!instant(original.dispute_deadline))return "unknown";
+  const now=instantKey(readAt);
+  if(now<instantKey(original.published_at))return "unknown";
+  return now>=instantKey(original.dispute_deadline)?"elapsed":"before";
+}
 function submission(v:Row,event:string,checkpoint:string):boolean {
   return isUuid(v.dispute_id)&&v.event_id===event&&v.checkpoint_id===checkpoint&&isUuid(v.request_id)&&validReason(v.reason)&&instant(v.submitted_at);
 }

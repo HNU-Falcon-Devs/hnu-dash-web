@@ -26,7 +26,7 @@ export default async function MyAttendanceDetail({params,searchParams}:{params:P
       // No claim of atomic cross-RPC snapshot. Suppress content on changed identity.
       const locked=lock.status==="available"&&lock.value.status==="LOCKED";
       const corrections:Read<Correction[]>=locked?await readOwnCorrections(context,read.value,lock.value):{status:"unavailable"};
-      if(lock.status!=="scope-changed"&&settlement.status!=="scope-changed"&&corrections.status!=="scope-changed"&&await sameStudent(context))content=<><AttendanceDetail detail={read.value} lock={lock} settlement={settlement} actor={context.session.actor} student={context.student} before={before}/>{locked&&<Corrections history={corrections.status==="available"?corrections.value:null}/>}</>;
+      if(lock.status!=="scope-changed"&&settlement.status!=="scope-changed"&&corrections.status!=="scope-changed"&&await sameStudent(context))content=<><AttendanceDetail detail={read.value} lock={lock} settlement={settlement} actor={context.session.actor} student={context.student} before={before} readAt={new Date().toISOString()}/>{locked&&<Corrections history={corrections.status==="available"?corrections.value:null}/>}</>;
     }
   }
   return <AppShell userEmail={access.email} activePath="/attendance"><div className="mx-auto max-w-4xl space-y-6">{content}</div></AppShell>;
