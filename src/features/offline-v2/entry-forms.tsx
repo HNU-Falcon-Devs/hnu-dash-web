@@ -93,9 +93,9 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
         writeIntent(key,null);
         return {status:"success",message:"Backend confirmed the original draft receipt and refreshed event. "+(result.replayed?"Exact replay. ":"")+"Event ID: "+result.eventId};
       }
-      // A definitive rejection of the first dispatch proves no creation;
-      // after ambiguity even a later denial is not proof of the original outcome.
-      if(result.status==="rejected"&&!retry) writeIntent(key,null);
+      // A definitive Backend rejection proves no creation, including on retry.
+      // Ambiguous transport and inaccessible-authority outcomes remain stored.
+      if(result.status==="rejected") writeIntent(key,null);
       return {status:"error",message:result.message};
     } catch {
       return {status:"error",message:"Creation outcome unavailable. If an original intent exists, retry only that intent."};
