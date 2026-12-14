@@ -19,7 +19,7 @@ const intent:CreationIntent={actorId:ACTOR,organizationId:ORG,requestId:IN,title
 const receipt={policy_version:2,event_id:EVENT,organization_id:ORG,created_by:ACTOR,request_id:IN,created_at:frozen,state:"DRAFT",replayed:true};
 const ok=(data:unknown)=>({data,error:null});
 const denied={data:null,error:{code:"42501"}};
-const rpc=vi.fn<(name:string,args?:unknown)=>Promise<{data:unknown;error:{code:string}|null}>>();
+const rpc=vi.fn<(name:string,args?:unknown)=>Promise<{data:unknown;error:{code:string;message?:string}|null}>>();
 const getUser=vi.fn(async()=>({data:{user:{id:ACTOR}},error:null}));
 const from=vi.fn();
 let detail:ManagedEvent,enabled:boolean,creation:unknown;
