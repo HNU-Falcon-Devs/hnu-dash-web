@@ -6,6 +6,7 @@ import { PopulationPanel } from "./obligation-fields";
 import { createRegisteredEvent,loadObligationPreview,mutateRegisteredEvent,savePopulation } from "./entry-actions";
 import { context,ORG,EVENT,ACTOR,IN,OUT } from "./test-fixtures";
 import { reviewedObligationSetup, type Audience,type ObligationEvent,type ObligationIntent,type Preview } from "./obligation-contract";
+vi.mock("next/navigation",()=>({useRouter:()=>({refresh:vi.fn()})}));
 vi.mock("./entry-actions",()=>({createRegisteredEvent:vi.fn(),loadObligationPreview:vi.fn(),mutateRegisteredEvent:vi.fn(),savePopulation:vi.fn()}));
 const population=[{program_code:"BSN",year_level:3}];
 const audience:Audience={regular:{mode:"selected",pairs:population},officer:{mode:"all_eligible",pairs:[]}};

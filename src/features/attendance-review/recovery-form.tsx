@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
-import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore,type FormEvent} from "react";
+import {createContext,useContext,useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore,type FormEvent,type ReactNode} from "react";
+import {useRouter} from "next/navigation";
+import type {Dispute} from "@/features/student-attendance/contract";
 import {Button} from "@/components/ui/button";
 import {digest,keyFor,parseSaved,parseIntent,reasonOk,OUTCOMES,type Draft,type Saved,type Intent,type Verdict} from "./intent";
 import {sendReview,type Outcome} from "./actions";
@@ -46,7 +48,32 @@ function label(i:Intent){
   return i.kind==="grant"?(i.active?"Grant review delegation":"Revoke review delegation"):
     i.kind==="lock"?"Permanently lock attendance":i.escalation?"Escalate rejected dispute":"Decide dispute";
 }
+type DecisionIntent=Extract<Intent,{kind:"decision"}>;
+const DecisionRefresh=createContext<{blocked:boolean;confirm:(intent:DecisionIntent,text:string)=>void}|null>(null);
+// Stay mounted across case revisions (and an unavailable reread), but not
+// across actor/student/organization/event/case changes. The revision-keyed
+// recovery form below still resets all reviewed inputs on a new case view.
+export function DecisionRefreshBoundary({decisions,children}:{decisions:Dispute["decisions"]|null;children:ReactNode}){
+  const router=useRouter();
+  const [confirmed,setConfirmed]=useState<{intent:DecisionIntent;text:string}|null>(null);
+  const feedback=useRef<HTMLParagraphElement>(null);
+  const i=confirmed?.intent;
+  const refreshed=!!i&&!!decisions?.some(d=>d.request_id===i.request&&d.revision===i.revision+1&&d.status===i.outcome&&
+    d.reviewer_id===i.actor&&d.authority===i.token.split(":")[0]&&d.escalation===i.escalation&&d.physical_evidence_examined===i.evidence);
+  const blocked=confirmed!==null&&!refreshed;
+  useEffect(()=>{if(confirmed)feedback.current?.focus();},[confirmed]);
+  function confirm(intent:DecisionIntent,text:string){
+    setConfirmed({intent,text});
+    try{router.refresh();}catch{/* keep confirmation and the safe reload fallback */}
+  }
+  return <DecisionRefresh.Provider value={{blocked,confirm}}>
+    <fieldset disabled={blocked} className="min-w-0 space-y-4">{children}</fieldset>
+    {confirmed&&<p ref={feedback} tabIndex={-1} role="status" aria-live="polite">{confirmed.text} {refreshed?"Authoritative decision history refreshed.":"Refreshed decision history has not been verified. Reload if it remains unavailable."}</p>}
+    {blocked&&<Button type="button" variant="outline" onClick={()=>window.location.reload()}>Reload authoritative state</Button>}
+  </DecisionRefresh.Provider>;
+}
 export function RecoveryForm({actor,student,choices=[],recoveryOnly=false}:{actor:string;student:string|null;choices?:Choice[];recoveryOnly?:boolean}){
+  const refresh=useContext(DecisionRefresh);
   const key=keyFor(actor);
   const raw=useSyncExternalStore(subscribe,()=>trackedRead(key),()=>hydrating);
   const saved=decode(raw),ready=raw!==hydrating;
@@ -63,7 +90,7 @@ export function RecoveryForm({actor,student,choices=[],recoveryOnly=false}:{acto
   const activeIntent=saved&&matched?saved.intent:null;
   async function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault();
-    if(!mounted.current||pending||done||inFlight.has(key)||!confirmed||!ready||invalid)return;
+    if(!mounted.current||pending||done||refresh?.blocked||inFlight.has(key)||!confirmed||!ready||invalid)return;
     inFlight.add(key);setPending(true);setFeedback(null);
     let original:Saved|null=null,stored:string|null=null;
     const current=trackedRead(key);
@@ -99,7 +126,9 @@ export function RecoveryForm({actor,student,choices=[],recoveryOnly=false}:{acto
       }
       if(result.status==="confirmed"){
         write(key,stored,null);setReason("");setDone(true);
-        setFeedback({ok:true,text:result.replayed?"Backend confirmed the exact original receipt (historical replay). Reload to see current state.":"Backend confirmed the original request receipt. Reload to see current state."});
+        const text=result.replayed?"Backend confirmed the exact original receipt (historical replay).":"Backend confirmed the original request receipt.";
+        if(refresh&&original.intent.kind==="decision"&&!recoveryOnly)refresh.confirm(original.intent,text);
+        else setFeedback({ok:true,text:text+" Reload to see current state."});
       }else{
         if(result.status==="rejected"&&!retry){write(key,stored,null);setReason("");setDone(true);}
         setFeedback({ok:false,text:result.message+(retry?" The original intent remains retained.":"")});
@@ -152,7 +181,7 @@ export function RecoveryForm({actor,student,choices=[],recoveryOnly=false}:{acto
       </fieldset>
     </form>}
     {feedback&&raw!==changedIntent&&<p ref={message} tabIndex={-1} role={feedback.ok?"status":"alert"}>{feedback.text}</p>}
-    {done&&<Button type="button" variant="outline" onClick={()=>window.location.reload()}>Reload authoritative state</Button>}
+    {done&&(!refresh||feedback)&&<Button type="button" variant="outline" onClick={()=>window.location.reload()}>Reload authoritative state</Button>}
     {ready&&raw!==null&&<p className="text-sm text-dash-muted">If exact recovery is unavailable, stop and contact an authorized organization Head or platform administrator through the approved support process. A current list or lock status cannot establish the original outcome. Do not open a replacement request.</p>}
   </section>;
 }

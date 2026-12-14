@@ -4,6 +4,7 @@ import {AppShell} from "@/components/layout/app-shell";
 import {isUuid as uuid} from "@/app/organizations/[id]/validation";
 import {reviewAccess,sameActor} from "@/features/attendance-review/server";
 import {RecoveryLink} from "@/features/attendance-review/views";
+import {DecisionRefreshBoundary} from "@/features/attendance-review/recovery-form";
 export const dynamic="force-dynamic";
 import {readCases,readCase,readAdministrativeLock,readEscalation} from "@/features/attendance-review/server";
 import {Cases,CaseDetail,reviewRoot,reviewEventRoot} from "@/features/attendance-review/views";
@@ -22,7 +23,9 @@ export default async function EventReviewPage({params,searchParams}:{params:Prom
     <nav className="flex flex-wrap gap-4"><Link className="underline" href={reviewRoot(org)}>Ordinary review events</Link><Link className="underline" href={"/organizations/"+org+"/events"}>Organization events</Link><RecoveryLink/></nav>
     <h2 className="text-2xl font-bold">{detail?.binding.title??list?.binding.title??"Attendance dispute review"}</h2>
     {q.case!==undefined?<><Link className="underline" href={reviewEventRoot(org,event)}>Back to visible disputes</Link>
-      {detail?<CaseDetail org={org} event={event} actor={c.session.actor} student={student} item={detail.item} token={detail.token} lock={lock} fence={fence}/>:<p role="alert">Dispute unavailable. If recovering an earlier request, use request recovery; current visibility is not a receipt.</p>}</>:
+      <DecisionRefreshBoundary key={[c.session.actor,student,org,event,q.case].join(":")} decisions={detail?.item.dispute.decisions??null}>
+        {detail?<CaseDetail org={org} event={event} actor={c.session.actor} student={student} item={detail.item} token={detail.token} lock={lock} fence={fence}/>:<p role="alert">Dispute unavailable. If recovering an earlier request, use request recovery; current visibility is not a receipt.</p>}
+      </DecisionRefreshBoundary></>:
       <Cases org={org} event={event} items={list?.items??null} offset={page}/>}
   </div></AppShell>;
 }

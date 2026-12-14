@@ -13,7 +13,8 @@ import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/ch
 export type CreateResult =
   | { status:"confirmed"; eventId:string; createdAt:string; replayed:boolean }
   | { status:"rejected"|"unconfirmed"|"conflict"; message:string };
-export type SetupState = { status:"idle"|"success"|"error"; message:string; reloadRequired?:boolean };
+export type ConfirmedSetupRefresh={kind:"checkpoint";checkpointId:string}|{kind:"open";openedAt:string};
+export type SetupState = { status:"idle"|"success"|"error"; message:string; reloadRequired?:boolean; confirmedRefresh?:ConfirmedSetupRefresh };
 export type SetupKind = "edit"|"create-checkpoint"|"update-checkpoint"|"delete-checkpoint"|"freeze"|"assign"|"revoke"|"open"|"publication-grace";
 const unavailable="Policy-2 scope or Backend capability is unavailable. Reload and verify your HNU account.";
 const unresolved="Backend outcome is unconfirmed. Reload authoritative state and reconcile before another explicit action.";
@@ -215,11 +216,20 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
     if(a2&&kind==="edit"&&(!isObligationEvent(latest.detail)||latest.detail.title!==args.p_title||
       !sameTime(latest.detail.starts_at,args.p_starts_at)||!sameTime(latest.detail.ends_at,args.p_ends_at)||
       JSON.stringify(latest.detail.audience)!==JSON.stringify(args.p_audience)))return bad(unresolved);
-    if(a2&&(kind==="create-checkpoint"||kind==="update-checkpoint")&&!latest.detail.checkpoints.some(p=>verify(p)))return bad(unresolved);
+    if((kind==="create-checkpoint"||a2&&kind==="update-checkpoint")&&!latest.detail.checkpoints.some(p=>verify(p)))return bad(unresolved);
     if(a2&&kind==="delete-checkpoint"&&latest.detail.checkpoints.some(p=>p.checkpoint_id===checkpoint))return bad(unresolved);
     // Immutable lifecycle receipts must agree with the authoritative current event.
     if(kind==="freeze"&&(!sameTime(latest.detail.roster_frozen_at,receipt.roster_frozen_at)||latest.detail.roster_count!==receipt.roster_count)||
        kind==="open"&&(!sameTime(latest.detail.opened_at,receipt.opened_at)||latest.detail.state==="DRAFT")) return bad(unresolved);
+    // The mutation receipt and scoped reread have both been verified. Keep
+    // confirmation separate from whether the route refresh reaches the client.
+    const confirmedRefresh:ConfirmedSetupRefresh|null=kind==="create-checkpoint"&&uuid(checkpoint)
+      ?{kind:"checkpoint",checkpointId:checkpoint}:kind==="open"&&instant(receipt.opened_at)
+        ?{kind:"open",openedAt:receipt.opened_at}:null;
+    if(confirmedRefresh){
+      try{refresh(org,event);}catch{/* client retains a read-only refresh fallback */}
+      return {status:"success",message:"Backend confirmed the operation.",reloadRequired:true,confirmedRefresh};
+    }
     refresh(org,event);
     return {status:"success",message:"Backend confirmed the operation. Review refreshed event state before another action.",reloadRequired:true};
   } catch { return bad(unresolved); }

@@ -69,7 +69,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
             <Link href={href("operations")} className="underline" aria-current={section==="operations"?"page":undefined}>Staff &amp; operations</Link>
           </nav>
         </div>
-        <RegisteredSetupBoundary key={scope+":"+section}>
+        <RegisteredSetupBoundary key={scope+":"+section} event={d}>
         {section==="checkpoints"&&<>
           {d.capabilities.can_edit&&<Card><CardHeader><CardTitle>Edit draft</CardTitle></CardHeader><CardContent>
             {isObligationEvent(d)&&(!population||population.length===0)?<p role="alert">Organization population unavailable or empty. Configure it before editing the A2 audience.</p>:<RegisteredSetupForm event={d} kind="edit" label="Save draft changes">

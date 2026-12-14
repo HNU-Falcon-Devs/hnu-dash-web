@@ -64,7 +64,7 @@ export function CaseDetail({org,event,actor,student,item,token,lock,fence}:{org:
       <p>Capture: FINALIZED · Administrative status: {lock?.status??"Unavailable"}</p>
       {!choices.length&&<p>No new decision is currently available. Historical receipt recovery is separate.</p>}
     </CardContent></Card>
-    <RecoveryForm key={[actor,student,d.dispute_id,d.revision,token,lock?.status,fence?.eligible].join(":")} actor={actor} student={student} choices={choices}/>
+    <RecoveryForm key={[actor,student,org,event,d.dispute_id,d.revision,token,lock?.status,fence?.eligible].join(":")} actor={actor} student={student} choices={choices}/>
   </div>;
 }
 export function GrantPanel({context,org,user,member,grant}:{context:Context;org:string;user:string;member:{role:"leader"|"staff";active:boolean;revision:string};grant:Grant}){
