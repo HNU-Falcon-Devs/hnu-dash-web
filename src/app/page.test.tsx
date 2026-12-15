@@ -26,8 +26,8 @@ describe("protected home page", () => {
     expect(screen.queryByRole("button", { name: "Recheck student identity" })).not.toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
-    expect(within(screen.getByRole("main")).getByText(/Synthetic evaluation only/)).toBeInTheDocument();
-    expect(screen.getAllByText(/Synthetic evaluation only/)).toHaveLength(1);
+    expect(within(screen.getByRole("main")).getByText(/Use synthetic data unless approved for closed alpha/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Use synthetic data unless approved for closed alpha/)).toHaveLength(1);
     const events = screen.getByRole("link", { name: "Open events" });
     const organizations = screen.getByRole("link", { name: "Open organizations" });
     expect(events.compareDocumentPosition(organizations) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
