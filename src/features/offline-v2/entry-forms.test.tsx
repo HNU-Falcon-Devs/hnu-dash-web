@@ -1,8 +1,11 @@
 import {beforeEach,describe,it,expect,vi} from "vitest";
 import {act,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
-import {RegisteredCreateForm,RegisteredOpenForm,RegisteredSetupBoundary,RegisteredSetupForm,RegisteredAssignForm} from "./entry-forms";
+import {RegisteredCreateForm,RegisteredOpenForm,RegisteredSetupBoundary,RegisteredSetupForm,RegisteredAssignForm,EntryPager} from "./entry-forms";
 import {createRegisteredEvent,mutateRegisteredEvent} from "./entry-actions";
-import {ACTOR,ORG,EVENT,IN,OUT,context} from "./test-fixtures";
+import {ACTOR,ORG,EVENT,IN,OUT,context,openSummary,syncing,ready,cutoff} from "./test-fixtures";
+import {OperationsEvidenceProvider,OperationsAssignmentGate,useOperationsEvidence} from "./operations-evidence";
+import {parseSummary,type Summary} from "./contract";
+import {firstPage,type Snapshot} from "./manager";
 import type {ManagedEvent,CreationIntent} from "./entry-contract";
 const refresh=vi.hoisted(()=>vi.fn());
 vi.mock("next/navigation",()=>({useRouter:()=>({refresh})}));
@@ -236,5 +239,110 @@ describe("registered entry interaction",()=>{
     expect(screen.getByRole("button",{name:"Assign event Staff"})).toBeDisabled();
     expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1);
     expect(refresh).not.toHaveBeenCalled();
+  });
+});
+
+describe("registered Staff assignment lifecycle",()=>{
+  const final={...ready,event_state:"FINALIZED",reconciliation_confirmed:true,can_finalize:false,finalized_at:cutoff,finalized_by:ACTOR,finalized_records:1};
+  const candidates=[{user_id:IN,full_name:"Synthetic Staff"},{user_id:OUT,full_name:null}];
+  const snapshot=(state:Summary["event_state"],eventId=EVENT):Snapshot=>{
+    const raw=state==="FINALIZED"?final:state==="SYNCING"?syncing:{...openSummary,event_state:state};
+    return {summary:parseSummary({...raw,event_id:eventId},eventId)!,preparations:[],claims:[],coverage:[],results:[],offsets:firstPage};
+  };
+  function Driver({eventId}:{eventId:string}){
+    const {publish}=useOperationsEvidence()!;
+    return <>{(["DRAFT","OPEN","SYNCING","FINALIZED"] as const).map(state=><button key={state} type="button" onClick={()=>publish(snapshot(state,eventId))}>{state} evidence</button>)}
+      <button type="button" onClick={()=>publish(null)}>Evidence pending or unavailable</button>
+      <button type="button" onClick={()=>publish(snapshot("SYNCING",OUT))}>Mismatched evidence</button></>;
+  }
+  function page(e:ManagedEvent,canAssign=e.capabilities.can_assign){
+    return <OperationsEvidenceProvider key={e.actor_id+":"+e.organization_id+":"+e.event_id+":"+e.role} eventId={e.event_id} initialState={e.state}>
+      <RegisteredSetupBoundary event={e}>
+        <p>Existing assignment history</p>
+        <RegisteredSetupForm event={e} kind="revoke" assignmentId={IN} staffOffset={0} label="Revoke Staff assignment">
+          <label><input name="confirm_revoke" type="checkbox" value="yes" required/>Confirm exact revocation</label>
+        </RegisteredSetupForm>
+        <OperationsAssignmentGate eventId={e.event_id} initial={e.state} canAssign={canAssign} reloadHref="/operations">
+          <RegisteredAssignForm event={e} candidates={candidates}/>
+          <EntryPager root="/operations?members_page=" offset={100} hasNext name="Staff candidates"/>
+        </OperationsAssignmentGate>
+        <Driver eventId={e.event_id}/>
+      </RegisteredSetupBoundary>
+    </OperationsEvidenceProvider>;
+  }
+  const select=()=>screen.getByRole("combobox",{name:"Assign active organization Staff"});
+  function expectBlocked(){
+    expect(screen.queryByRole("combobox",{name:"Assign active organization Staff"})).not.toBeInTheDocument();
+    expect(screen.queryByRole("button",{name:"Assign event Staff"})).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation",{name:"Staff candidates pagination"})).not.toBeInTheDocument();
+    expect(screen.getByText("Existing assignment history")).toBeVisible();
+    expect(screen.getByRole("button",{name:"Revoke Staff assignment"})).toBeEnabled();
+    expect(mutateRegisteredEvent).not.toHaveBeenCalled();
+  }
+  it.each(["DRAFT","OPEN"] as const)("preserves eligible %s and invalidates selection on pending/mismatched evidence",state=>{
+    render(page({...event,state}));
+    expect(within(select()).getByRole("option",{name:"Synthetic Staff · "+IN})).toHaveValue(IN);
+    expect(within(select()).getByRole("option",{name:"Name unavailable · "+OUT})).toHaveValue(OUT);
+    fireEvent.change(select(),{target:{value:OUT}});
+    fireEvent.click(screen.getByRole("button",{name:"Evidence pending or unavailable"}));
+    expectBlocked();
+    expect(screen.getByRole("button",{name:"Reload event for Staff candidates"})).toBeVisible();
+    fireEvent.click(screen.getByRole("button",{name:state+" evidence"}));
+    expect(select()).toHaveValue("");
+    fireEvent.click(screen.getByRole("button",{name:"Mismatched evidence"}));
+    expectBlocked();
+    fireEvent.click(screen.getByRole("button",{name:"OPEN evidence"}));
+    expect(select()).toHaveValue("");
+  });
+  it.each(["SYNCING","FINALIZED"] as const)("removes assignment and pagination after %s; stale reads cannot reopen the same scope",state=>{
+    const {rerender}=render(page({...event,state:"OPEN"}));
+    fireEvent.change(select(),{target:{value:OUT}});
+    const stale=screen.getByRole("form",{name:"Assign event Staff"});
+    fireEvent.click(screen.getByRole("button",{name:state+" evidence"}));
+    expectBlocked();
+    fireEvent.submit(stale);
+    fireEvent.click(screen.getByRole("button",{name:"Evidence pending or unavailable"}));
+    expectBlocked();
+    fireEvent.click(screen.getByRole("button",{name:"OPEN evidence"}));
+    expectBlocked();
+    rerender(page({...event,state:"OPEN"}));
+    expectBlocked();
+    rerender(page({...event,state:"OPEN",actor_id:OUT}));
+    expect(select()).toHaveValue("");
+  });
+  it("never elevates a false page-load capability or an initially closed event",()=>{
+    const {rerender}=render(page(event,false));
+    fireEvent.click(screen.getByRole("button",{name:"OPEN evidence"}));
+    expectBlocked();
+    rerender(page({...event,state:"SYNCING"}));
+    expectBlocked();
+    rerender(page({...event,state:"OPEN"}));
+    expectBlocked();
+  });
+  it("still dispatches an explicit exact revocation after assignment closure",async()=>{
+    vi.mocked(mutateRegisteredEvent).mockResolvedValue({status:"success",message:"Backend confirmed revocation.",reloadRequired:true});
+    render(page({...event,state:"OPEN"}));
+    fireEvent.click(screen.getByRole("button",{name:"SYNCING evidence"}));
+    expectBlocked();
+    fireEvent.click(screen.getByLabelText("Confirm exact revocation"));
+    fireEvent.submit(screen.getByRole("form",{name:"Revoke Staff assignment"}));
+    await screen.findByText("Backend confirmed revocation.");
+    expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1);
+    const [kind,org,eventId,actor,form]=vi.mocked(mutateRegisteredEvent).mock.calls[0];
+    expect([kind,org,eventId,actor]).toEqual(["revoke",ORG,EVENT,ACTOR]);
+    expect(form.get("assignment_id")).toBe(IN);
+    expect(form.get("staff_offset")).toBe("0");
+    expect(form.get("confirm_revoke")).toBe("yes");
+  });
+  it("blocks a stale mounted assignment submit even when a caller renders the form outside the display gate",async()=>{
+    render(<OperationsEvidenceProvider eventId={EVENT}><RegisteredSetupBoundary event={event}>
+      <RegisteredAssignForm event={event} candidates={candidates}/>
+      <Driver eventId={EVENT}/>
+    </RegisteredSetupBoundary></OperationsEvidenceProvider>);
+    fireEvent.change(select(),{target:{value:OUT}});
+    fireEvent.click(screen.getByRole("button",{name:"SYNCING evidence"}));
+    await act(async()=>{fireEvent.submit(screen.getByRole("form",{name:"Assign event Staff"}));});
+    expect(screen.getByText(/Current Staff assignment lifecycle is unavailable/)).toBeVisible();
+    expect(mutateRegisteredEvent).not.toHaveBeenCalled();
   });
 });

@@ -10,7 +10,7 @@ import { managedEntry, entryRoster, entryStaff, entryStaffCandidates, canFreeze,
 import { entryOffset, ENTRY_PAGE_SIZE, organizerContext } from "./entry-contract";
 import { RegisteredSetupForm, RegisteredOpenForm, RegisteredAssignForm, EntryPager, RegisteredSetupBoundary } from "./entry-forms";
 import { RegisteredOrganizerMount } from "./registered-organizer";
-import { OperationsEvidenceProvider, OperationsStateBadge, StaffAccounting } from "./operations-evidence";
+import { OperationsEvidenceProvider, OperationsStateBadge, StaffAccounting, OperationsAssignmentGate } from "./operations-evidence";
 import { isObligationEvent, routeObligation, rules } from "./obligation-contract";
 import { AudienceFields, AudienceSummary, ObligationRuleFields, RuleSummary } from "./obligation-fields";
 import { ObligationPreview } from "./obligation-preview";
@@ -40,7 +40,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
   if(context&&!await sameEntryIdentity(context))return <AppShell userEmail={email} activePath="/events"><p role="alert">Event scope changed. Reload and verify your account.</p></AppShell>;
   const scope=d?d.actor_id+":"+d.organization_id+":"+d.event_id+":"+d.role+":"+version:"unavailable";
   return <AppShell userEmail={email} activePath="/events">
-    <OperationsEvidenceProvider key={scope+":"+section}>
+    <OperationsEvidenceProvider key={scope+":"+section} eventId={d?.event_id??null} initialState={d?.state??null}>
     <div className="mx-auto max-w-6xl space-y-6" key={scope}>
       <Link className="text-sm font-medium text-emerald-700 underline dark:text-emerald-400" href={"/organizations/"+org+"/events"}>Back to organization events</Link>
       {!d?<p role="alert">Registered policy-2 event is unavailable or access is denied. <Link href={href(section)} className="underline">Retry scoped read</Link></p>:<>
@@ -149,7 +149,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
               <EntryPager root={href("operations")+"&members_page="+(memberOffset/ENTRY_PAGE_SIZE+1)+"&staff_page="} offset={staffOffset}
                 hasNext={staff.length===ENTRY_PAGE_SIZE} name="Staff history"/>
             </>}
-            {d.capabilities.can_assign&&staff!==null&&<>
+            {d.capabilities.can_assign&&staff!==null&&<OperationsAssignmentGate eventId={d.event_id} initial={d.state} canAssign={d.capabilities.can_assign} reloadHref={href("operations")}>
               {members===null?<p role="alert">Eligible membership listing unavailable.</p>:<>
                 {members.length===0?<p>No eligible Staff candidates on this authorized page.</p>:<RegisteredAssignForm event={d} candidates={members} offset={memberOffset}/>}
                 <EntryPager root={href("operations")+"&staff_page="+(staffOffset/ENTRY_PAGE_SIZE+1)+"&members_page="} offset={memberOffset}
@@ -157,7 +157,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
                 {memberOffset>0&&<Link className="underline" href={href("operations")}>Return to first Staff candidate page</Link>}
                 <p className="text-sm">Eligibility can change between pages. Review current assignments before retrying an unconfirmed assignment.</p>
               </>}
-            </>}
+            </OperationsAssignmentGate>}
           </CardContent></Card>
           {organizer?<RegisteredOrganizerMount key={scope+":"+organizer.starts_at+":"+organizer.ends_at} context={organizer}/>:
             d.state!=="DRAFT"?<p role="alert">Organizer context unavailable. No successor operations are enabled.</p>:

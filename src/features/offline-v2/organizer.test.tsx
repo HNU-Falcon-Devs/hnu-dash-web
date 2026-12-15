@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { describe, expect, it, vi } from "vitest";
 import { createManager, fixtureSession, firstPage, type Operation, type Transport } from "./manager";
 import { FixtureOrganizer, RegisteredOrganizer } from "./organizer";
-import { OperationsEvidenceProvider, OperationsStateBadge, StaffAccounting } from "./operations-evidence";
+import { OperationsEvidenceProvider, OperationsStateBadge, StaffAccounting, OperationsAssignmentGate } from "./operations-evidence";
 import { type FixtureContext, type Row } from "./contract";
 import { ACTOR, EVENT, PREP, CAPTURE, context, openSummary, closedAt, cutoff, syncing, ready, prep, exception } from "./test-fixtures";
 
@@ -360,20 +360,26 @@ describe("registered Operations evidence presentation",()=>{
   it("replaces both initial labels only from refreshed matching evidence, including finalization",async()=>{
     const h=harness();
     const initial={...prep,uploaded_count:0};
-    render(<OperationsEvidenceProvider>
+    render(<OperationsEvidenceProvider eventId={EVENT}>
       <OperationsStateBadge initial="OPEN" eventId={EVENT}/>
+      <OperationsAssignmentGate eventId={EVENT} initial="OPEN" canAssign reloadHref="/operations">
+        <button type="button">Assign event Staff</button>
+      </OperationsAssignmentGate>
       <StaffAccounting initial={initial} eventId={EVENT}/>
       <RegisteredOrganizer manager={h.manager}/>
     </OperationsEvidenceProvider>);
     const state=screen.getByLabelText("Event lifecycle");
     const accounting=screen.getByLabelText("Preparation accounting for "+prep.assignment_id);
     expect(state).toHaveTextContent("At page load: OPEN");
+    expect(screen.getByRole("button",{name:"Assign event Staff"})).toBeEnabled();
     expect(accounting).toHaveTextContent("At page load: Not accounted");
     h.setSummary(ready);
     h.setPreparations([{...initial,accounting:{preparation_id:PREP,disposition:"completed",uploaded_count:0,declared_count:0,reason:null,accounted_at:cutoff,accounted_by:ACTOR}}]);
     fireEvent.click(screen.getByRole("button",{name:"Refresh authoritative evidence"}));
     await waitFor(()=>expect(accounting).toHaveTextContent("Accounting: completed"));
     expect(state).toHaveTextContent("SYNCING");
+    expect(screen.queryByRole("button",{name:"Assign event Staff"})).not.toBeInTheDocument();
+    expect(screen.getByText(/New Staff assignments are unavailable after collection closes/)).toBeVisible();
     expect(screen.getByText(/Uploads are sealed; no new uploads are admitted/)).toBeVisible();
     expect(screen.getByText(/Eligible Staff may still complete their preparation during SYNCING if it has not been terminally accounted for and the acknowledged count matches/)).toBeVisible();
     expect(screen.getByText(/completion or permitted loss accounting/)).toBeVisible();
@@ -388,6 +394,7 @@ describe("registered Operations evidence presentation",()=>{
     await screen.findByText(/Evidence unavailable, denied or changed/);
     expect(state).toHaveTextContent("Current state unavailable");
     expect(accounting).toHaveTextContent("Current accounting unavailable");
+    expect(screen.queryByRole("button",{name:"Assign event Staff"})).not.toBeInTheDocument();
     expect(h.mutate).not.toHaveBeenCalled();
   });
   it("explains collection and the upload handoff without dispatching operations",async()=>{
@@ -408,7 +415,7 @@ describe("registered Operations evidence presentation",()=>{
   });
   it("does not attribute another preparation's accounting to initial history",async()=>{
     const h=harness(context,ready);
-    render(<OperationsEvidenceProvider>
+    render(<OperationsEvidenceProvider eventId={EVENT}>
       <StaffAccounting initial={{...prep,preparation_id:CAPTURE,uploaded_count:0}} eventId={EVENT}/>
       <RegisteredOrganizer manager={h.manager}/>
     </OperationsEvidenceProvider>);
