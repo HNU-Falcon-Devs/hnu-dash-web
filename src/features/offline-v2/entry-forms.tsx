@@ -9,6 +9,7 @@ import { EventFields } from "@/app/organizations/[id]/events/event-form";
 import { formatManila, validateDraftEvent } from "@/app/organizations/[id]/events/validation";
 import { createRegisteredEvent, mutateRegisteredEvent, type SetupKind, type SetupState, type ConfirmedSetupRefresh } from "./entry-actions";
 import { uuid, sameTime } from "./contract";
+import { useAssignmentAvailability } from "./operations-evidence";
 import { staffLabel,type StaffCandidate,type PublicationEligibility } from "@/lib/pilot-scoped-reads";
 import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/checkpoints/validation";
 import { ENTRY_PAGE_SIZE, parseIntent } from "./entry-contract";
@@ -189,6 +190,7 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
   const lock=useRef(false);
   const feedback=useRef<HTMLParagraphElement>(null);
   const boundary=useContext(SetupBoundary);
+  const assignmentAvailability=useAssignmentAvailability(event.event_id,event.state,event.capabilities.can_assign);
   const isCreate=kind==="create-checkpoint";
   const a2=isObligationEvent(event);
   const live=useRef(false);
@@ -199,6 +201,8 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
   const observed=event.checkpoints.find(p=>p.checkpoint_id===storedId);
   const storageBlocked=isCreate&&raw!==null&&!storedId;
   const [state,action,pending]=useActionState(async(prior:SetupState, form:FormData):Promise<SetupState>=>{
+    if(kind==="assign"&&(!live.current||assignmentAvailability!=="available"))
+      return {status:"error",message:"Current Staff assignment lifecycle is unavailable. Refresh before selecting Staff."};
     if(lock.current||prior.reloadRequired) return {status:"error",message:"Reload current event state before another action.",reloadRequired:true};
     if(boundary&&!boundary.begin())return prior;
     lock.current=true;
