@@ -1,6 +1,6 @@
 import {beforeEach,describe,it,expect,vi} from "vitest";
 import {act,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
-import {RegisteredCreateForm,RegisteredOpenForm,RegisteredSetupBoundary,RegisteredSetupForm} from "./entry-forms";
+import {RegisteredCreateForm,RegisteredOpenForm,RegisteredSetupBoundary,RegisteredSetupForm,RegisteredAssignForm} from "./entry-forms";
 import {createRegisteredEvent,mutateRegisteredEvent} from "./entry-actions";
 import {ACTOR,ORG,EVENT,IN,OUT,context} from "./test-fixtures";
 import type {ManagedEvent,CreationIntent} from "./entry-contract";
@@ -212,6 +212,17 @@ describe("registered entry interaction",()=>{
     expect(screen.queryByRole("button",{name:"Open policy-2 event"})).not.toBeInTheDocument();
     expect(screen.getByRole("button",{name:"Assign event Staff"})).toBeEnabled();
     expect(refresh).not.toHaveBeenCalled();
+  });
+  it("uses institutional labels alongside UUID and submits the exact selected UUID",async()=>{
+    vi.mocked(mutateRegisteredEvent).mockResolvedValue({status:"error",message:"Outcome unconfirmed",reloadRequired:true});
+    render(<RegisteredSetupBoundary event={event}><RegisteredAssignForm event={event} candidates={[{user_id:IN,full_name:"Synthetic Staff"},{user_id:OUT,full_name:null}]}/></RegisteredSetupBoundary>);
+    const select=screen.getByRole("combobox",{name:"Assign active organization Staff"});
+    expect(within(select).getByRole("option",{name:"Synthetic Staff · "+IN})).toHaveValue(IN);
+    expect(within(select).getByRole("option",{name:"Name unavailable · "+OUT})).toHaveValue(OUT);
+    fireEvent.change(select,{target:{value:OUT}});fireEvent.submit(screen.getByRole("form",{name:"Assign event Staff"}));
+    await screen.findByText("Outcome unconfirmed");
+    expect(vi.mocked(mutateRegisteredEvent).mock.calls[0][4].get("staff_user_id")).toBe(OUT);
+    expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1);
   });
   it("requires separate labelled confirmation for zero prepared staff and gates other setup actions",async()=>{
     vi.mocked(mutateRegisteredEvent).mockResolvedValue({status:"error",message:"Outcome unconfirmed",reloadRequired:true});

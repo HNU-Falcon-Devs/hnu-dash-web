@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Card,CardHeader,CardTitle,CardContent } from "@/components/ui/card";
 import { formatManila } from "@/app/organizations/[id]/events/validation";
 import { centavos } from "@/features/student-attendance/contract";
-import { loadSeason,loadSchedule,loadMembers,loadGrant,loadEvents,loadParticipants,loadClearance,loadSettlement } from "./actions";
+import { STAFF_PAGE_SIZE,staffLabel } from "@/lib/pilot-scoped-reads";
+import { loadSeason,loadSchedule,loadMembers,loadDesignationCandidates,loadGrant,loadEvents,loadParticipants,loadClearance,loadSettlement } from "./actions";
 import { eligible,period,PAGE,type Season,type Schedule,type OfficerSettlement } from "./contract";
 import { keyFor,type Choice,type Kind,type Fences,type Values } from "./intent";
 import { ClearanceRecovery,trackedRead } from "./recovery";
@@ -74,21 +75,55 @@ function SchedulePanel({binding,org,onChoose}:{binding:Binding;org:string;onChoo
   </Panel>;
 }
 function GrantPanel({binding,org,onChoose}:{binding:Binding;org:string;onChoose:Choose}){
+  const [candidates,setCandidates]=useState<Awaited<ReturnType<typeof loadDesignationCandidates>>>(null);
   const [members,setMembers]=useState<Awaited<ReturnType<typeof loadMembers>>>(null);
+  const [offset,setOffset]=useState(0),[revocation,setRevocation]=useState(false);
   const [user,setUser]=useState(""),[data,setData]=useState<Awaited<ReturnType<typeof loadGrant>>>(null);
   const r=useRead(()=>{setData(null);onChoose(null);});
+  function candidatesAt(next:number){
+    setCandidates(null);setMembers(null);setUser("");setRevocation(false);setOffset(next);
+    void r.run(()=>loadDesignationCandidates(binding,org,next),setCandidates);
+  }
+  function revocationMembers(){
+    setCandidates(null);setMembers(null);setUser("");setRevocation(true);setOffset(0);
+    void r.run(()=>loadMembers(binding,org),setMembers);
+  }
+  function select(value:string){setUser(value);setData(null);onChoose(null);}
+  function inspect(){
+    void r.run(async()=>{
+      const result=await loadGrant(binding,org,user);
+      if(!result){setCandidates(null);setMembers(null);setUser("");}
+      return result;
+    },setData);
+  }
   return <Panel title="Independent settlement designation" error={r.error} busy={r.busy}>
     <p>Only a current linked Head manages settlement designations. This grants no scanning or dispute-review entitlement.</p>
-    <Button type="button" variant="outline" onClick={()=>{setMembers(null);setUser("");void r.run(()=>loadMembers(binding,org),setMembers);}}>Load current memberships</Button>
-    {members&&(members.length===0?<p>No selectable memberships.</p>:<>
-      <label className="block">Select membership (Auth user UUID)<select className={field} value={user} onChange={e=>{setUser(e.target.value);setData(null);onChoose(null);}}><option value="">Choose member</option>
-        {members.map(m=><option key={m.user} value={m.user}>{m.user} · {m.role==="staff"?"Staff":"Head"} · {m.active?"Active":"Inactive"}</option>)}</select></label>
-      <Button type="button" disabled={!user} onClick={()=>void r.run(()=>loadGrant(binding,org,user),setData)}>Inspect settlement designation</Button>
-    </>)}
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" variant="outline" onClick={()=>candidatesAt(0)}>Load / refresh eligible Staff</Button>
+      <Button type="button" variant="outline" onClick={revocationMembers}>Find existing or stale designation to revoke</Button>
+    </div>
+    {candidates!==null&&<>
+      {candidates.length===0?<p>No eligible Staff on this authorized page.</p>:<label className="block">Select eligible Staff<select className={field} value={user} onChange={e=>select(e.target.value)}>
+        <option value="">Choose Staff</option>{candidates.map(m=><option key={m.user_id} value={m.user_id}>{staffLabel(m)}</option>)}
+      </select></label>}
+      <nav className="flex flex-wrap gap-2" aria-label="Staff candidate pages">
+        <span>Page {offset/STAFF_PAGE_SIZE+1}</span>
+        {offset>0&&<Button type="button" variant="outline" onClick={()=>candidatesAt(offset-STAFF_PAGE_SIZE)}>Previous Staff</Button>}
+        {candidates.length===STAFF_PAGE_SIZE&&offset+STAFF_PAGE_SIZE<=2147483647&&<Button type="button" variant="outline" onClick={()=>candidatesAt(offset+STAFF_PAGE_SIZE)}>More Staff</Button>}
+      </nav>
+      <p className="text-sm">Eligibility can change between pages. Refresh from the first page for current choices.</p>
+    </>}
+    {revocation&&members!==null&&<>
+      <p>Revocation only: existing or stale designations may belong to accounts outside the eligible Staff list.</p>
+      {members.length===0?<p>No selectable memberships.</p>:<label className="block">Select membership to inspect for revocation (Auth user UUID)<select className={field} value={user} onChange={e=>select(e.target.value)}>
+        <option value="">Choose member</option>{members.map(m=><option key={m.user} value={m.user}>{m.user} · {m.role==="staff"?"Staff":"Head"} · {m.active?"Active":"Inactive"}</option>)}
+      </select></label>}
+    </>}
+    {(candidates!==null||revocation&&members!==null)&&<Button type="button" disabled={!user} onClick={inspect}>Inspect settlement designation</Button>}
     {data&&<div className="space-y-2">
       <p>Designated: {data.grant.designated?"Yes":"No"} · Currently usable: {data.grant.active?"Yes":"No"}</p>
       <p>Membership revision {data.grant.membership_revision} · Grant revision {data.grant.revision}</p>
-      {data.member.role==="staff"&&data.member.active&&!data.grant.active&&<Button type="button" onClick={()=>onChoose(choose("Designate selected current Staff for settlement only","grant",{org,user,head:data.grant.head_revision,member:data.grant.membership_revision,rev:data.grant.revision},{}))}>Grant settlement designation</Button>}
+      {!revocation&&candidates?.some(x=>x.user_id===user)&&data.member.role==="staff"&&data.member.active&&!data.grant.active&&<Button type="button" onClick={()=>onChoose(choose("Designate selected current Staff for settlement only","grant",{org,user,head:data.grant.head_revision,member:data.grant.membership_revision,rev:data.grant.revision},{}))}>Grant settlement designation</Button>}
       {data.grant.designated&&<Button type="button" variant="danger" onClick={()=>onChoose(choose("Revoke selected settlement designation (including stale designation)","revoke",{org,user,head:data.grant.head_revision,member:data.grant.membership_revision,rev:data.grant.revision},{}))}>Revoke designation</Button>}
     </div>}
   </Panel>;
@@ -193,7 +228,7 @@ export function ClearanceDesk({actor,linked,admin,organizations}:{actor:string;l
     </select></label>
     {mode==="season"&&admin&&<SeasonPanel key="season" binding={binding} onChoose={onChoose}/>}
     {mode==="schedule"&&head&&<SchedulePanel key={org+":schedule"} binding={binding} org={org} onChoose={onChoose}/>}
-    {mode==="grant"&&head&&linked&&<GrantPanel key={org+":grant"} binding={binding} org={org} onChoose={onChoose}/>}
+    {mode==="grant"&&head&&linked&&<GrantPanel key={[actor,linked,org,"grant"].join(":")} binding={binding} org={org} onChoose={onChoose}/>}
     {mode==="clearance"&&head&&linked&&<TargetPanel key={org+":clearance"} binding={binding} org={org} mode="clearance" onChoose={onChoose}/>}
     {mode==="settlement"&&member&&linked&&<TargetPanel key={org+":settlement"} binding={binding} org={org} mode="settlement" onChoose={onChoose}/>}
   </div>;

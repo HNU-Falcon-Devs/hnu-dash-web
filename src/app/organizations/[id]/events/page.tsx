@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getVerifiedSession, sameVerifiedSession } from "@/lib/auth";
 import { isUuid, formatManila } from "./validation";
 import { EditDraftEventForm } from "./event-form";
-import { entryList, obligationList } from "@/features/offline-v2/entry-server";
+import { entryList, obligationList, readPublicationEligibility } from "@/features/offline-v2/entry-server";
 import { ENTRY_PAGE_SIZE, entryOffset } from "@/features/offline-v2/entry-contract";
 import { EntryPager, RegisteredCreateForm } from "@/features/offline-v2/entry-forms";
 
@@ -74,6 +74,7 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
   const successor=historical?.actor===auth.actor?historical:null;
   const a2 = !organizationError && organization && canManage ? await obligationList(id,obligationOffset,identity) : null;
   const scopedA2=a2?.actor===auth.actor&&a2.email===auth.email?a2:null;
+  const publicationEligibility=scopedA2?await readPublicationEligibility(identity,id):null;
   if(!await sameVerifiedSession(auth))return <main role="alert" className="p-8 text-center">Events are unavailable. Account scope changed.</main>;
   const root = `/organizations/${id}/events`;
   const legacyHref = root+`?obligation_page=${obligationOffset/ENTRY_PAGE_SIZE+1}&entry_page=${successorOffset/ENTRY_PAGE_SIZE+1}&legacy_page=`;
@@ -195,7 +196,7 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                     <h3 className="font-semibold">Create A2 draft event</h3>
                     {(!scopedA2.population||scopedA2.population.length===0)&&<p>Configure organization population before new A2 creation.</p>}
                     <RegisteredCreateForm key={scopedA2.actor+":"+id+":a2"} actor={scopedA2.actor} organizationId={id} version={2}
-                      population={scopedA2.population} enabled={scopedA2.creation_enabled&&!!scopedA2.population?.length}/>
+                      population={scopedA2.population} publicationEligibility={publicationEligibility} enabled={scopedA2.creation_enabled&&!!scopedA2.population?.length}/>
                   </>}
                 </CardContent></Card>
               </div>}

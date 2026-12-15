@@ -3,7 +3,7 @@ import {webcrypto} from "node:crypto";
 import {reviewAccess,sameActor,readMember,readAdministrativeLock,type Context} from "@/features/attendance-review/server";
 import {managedEntry,entryRoster,obligationList} from "@/features/offline-v2/entry-server";
 import {isIdentityTransportSafe} from "@/lib/supabase/env";
-import {loadSeason,loadSchedule,loadGrant,loadEvents,loadParticipants,loadSettlement,loadClearance,sendClearance} from "./actions";
+import {loadSeason,loadSchedule,loadDesignationCandidates,loadGrant,loadEvents,loadParticipants,loadSettlement,loadClearance,sendClearance} from "./actions";
 import {digest,wire,type Meta,type Values} from "./intent";
 import {actor,org,event,foreign,identity,binding,linked,target,token,request,season,reason,start,end,recorded,seasonRow,scheduleData,recordMeta,recordValues,correctMeta,correctValues,recordReceipt,correctionReceipt,effectiveFixture,settlementFixture,eventRows,participantRows} from "./test-fixtures";
 vi.mock("@/features/attendance-review/server",()=>({reviewAccess:vi.fn(),sameActor:vi.fn(),readMember:vi.fn(),readAdministrativeLock:vi.fn()}));
@@ -108,4 +108,24 @@ it("independent Admin season and Head schedule/grant authority, including stale 
   const revoke:Meta={version:1,actor,request,kind:"revoke",f:{org,user:foreign,head:scheduleData.head_revision,member:"2",rev:"1"}};
   mutation=ok({organization_id:org,user_id:foreign,revision:"2",head_revision:scheduleData.head_revision,membership_revision:"2",active:false,actor_id:actor,request_id:request,recorded_at:recorded,replayed:false});
   expect(await sendClearance(await saved(revoke,{}),{},binding,false)).toEqual({status:"confirmed",replayed:false});
+});
+
+it("lists only scoped settlement candidates, preserves null labels and rejects malformed/denied/identity drift",async()=>{
+  role("leader");
+  rows.list_staff_candidates_v1=[{user_id:foreign,full_name:null}];
+  expect(await loadDesignationCandidates(binding,org,100)).toEqual(rows.list_staff_candidates_v1);
+  expect(rpc).toHaveBeenCalledWith("list_staff_candidates_v1",{p_organization_id:org,p_purpose:"settlement",p_event_id:null,p_limit:100,p_offset:100});
+  rows.list_staff_candidates_v1=[];
+  expect(await loadDesignationCandidates(binding,org,0)).toEqual([]);
+  rows.list_staff_candidates_v1=[{user_id:foreign,full_name:null,extra:true}];
+  expect(await loadDesignationCandidates(binding,org,0)).toBeNull();
+  rows.list_staff_candidates_v1=[{user_id:foreign,full_name:"Synthetic Staff"}];
+  denied.add("list_staff_candidates_v1");expect(await loadDesignationCandidates(binding,org,0)).toBeNull();
+  denied.clear();
+  expect(await loadDesignationCandidates(binding,foreign,0)).toBeNull();
+  expect(await loadDesignationCandidates({...binding,linked:"QA-999"},org,0)).toBeNull();
+  vi.mocked(sameActor).mockResolvedValue(false);
+  expect(await loadDesignationCandidates(binding,org,0)).toBeNull();
+  vi.mocked(sameActor).mockResolvedValue(true);role("staff",true);
+  expect(await loadDesignationCandidates(binding,org,0)).toBeNull();
 });

@@ -21,7 +21,7 @@ export default async function ClearancePage(){
   return <AppShell userEmail={c.session.email} activePath="/events"><div className="mx-auto max-w-4xl space-y-5">
     <Link className="underline text-dash-secondary" href="/events">Back to events</Link>
     <h2 className="text-2xl font-bold">Clearance and external settlement</h2>
-    <ClearanceDesk key={c.session.actor} actor={c.session.actor} linked={c.identity.student?.student_id??null} admin={c.identity.platform_admin}
+    <ClearanceDesk key={c.session.actor+":"+(c.identity.student?.student_id??"")} actor={c.session.actor} linked={c.identity.student?.student_id??null} admin={c.identity.platform_admin}
       organizations={roles.map(r=>({id:r.organization_id,name:names.get(r.organization_id)??r.organization_id,role:r.role}))}/>
   </div></AppShell>;
 }

@@ -11,7 +11,7 @@ import { validateDraftEvent } from "@/app/organizations/[id]/events/validation";
 import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/checkpoints/validation";
 
 export type CreateResult =
-  | { status:"confirmed"; eventId:string; createdAt:string; replayed:boolean }
+  | { status:"confirmed"; eventId:string; createdAt:string; replayed:boolean; publicationGraceDays?:number|null }
   | { status:"rejected"|"unconfirmed"|"conflict"; message:string };
 export type ConfirmedSetupRefresh={kind:"checkpoint";checkpointId:string}|{kind:"open";openedAt:string};
 export type SetupState = { status:"idle"|"success"|"error"; message:string; reloadRequired?:boolean; confirmedRefresh?:ConfirmedSetupRefresh };
@@ -62,10 +62,15 @@ export async function createRegisteredEvent(raw: EntryIntent, retry: boolean): P
       return {status:"unconfirmed",message:"Creation is unconfirmed. Only the original request and payload may be retried."};
     }
     const receipt=a2?obligationReceipt(result.data,intent):creationReceipt(result.data,intent);
-    if(!receipt||!await sameEntryIdentity(auth)||!await managedEntry(intent.organizationId,receipt.eventId,actor,a2?2:1,auth))
+    const current=receipt&&await sameEntryIdentity(auth)?await managedEntry(intent.organizationId,receipt.eventId,actor,a2?2:1,auth):null;
+    if(!receipt||!current)
       return {status:"unconfirmed",message:"Original receipt or refreshed event could not be verified. Retain exact intent."};
+    // Never use the organization preflight to establish actual enrollment,
+    // even on replay. A denied or failed grace read is not proof of non-enrollment.
+    const grace=a2?await readPublicationGrace(current):null;
+    if(a2&&!await sameEntryIdentity(auth))return {status:"unconfirmed",message:"Account changed; retain the original creation request."};
     refresh(intent.organizationId,receipt.eventId);
-    return {status:"confirmed",...receipt};
+    return {status:"confirmed",...receipt,...(a2?{publicationGraceDays:grace?.status==="available"?grace.config.grace_days:null}:{})};
   } catch { return {status:"unconfirmed",message:"Creation outcome unconfirmed. Retain and retry the original request only."}; }
 }
 

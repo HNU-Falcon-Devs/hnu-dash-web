@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Providers } from "@/components/providers";
 import { getVerifiedSession, sameVerifiedSession, type VerifiedSession } from "@/lib/auth";
 import OrganizationEventsPage from "./page";
-import { entryList, obligationList } from "@/features/offline-v2/entry-server";
-vi.mock("@/features/offline-v2/entry-server",()=>({entryList:vi.fn(),obligationList:vi.fn()}));
+import { entryList, obligationList, readPublicationEligibility } from "@/features/offline-v2/entry-server";
+vi.mock("@/features/offline-v2/entry-server",()=>({entryList:vi.fn(),obligationList:vi.fn(),readPublicationEligibility:vi.fn()}));
 
 vi.mock("@/lib/auth", () => ({ getVerifiedSession: vi.fn(),sameVerifiedSession:vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -42,6 +42,7 @@ beforeEach(() => {
   eventRange.mockResolvedValue({ data: [draft], count: 1, error: null });
   vi.mocked(entryList).mockResolvedValue({items:[],total:0,creation_enabled:true,actor:EVENT});
   vi.mocked(obligationList).mockResolvedValue(null);
+  vi.mocked(readPublicationEligibility).mockResolvedValue(null);
   rpc.mockResolvedValue({ data: false, error: null });
 });
 
@@ -211,4 +212,19 @@ it("does not publish event or population data after the verified actor changes",
   expect(screen.getByRole("alert")).toHaveTextContent("Account scope changed");
   expect(screen.queryByText("General Assembly")).not.toBeInTheDocument();
   expect(screen.queryByRole("form",{name:"Create draft event"})).not.toBeInTheDocument();
+});
+
+it.each([
+  ["enabled","Publication is enabled at this read"],
+  ["disabled","Warning: publication is disabled at this read"],
+  ["unavailable","Creation gates were closed at the publication check"],
+  [null,"Publication eligibility could not be verified"],
+] as const)("shows %s publication preflight without changing authoritative ordinary A2 admission",async(status,warning)=>{
+  rpc.mockResolvedValue({data:true,error:null});
+  vi.mocked(obligationList).mockResolvedValue({actor:EVENT,email:"staff@hnu.edu.ph",creation_enabled:true,total:0,population:[{program_code:"BSIT",year_level:1}],items:[]});
+  vi.mocked(readPublicationEligibility).mockResolvedValue(status);
+  await display();
+  expect(readPublicationEligibility).toHaveBeenCalledWith(expect.objectContaining({actor:EVENT,email:"staff@hnu.edu.ph"}),ORG);
+  expect(screen.getByText(new RegExp(warning))).toBeVisible();
+  expect(screen.getByRole("button",{name:"Create A2 draft event"})).toBeEnabled();
 });

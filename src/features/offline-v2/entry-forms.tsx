@@ -9,6 +9,7 @@ import { EventFields } from "@/app/organizations/[id]/events/event-form";
 import { formatManila, validateDraftEvent } from "@/app/organizations/[id]/events/validation";
 import { createRegisteredEvent, mutateRegisteredEvent, type SetupKind, type SetupState, type ConfirmedSetupRefresh } from "./entry-actions";
 import { uuid, sameTime } from "./contract";
+import { staffLabel,type StaffCandidate,type PublicationEligibility } from "@/lib/pilot-scoped-reads";
 import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/checkpoints/validation";
 import { ENTRY_PAGE_SIZE, parseIntent } from "./entry-contract";
 import { draftObligation, parseObligationIntent, isObligationIntent, isObligationEvent, ruleForm, type EntryIntent, type EntryEvent, type Pair } from "./obligation-contract";
@@ -42,8 +43,8 @@ function restore(raw:string|null,actor:string,org:string):EntryIntent|null {
   catch { return null; }
 }
 
-export function RegisteredCreateForm({actor,organizationId,enabled,version=1,population=null,recoveryOnly=false}:{
-  actor:string;organizationId:string;enabled:boolean;version?:1|2;population?:Pair[]|null;recoveryOnly?:boolean;
+export function RegisteredCreateForm({actor,organizationId,enabled,version=1,population=null,recoveryOnly=false,publicationEligibility=null}:{
+  actor:string;organizationId:string;enabled:boolean;version?:1|2;population?:Pair[]|null;recoveryOnly?:boolean;publicationEligibility?:PublicationEligibility|null;
 }) {
   // Only normalized event setup and a random request UUID are retained; no student,
   // token, credential or evidence data. A new account has a separate storage key.
@@ -93,7 +94,9 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
         return {status:"error",message:"Stored intent changed. Do not issue another request; reconcile with support."};
       if(result.status==="confirmed") {
         writeIntent(key,null);
-        return {status:"success",message:"Backend confirmed the original draft receipt and refreshed event. "+(result.replayed?"Exact replay. ":"")+"Event ID: "+result.eventId};
+        return {status:"success",message:"Backend confirmed the original draft receipt and refreshed event. "+(result.replayed?"Exact replay. ":"")+"Event ID: "+result.eventId+(version===2?(typeof result.publicationGraceDays==="number"
+          ?". Actual event publication enrollment verified: "+result.publicationGraceDays+" day grace period."
+          :". Actual event publication enrollment could not be verified. Check this event's publication grace."):"")};
       }
       // A definitive Backend rejection proves no creation, including on retry.
       // Ambiguous transport and inaccessible-authority outcomes remain stored.
@@ -109,6 +112,12 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
   if(hideRecoveryForm&&!state.message)return null;
   return <section className="space-y-3">
     {!enabled&&!recoveryOnly&&<p role="status">New policy-2 creation is disabled by the Backend. Existing registered events and exact creation recovery remain available.</p>}
+    {version===2&&!recoveryOnly&&ready&&raw===null&&<p role="status" className="text-sm">
+      {publicationEligibility==="enabled"?"Publication is enabled at this read: a new event would enroll for original attendance publication."
+        :publicationEligibility==="disabled"?"Warning: publication is disabled at this read. A new event would not enroll for original attendance publication."
+        :publicationEligibility==="unavailable"?"Creation gates were closed at the publication check. Publication eligibility is unavailable."
+        :"Publication eligibility could not be verified."} Gates can change before creation. Only the created event&apos;s publication grace confirms its enrollment.
+    </p>}
     {!hideRecoveryForm&&(foreignIntent?<p role="status">An unresolved request belongs to the other obligation version. Reconcile it there before creating any new event.</p>:raw===storageFailure||ready&&raw!==null&&!intent
       ? <p role="alert">Creation intent storage is unavailable or invalid. No new request will be sent. Resolve the original workflow with support.</p>
       : <form action={action} aria-label={recoveryOnly?"Recover pending historical event creation":version===2?"Create A2 draft event":"Create draft event"} className="space-y-4" aria-busy={pending}>
@@ -133,8 +142,8 @@ function includesConfirmed(event:EntryEvent|undefined,expected:ConfirmedSetupRef
   return !!event&&(expected.kind==="checkpoint"?event.checkpoints.some(p=>p.checkpoint_id===expected.checkpointId):
     event.state!=="DRAFT"&&sameTime(event.opened_at,expected.openedAt));
 }
-const SetupBoundary=createContext<{begin:()=>boolean;finish:(reload:boolean,confirmed?:SetupState)=>void;active:()=>boolean}|null>(null);
-export function RegisteredSetupBoundary({children,event}:{children:ReactNode;event?:EntryEvent}) {
+const SetupBoundary=createContext<{begin:()=>boolean;finish:(reload:boolean,confirmed?:SetupState)=>void;active:()=>boolean;reload:()=>void}|null>(null);
+export function RegisteredSetupBoundary({children,event,reloadHref}:{children:ReactNode;event?:EntryEvent;reloadHref?:string}) {
   const router=useRouter();
   const lock=useRef(false),live=useRef(false),currentEvent=useRef(event);
   const feedback=useRef<HTMLParagraphElement>(null);
@@ -165,10 +174,11 @@ export function RegisteredSetupBoundary({children,event}:{children:ReactNode;eve
       }
     }
   };
-  return <SetupBoundary.Provider value={{begin,finish,active:()=>live.current}}>
+  const reload=()=>reloadHref?window.location.assign(reloadHref):window.location.reload();
+  return <SetupBoundary.Provider value={{begin,finish,active:()=>live.current,reload}}>
     <fieldset disabled={busy||blocked||awaiting} aria-busy={busy} className="min-w-0 space-y-6">{children}</fieldset>
     {confirmed&&<p ref={feedback} tabIndex={-1} role="status" aria-live="polite">{confirmed.message} {refreshed?"Authoritative event state refreshed.":"Refreshed event state has not been verified. Reload if it remains unavailable."}</p>}
-    {(blocked||awaiting)&&<p role="status">Review authoritative event state before another setup action. <Button type="button" variant="outline" onClick={()=>window.location.reload()}>Reload event</Button></p>}
+    {(blocked||awaiting)&&<p role="status">Review authoritative event state before another setup action. <Button type="button" variant="outline" onClick={reload}>Reload event</Button></p>}
   </SetupBoundary.Provider>;
 }
 
@@ -245,7 +255,7 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
       </>}
     </fieldset>}
     {state.message&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite">{state.message}</p>}
-    {state.reloadRequired&&<Button type="button" variant="outline" onClick={()=>window.location.reload()}>Reload authoritative event state</Button>}
+    {state.reloadRequired&&<Button type="button" variant="outline" onClick={()=>boundary?boundary.reload():window.location.reload()}>Reload authoritative event state</Button>}
   </form>;
 }
 
@@ -259,15 +269,15 @@ export function RegisteredOpenForm({event}:{event:EntryEvent}) {
     </>}
   </RegisteredSetupForm>;
 }
-export function RegisteredAssignForm({event,candidates}:{event:EntryEvent;candidates:{user_id:string}[]}) {
+export function RegisteredAssignForm({event,candidates,offset=0}:{event:EntryEvent;candidates:StaffCandidate[];offset?:number}) {
   return <RegisteredSetupForm event={event} kind="assign" label="Assign event Staff">
     <label className="block">Assign active organization Staff
-      <select name="staff_user_id" required defaultValue="" className={field}>
-        <option value="" disabled>Choose an Auth user UUID</option>
-        {candidates.map(member=><option key={member.user_id} value={member.user_id}>{member.user_id}</option>)}
+      <select key={offset+":"+candidates.map(x=>x.user_id).join(",")} name="staff_user_id" required defaultValue="" className={field}>
+        <option value="" disabled>Choose Staff by name or Auth user UUID</option>
+        {candidates.map(member=><option key={member.user_id} value={member.user_id}>{staffLabel(member)}</option>)}
       </select>
     </label>
-    <p>Membership is a candidate only; the Backend checks verified identity and active assignment uniqueness.</p>
+    <p>Names are verified institutional labels when available. The exact UUID identifies the account; the Backend rechecks assignment eligibility.</p>
   </RegisteredSetupForm>;
 }
 export function EntryPager({root,offset,hasNext,name="results"}:{

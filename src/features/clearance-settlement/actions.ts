@@ -1,6 +1,7 @@
 "use server";
 import { reviewAccess,sameActor,readMember,readAdministrativeLock,type Context } from "@/features/attendance-review/server";
 import { isIdentityTransportSafe } from "@/lib/supabase/env";
+import { parseStaffCandidates,STAFF_PAGE_SIZE,staffOffsetOk } from "@/lib/pilot-scoped-reads";
 import { managedEntry,entryRoster,obligationList } from "@/features/offline-v2/entry-server";
 import { uuid,student,utc,sameTime,obj } from "@/features/offline-v2/contract";
 import { ordinaryToken } from "@/features/attendance-review/contract";
@@ -74,6 +75,17 @@ export async function loadSeason(b:Binding){
 export async function loadSchedule(b:Binding,org:string){
   try{const c=await context(b);if(!c||!uuid(org))return null;const data=await scheduleFor(c,org);return data&&await sameActor(c,!!b.linked)?{...data,asOf:new Date().toISOString()}:null;}catch{return null;}
 }
+export async function loadDesignationCandidates(b:Binding,org:string,offset:number){
+  try{
+    const ctx=await context(b);
+    if(!ctx||!uuid(org)||!staffOffsetOk(offset)||!b.linked||!head(ctx,org)||!await sameActor(ctx,true))return null;
+    const r=await ctx.session.client.rpc("list_staff_candidates_v1",{p_organization_id:org,p_purpose:"settlement",p_event_id:null,p_limit:STAFF_PAGE_SIZE,p_offset:offset});
+    const items=r.error?null:parseStaffCandidates(r.data);
+    return items&&items.every(x=>x.user_id!==b.actor)&&await sameActor(ctx,true)?items:null;
+  }catch{return null;}
+}
+// Preserve the existing membership-only discovery for stale revocations;
+// it must not be used to offer new designations.
 export async function loadMembers(b:Binding,org:string){
   try{
     const c=await context(b);if(!c||!uuid(org)||!b.linked||!head(c,org))return null;

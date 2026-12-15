@@ -5,8 +5,8 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { EventFields } from "@/app/organizations/[id]/events/event-form";
 import { CheckpointFields } from "@/app/organizations/[id]/events/[eventId]/checkpoints/checkpoint-forms";
 import { formatManila } from "@/app/organizations/[id]/events/validation";
-import { uuid } from "./contract";
-import { managedEntry, entryRoster, entryStaff, canFreeze, scopedPopulation, sameEntryIdentity, readPublicationGrace } from "./entry-server";
+import { STAFF_PAGE_SIZE } from "@/lib/pilot-scoped-reads";
+import { managedEntry, entryRoster, entryStaff, entryStaffCandidates, canFreeze, scopedPopulation, sameEntryIdentity, readPublicationGrace } from "./entry-server";
 import { entryOffset, ENTRY_PAGE_SIZE, organizerContext } from "./entry-contract";
 import { RegisteredSetupForm, RegisteredOpenForm, RegisteredAssignForm, EntryPager, RegisteredSetupBoundary } from "./entry-forms";
 import { RegisteredOrganizerMount } from "./registered-organizer";
@@ -34,20 +34,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
   const memberOffset=entryOffset(query.members_page);
   const roster=context&&section==="roster"&&d?.roster_frozen_at ? await entryRoster(context,rosterOffset):null;
   const staff=context&&section==="operations"?await entryStaff(context,staffOffset):null;
-  let members:{user_id:string}[]|null=null, memberTotal=0;
-  if(context&&section==="operations"&&d?.capabilities.can_assign) {
-    try {
-      const response=await context.client.from("organization_memberships").select("user_id",{count:"exact"})
-        .eq("organization_id",org).eq("role","staff").eq("active",true)
-        .order("user_id",{ascending:true}).range(memberOffset,memberOffset+ENTRY_PAGE_SIZE-1);
-      if(!response.error&&Array.isArray(response.data)&&typeof response.count==="number"&&
-        Number.isSafeInteger(response.count)&&response.count>=0&&
-        response.data.length===Math.max(0,Math.min(ENTRY_PAGE_SIZE,response.count-memberOffset))&&
-        response.data.every(x=>uuid(x.user_id))) {
-        members=response.data as {user_id:string}[];memberTotal=response.count;
-      }
-    } catch { /* unavailable, never an empty successful list */ }
-  }
+  const members=context&&section==="operations"&&d?.capabilities.can_assign&&staff!==null?await entryStaffCandidates(context,memberOffset):null;
   const organizer=d?organizerContext(d):null;
   const href=(part:Section)=>root+"/"+part+"?policy=2"+(version===2?"&obligation=2":"");
   if(context&&!await sameEntryIdentity(context))return <AppShell userEmail={email} activePath="/events"><p role="alert">Event scope changed. Reload and verify your account.</p></AppShell>;
@@ -69,7 +56,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
             <Link href={href("operations")} className="underline" aria-current={section==="operations"?"page":undefined}>Staff &amp; operations</Link>
           </nav>
         </div>
-        <RegisteredSetupBoundary key={scope+":"+section} event={d}>
+        <RegisteredSetupBoundary key={scope+":"+section} event={d} reloadHref={section==="operations"?href("operations"):undefined}>
         {section==="checkpoints"&&<>
           {d.capabilities.can_edit&&<Card><CardHeader><CardTitle>Edit draft</CardTitle></CardHeader><CardContent>
             {isObligationEvent(d)&&(!population||population.length===0)?<p role="alert">Organization population unavailable or empty. Configure it before editing the A2 audience.</p>:<RegisteredSetupForm event={d} kind="edit" label="Save draft changes">
@@ -164,9 +151,11 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
             </>}
             {d.capabilities.can_assign&&staff!==null&&<>
               {members===null?<p role="alert">Eligible membership listing unavailable.</p>:<>
-                {members.length===0?<p>No active Staff membership candidates on this page.</p>:<RegisteredAssignForm event={d} candidates={members}/>}
+                {members.length===0?<p>No eligible Staff candidates on this authorized page.</p>:<RegisteredAssignForm event={d} candidates={members} offset={memberOffset}/>}
                 <EntryPager root={href("operations")+"&staff_page="+(staffOffset/ENTRY_PAGE_SIZE+1)+"&members_page="} offset={memberOffset}
-                  hasNext={memberOffset+ENTRY_PAGE_SIZE<memberTotal} name="Staff candidates"/>
+                  hasNext={members.length===STAFF_PAGE_SIZE} name="Staff candidates"/>
+                {memberOffset>0&&<Link className="underline" href={href("operations")}>Return to first Staff candidate page</Link>}
+                <p className="text-sm">Eligibility can change between pages. Review current assignments before retrying an unconfirmed assignment.</p>
               </>}
             </>}
           </CardContent></Card>

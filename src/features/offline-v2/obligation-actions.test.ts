@@ -50,9 +50,18 @@ describe("A2 scoped RPC actions",()=>{
   it("uses exact creation intent, including replay after gate/population changes",async()=>{
     enabled=false;pop=[];
     expect((await createRegisteredEvent(intent,false)).status).toBe("rejected");
-    expect((await createRegisteredEvent(intent,true)).status).toBe("confirmed");
+    expect(await createRegisteredEvent(intent,true)).toMatchObject({status:"confirmed",publicationGraceDays:null});
+    expect(rpc).not.toHaveBeenCalledWith("get_publication_eligibility_v1",expect.anything());
+    expect(rpc).toHaveBeenCalledWith("get_event_publication_grace_v1",{p_event_id:EVENT});
     expect(rpc).toHaveBeenCalledWith("create_event_obligations_v2",{p_organization_id:ORG,p_request_id:IN,p_title:intent.title,p_starts_at:intent.startsAt,p_ends_at:intent.endsAt,p_audience:audience});
     expect(rpc.mock.calls.some(([n])=>n==="create_event_v2")).toBe(false);
+  });
+  it("verifies actual enrolled grace on confirmed replay independently of current gates",async()=>{
+    enabled=false;pop=[];
+    const original=rpc.getMockImplementation()!;
+    rpc.mockImplementation(async(name,args)=>name==="get_event_publication_grace_v1"?ok({event_id:EVENT,grace_days:10,revision:"1"}):original(name,args));
+    expect(await createRegisteredEvent(intent,true)).toMatchObject({status:"confirmed",publicationGraceDays:10});
+    expect(rpc).not.toHaveBeenCalledWith("get_publication_eligibility_v1",expect.anything());
   });
   it("never falls back on denied A2 scope or changed actor",async()=>{
     expect(await managedEntry(OUT,EVENT,ACTOR,2)).toBeNull();
