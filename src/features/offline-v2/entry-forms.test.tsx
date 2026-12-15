@@ -3,7 +3,7 @@ import {act,fireEvent,render,screen,waitFor,within} from "@testing-library/react
 import {RegisteredCreateForm,RegisteredOpenForm,RegisteredSetupBoundary,RegisteredSetupForm,RegisteredAssignForm,EntryPager} from "./entry-forms";
 import {createRegisteredEvent,mutateRegisteredEvent} from "./entry-actions";
 import {ACTOR,ORG,EVENT,IN,OUT,context,openSummary,syncing,ready,cutoff} from "./test-fixtures";
-import {OperationsEvidenceProvider,OperationsAssignmentGate,useOperationsEvidence} from "./operations-evidence";
+import {OperationsEvidenceProvider,OperationsAssignmentGate,useOperationsEvidence,OpeningReadiness} from "./operations-evidence";
 import {parseSummary,type Summary} from "./contract";
 import {firstPage,type Snapshot} from "./manager";
 import type {ManagedEvent,CreationIntent} from "./entry-contract";
@@ -343,6 +343,46 @@ describe("registered Staff assignment lifecycle",()=>{
     fireEvent.click(screen.getByRole("button",{name:"SYNCING evidence"}));
     await act(async()=>{fireEvent.submit(screen.getByRole("form",{name:"Assign event Staff"}));});
     expect(screen.getByText(/Current Staff assignment lifecycle is unavailable/)).toBeVisible();
+    expect(mutateRegisteredEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("opening readiness presentation",()=>{
+  const editable={...event,roster_frozen_at:null,roster_count:null,capabilities:{...event.capabilities,can_edit:true,can_freeze:true,can_open:false}};
+  const renderReadiness=(e:ManagedEvent,organizerAvailable=false)=><OpeningReadiness event={e} checkpointsHref="/checkpoints" rosterHref="/roster" organizerAvailable={organizerAvailable}/>;
+  it("identifies the first known unmet prerequisite and shows frozen readiness without making Staff mandatory",()=>{
+    const {rerender}=render(renderReadiness({...editable,checkpoints:[]}));
+    expect(screen.getByRole("status")).toHaveTextContent("Add a checkpoint first.");
+    expect(screen.getByRole("link",{name:"Go to checkpoints"})).toHaveAttribute("href","/checkpoints");
+    expect(screen.getByText("Not frozen")).toBeVisible();
+    console.info("POLISH_RENDER readiness missing checkpoint",screen.getByRole("status").textContent);
+    rerender(renderReadiness(editable));
+    expect(screen.getByRole("status")).toHaveTextContent("The roster is not frozen");
+    expect(screen.getByRole("link",{name:"Go to roster"})).toHaveAttribute("href","/roster");
+    rerender(renderReadiness(event));
+    expect(screen.getByText("Frozen · 2 entries")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("Ready for explicit opening with the required zero-prepared-Staff acknowledgement");
+    console.info("POLISH_RENDER readiness frozen",screen.getByRole("region",{name:"Opening prerequisites"}).textContent);
+    rerender(renderReadiness({...event,capabilities:{...event.capabilities,can_open:false}}));
+    expect(screen.getByRole("status")).toHaveTextContent("no additional prerequisite is assumed");
+    expect(screen.queryByRole("link",{name:"Go to roster"})).not.toBeInTheDocument();
+    expect(mutateRegisteredEvent).not.toHaveBeenCalled();
+  });
+  it("distinguishes OPEN from unavailable and closed organizer evidence",()=>{
+    function Driver(){
+      const {publish}=useOperationsEvidence()!;
+      return <><button type="button" onClick={()=>publish(null)}>Lose evidence</button>
+        <button type="button" onClick={()=>publish({summary:parseSummary(syncing,EVENT)!,preparations:[],claims:[],coverage:[],results:[],offsets:firstPage})}>Close evidence</button></>;
+    }
+    const opened={...event,state:"OPEN" as const,capabilities:{...event.capabilities,can_open:false}};
+    render(<OperationsEvidenceProvider eventId={EVENT} initialState="OPEN">{renderReadiness(opened,true)}<Driver/></OperationsEvidenceProvider>);
+    expect(screen.getByRole("status")).toHaveTextContent("Collection is open");
+    expect(screen.getByRole("link",{name:"Go to organizer"})).toHaveAttribute("href","#organizer");
+    fireEvent.click(screen.getByRole("button",{name:"Lose evidence"}));
+    expect(screen.getByRole("status")).toHaveTextContent("Current lifecycle evidence is unavailable");
+    expect(screen.queryByRole("link",{name:"Go to organizer"})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"Close evidence"}));
+    expect(screen.getByRole("status")).toHaveTextContent("Opening is no longer applicable");
     expect(mutateRegisteredEvent).not.toHaveBeenCalled();
   });
 });

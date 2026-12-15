@@ -13,9 +13,15 @@ import { firstPage, type Manager, type Operation, type PageOffsets } from "./man
 const field="w-full rounded border border-slate-400 bg-transparent p-2";
 const value=(data:FormData,key:string)=>String(data.get(key)??"");
 const checked=(data:FormData,key:string)=>data.get(key)==="on";
+// Presentation only: addHours preserves the normalized six-digit fraction.
+// Inputs, receipt comparisons and RPC payloads still use exact instants.
+function manila(instant:string|null|undefined):string {
+  const shifted=instant?addHours(instant,8):null;
+  return shifted?shifted.slice(0,-1).replace("T"," ")+" (UTC+08:00)":"Unavailable";
+}
 
-function ExplicitForm({label,children,onSubmit,disabled=false,invalid=false}:{
-  label:string;children?:ReactNode;onSubmit:(data:FormData)=>void;disabled?:boolean;invalid?:boolean
+function ExplicitForm({label,children,onSubmit,disabled=false,invalid=false,variant="primary"}:{
+  label:string;children?:ReactNode;onSubmit:(data:FormData)=>void;disabled?:boolean;invalid?:boolean;variant?:"primary"|"danger"|"outline"
 }) {
   const [confirmed,setConfirmed]=useState(false);
   function submit(e:FormEvent<HTMLFormElement>) {
@@ -32,7 +38,7 @@ function ExplicitForm({label,children,onSubmit,disabled=false,invalid=false}:{
       {children}
       <label className="flex gap-2"><input name="explicit" type="checkbox" required checked={confirmed}
         onChange={e=>setConfirmed(e.target.checked)}/> I explicitly confirm this action.</label>
-      <Button type="submit" size="sm" disabled={!confirmed||disabled||invalid}>{label}</Button>
+      <Button type="submit" className="min-h-11 w-full sm:w-auto" variant={variant} disabled={!confirmed||disabled||invalid}>{label}</Button>
     </fieldset>
   </form>;
 }
@@ -66,14 +72,14 @@ function CloseForm({context,submit,disabled}:{context:FixtureContext;submit:(o:O
   function update(i:number,key:"opens_at"|"closes_at",part:keyof LocalInstant,v:string) {
     setLocalWindows(old=>old.map((w,j)=>i===j?{...w,[key]:{...w[key],[part]:v}}:w));
   }
-  return <ExplicitForm label="Close event manually" disabled={disabled} invalid={!normalized} onSubmit={data=>{
+  return <ExplicitForm variant="danger" label="Close event manually" disabled={disabled} invalid={!normalized} onSubmit={data=>{
     submit({kind:"close",windows,overlap:checked(data,"overlap"),earlyAcknowledged:checked(data,"early"),why:value(data,"why")});
   }}>
     <p>Original windows are immutable. Independently extend the start earlier or the end later. Each interval is half-open [start, end). Backend closure uses server time.</p>
     <p>All dates and times below are Philippine time (Asia/Manila, UTC+08:00), regardless of your device timezone. Fractional seconds (0–6 digits) preserve the exact planned precision; leave blank for zero.</p>
     {context.checkpoints.map((p,i)=><fieldset key={p.checkpoint_id} className="space-y-2">
       <legend>{p.label} ({p.direction})</legend>
-      <p>Planned: {p.opens_at} — {p.closes_at}</p>
+      <p>Planned: {manila(p.opens_at)} — {manila(p.closes_at)}</p>
       {(["opens_at","closes_at"] as const).map(key=>{
         const label="Effective "+(key==="opens_at"?"start ":"end ")+p.label;
         return <div key={key} className="space-y-1">
@@ -87,7 +93,7 @@ function CloseForm({context,submit,disabled}:{context:FixtureContext;submit:(o:O
     </fieldset>)}
     {!normalized&&<p role="alert">Invalid schedule: do not shorten, shift or omit any planned window.</p>}
     {overlap&&<label className="flex gap-2"><input name="overlap" type="checkbox" required/> I acknowledge overlapping effective windows.</label>}
-    <label className="flex gap-2"><input name="early" type="checkbox" required={early}/> I acknowledge closure may occur before the planned event end ({context.ends_at}).</label>
+    <label className="flex gap-2"><input name="early" type="checkbox" required={early}/> I acknowledge closure may occur before the planned event end ({manila(context.ends_at)}).</label>
     <Reason required={early||changed}/>
   </ExplicitForm>;
 }
@@ -109,8 +115,9 @@ function ReviewForm({row,submit,disabled}:{row:Claim;submit:(o:Operation)=>void;
     if(allowed) submit({kind:"review",claim:row,decision,why:value(data,"why"),category:value(data,"category"),
       reference:value(data,"reference"),captureAt});
   }}>
-    <p>Hard bounds: [{row.hard_start}, {row.hard_end}); receipt upper bound: {row.received_at}.</p>
-    <p>Reliable partial interval: {row.plausible_start===null?"Unavailable":row.plausible_start+" — "+row.plausible_end}. Timing basis: {row.timing_basis}.</p>
+    <p>Hard bounds: [{manila(row.hard_start)}, {manila(row.hard_end)}); receipt upper bound: {manila(row.received_at)}.</p>
+    <p>Reliable partial interval: {row.plausible_start===null?"Unavailable":manila(row.plausible_start)+" — "+manila(row.plausible_end)}. Timing basis: {row.timing_basis}.</p>
+    <details className="text-sm"><summary className="cursor-pointer min-h-11 py-3">Exact UTC verification bounds</summary><p>Hard bounds: [{row.hard_start}, {row.hard_end}); received {row.received_at}; partial interval: {row.plausible_start??"Unavailable"} — {row.plausible_end??"Unavailable"}.</p></details>
     <label className="block">Individual decision<select required value={decision} onChange={e=>setDecision(e.target.value)} className={field}>
       <option value="">Choose explicitly</option><option value="approve">Approve</option><option value="reject">Reject</option>
     </select></label>
@@ -185,7 +192,7 @@ function Organizer({manager,registered=false,onEvidence}:{manager:Manager;regist
   return <section aria-label={registered?"Registered policy-2 organizer":"Synthetic successor organizer"} className="space-y-4">
     <Card><CardHeader><CardTitle>{c.title} — {registered?"Policy 2 organizer":"Policy 2 fixture"}</CardTitle></CardHeader><CardContent className="space-y-3">
       <p>{registered?"Registered event, synthetic acceptance only. No institutional attendance or activation approval.":"Fixture-only. Not an operational event route or institutional attendance."} The Backend owns all authorization and state.</p>
-      <Button type="button" size="sm" disabled={busy} onClick={()=>refresh(offsets)}>Refresh authoritative evidence</Button>
+      <Button type="button" variant="outline" className="min-h-11 w-full sm:w-auto" disabled={busy} onClick={()=>refresh(offsets)}>Refresh authoritative evidence</Button>
       <p ref={statusRef} tabIndex={-1} role="status" aria-live="polite">{busy?"Loading scoped evidence…":message}</p>
       {!view&&!busy&&<p role="alert">Scoped evidence unavailable. Refresh before any new action; no results are inferred.</p>}
       {manager.session.lost&&<p role="alert">Session state lost. Reconcile with support before any new action.</p>}
@@ -199,26 +206,40 @@ function Organizer({manager,registered=false,onEvidence}:{manager:Manager;regist
           onSubmit={()=>{void run(()=>manager.retry(true));}}/>}
       </div>}
       {manager.session.closureReceipt&&manager.session.closureReceipt.closed_at!==undefined&&
-        <p>Historical closure receipt: {String(manager.session.closureReceipt.closed_at)}; initial deadline: {String(manager.session.closureReceipt.initial_sync_deadline)}. Current state comes from refreshed summary.</p>}
+        <details className="text-sm"><summary className="cursor-pointer min-h-11 py-3 font-medium">Historical closure receipt (exact timestamps)</summary><p>Historical closure receipt: {String(manager.session.closureReceipt.closed_at)}; initial deadline: {String(manager.session.closureReceipt.initial_sync_deadline)}. Current state comes from refreshed summary.</p></details>}
     </CardContent></Card>
     {s&&view&&<>
       <Card><CardHeader><CardTitle>Organizer lifecycle</CardTitle></CardHeader><CardContent className="space-y-3">
-        <p>Current state: {s.event_state}; upload deadline: {s.sync_deadline??"Not set"}; sealed: {s.sealed?"Yes":"No"}.</p>
-        <p>Authoritative closure: {manager.session.closedAt??"Unavailable in current scoped summary"}.</p>
-        <p>Known preparations: {s.known_preparations}; accounted: {s.accounted_preparations}; completed: {s.completed_preparations}; loss-accounted: {s.loss_accounted_preparations}; unused assignments: {s.unused_assignments}.</p>
-        <p>Submitted claims: {s.submitted_claims}; eligible: {s.eligible_claims}; rejected: {s.rejected_claims}; pending exceptions: {s.pending_exceptions}; provisional winners: {s.provisional_winners}.</p>
+        <p className="text-sm">All displayed times are Philippine time (Asia/Manila); exact timestamps remain available for verification.</p>
+        <dl className="grid gap-2 sm:grid-cols-2">
+          <div className="rounded-lg border border-dash-control p-3"><dt className="text-sm">Current state</dt><dd className="font-semibold">{s.event_state}</dd></div>
+          <div className="rounded-lg border border-dash-control p-3"><dt className="text-sm">Uploads</dt><dd className="font-semibold">{s.sealed?"Sealed":s.event_state==="SYNCING"?"Unsealed":"Not admitting new uploads"}</dd></div>
+          <div className="rounded-lg border border-dash-control p-3"><dt className="text-sm">Upload deadline</dt><dd className="break-words">{s.sync_deadline?manila(s.sync_deadline):"Not set"}</dd></div>
+          <div className="rounded-lg border border-dash-control p-3"><dt className="text-sm">Preparation accounting</dt><dd className="font-semibold">{s.accounted_preparations} / {s.known_preparations} accounted</dd><dd className="text-sm">{s.completed_preparations} completed · {s.loss_accounted_preparations} loss-accounted</dd></div>
+          <div className="rounded-lg border border-dash-control p-3"><dt className="text-sm">Pending exceptions</dt><dd className="font-semibold">{s.pending_exceptions}</dd></div>
+          <div className="rounded-lg border border-dash-control p-3"><dt className="text-sm">Reconciliation</dt><dd>Evidence ready: {s.evidence_ready?"Yes":"No"}; reconciliation confirmed: {s.reconciliation_confirmed?"Yes":"No"}.</dd></div>
+        </dl>
+        <p>Authoritative closure: {manager.session.closedAt?manila(manager.session.closedAt):"Unavailable in current scoped summary"}.</p>
+        <p>Unused assignments: {s.unused_assignments}. Submitted claims: {s.submitted_claims}; eligible: {s.eligible_claims}; rejected: {s.rejected_claims}; provisional winners: {s.provisional_winners}.</p>
         <p>Known preparations are not all devices; received claims are not official attendance. No timer closes, seals or finalizes.</p>
         {registered&&<div className="space-y-2 rounded-lg border p-3">
           <h3 className="font-semibold">Staff and Head handoff</h3>
           {s.event_state==="DRAFT"?<p>Prepare assigned Staff and freeze the roster before opening collection.</p>:
             s.event_state==="OPEN"?<p>OPEN is collection only, not upload admission. Staff collect on prepared devices; when collection is finished, the Head explicitly closes the event to begin synchronization.</p>:
-            s.event_state==="SYNCING"&&!s.sealed?<p>SYNCING is the upload and completion stage. Staff stop collection and upload saved evidence before the upload deadline and seal, subject to Backend admission. Preparation completion is separate: Staff declare their durable acknowledged count during SYNCING, even after the deadline or seal, until terminal accounting, subject to Backend authorization and count validation. The Head refreshes evidence and seals only when permitted: before the deadline every known preparation must be completed; at or after the deadline unresolved preparations still need accounting.</p>:
-            s.event_state==="SYNCING"?<p>Uploads are sealed; no new uploads are admitted. Eligible Staff may still complete their preparation during SYNCING if it has not been terminally accounted for and the acknowledged count matches. The Head checks remaining accounting (completion or permitted loss accounting), reviews individual exceptions, confirms reconciliation when evidence is ready, then finalizes only when the Backend permits it.</p>:
+            s.event_state==="SYNCING"&&!s.sealed?<>
+              <p>SYNCING is the upload and completion stage. Staff stop collection and upload saved evidence before the upload deadline and seal, subject to Backend admission.</p>
+              <p>Preparation completion is separate: Staff declare their durable acknowledged count during SYNCING, even after the deadline or seal, until terminal accounting, subject to Backend authorization and count validation.</p>
+              <p>The Head refreshes evidence and seals only when permitted: before the deadline every known preparation must be completed; at or after the deadline unresolved preparations still need accounting.</p>
+            </>:
+            s.event_state==="SYNCING"?<>
+              <p>Uploads are sealed; no new uploads are admitted. Eligible Staff may still complete their preparation during SYNCING if it has not been terminally accounted for and the acknowledged count matches.</p>
+              <p>The Head checks remaining accounting (completion or permitted loss accounting), reviews individual exceptions, confirms reconciliation when evidence is ready, then finalizes only when the Backend permits it.</p>
+            </>:
             <p>Capture is finalized; no new collection or uploads are admitted. {c.obligation_version===2?"Original attendance is published at finalization only for enrolled A2 events; check publication separately.":"Finalization does not establish student publication."}</p>}
           <p className="text-sm">A completed preparation accounts for the declared and received evidence; it does not prove every student attended. The Backend controls deadlines, admission and readiness. Exact authorized replays return existing receipts; they do not admit new uploads.</p>
         </div>}
         {s.event_state==="OPEN"&&<>
-          <Button type="button" size="sm" disabled={blocked} onClick={()=>setClosureOpen(true)}>Open closure dialog</Button>
+          <Button type="button" variant="danger" className="min-h-11 w-full sm:w-auto" disabled={blocked} onClick={()=>setClosureOpen(true)}>Open closure dialog</Button>
           <Modal isOpen={closureOpen&&!blocked} onClose={closeDialog} title="Confirm event closure"
             description="Review all frozen windows before explicitly closing this event." maxWidth="xl"
             className="max-h-[90vh] overflow-y-auto">
@@ -227,13 +248,13 @@ function Organizer({manager,registered=false,onEvidence}:{manager:Manager;regist
           </Modal>
         </>}
         {s.event_state==="SYNCING"&&!s.sealed&&<>
-          {c.role!=="admin"&&<ExplicitForm label="Extend synchronization deadline" disabled={blocked} onSubmit={data=>submit({
+          {c.role!=="admin"&&<ExplicitForm variant="outline" label="Extend synchronization deadline" disabled={blocked} onSubmit={data=>submit({
             kind:"extend",deadline:value(data,"deadline"),why:value(data,"why")
           })}>
-            <p>Only extend, including after expiry while unsealed. Maximum: {manager.session.closedAt?addHours(manager.session.closedAt,168):"Closure + 168 elapsed hours (closure unknown; Backend validates)"}.</p>
+            <p>Only extend, including after expiry while unsealed. Maximum: {manager.session.closedAt?manila(addHours(manager.session.closedAt,168)):"Closure + 168 elapsed hours (closure unknown; Backend validates)"}.</p>
             <label className="block">New deadline with explicit offset<input name="deadline" required className={field}/></label><Reason/>
           </ExplicitForm>}
-          <ExplicitForm label="Seal uploads manually" disabled={blocked} onSubmit={data=>submit({
+          <ExplicitForm variant="danger" label="Seal uploads manually" disabled={blocked} onSubmit={data=>submit({
             kind:"seal",acknowledge:checked(data,"acknowledge"),why:value(data,"why")
           })}>
             <p>Before deadline every known preparation must be completed. At or after deadline loss accounting may follow. Backend decides server time. Sealing is irreversible.</p>
@@ -245,16 +266,16 @@ function Organizer({manager,registered=false,onEvidence}:{manager:Manager;regist
             kind:"confirm",acknowledge:checked(data,"acknowledge"),why:value(data,"why")
           })}><p>Confirmation is separate from finalization. Accounted losses are not completed synchronization.</p><Acknowledge/>
             <Reason required={s.unused_assignments>0||s.known_preparations===0}/></ExplicitForm>}
-        {s.event_state==="SYNCING"&&s.can_finalize&&<ExplicitForm label="Finalize event manually" disabled={blocked}
+        {s.event_state==="SYNCING"&&s.can_finalize&&<ExplicitForm variant="danger" label="Finalize event manually" disabled={blocked}
           onSubmit={()=>submit({kind:"finalize"})}><p>Irreversible synthetic prototype results. Backend rechecks readiness and confirmation. {c.obligation_version===2&&"All eligible winners, including optional evidence, materialize; only required checkpoints determine attendance and original assessment."}</p></ExplicitForm>}
-        <p>Evidence ready: {s.evidence_ready?"Yes":"No"}; reconciliation confirmed: {s.reconciliation_confirmed?"Yes":"No"}.</p>
+        <details className="text-sm"><summary className="cursor-pointer min-h-11 py-3">Exact lifecycle timestamps</summary><p>Closure: {manager.session.closedAt??"Unavailable"} · Upload deadline: {s.sync_deadline??"Not set"}</p></details>
       </CardContent></Card>
       <Card><CardHeader><CardTitle>Preparation accounting</CardTitle></CardHeader><CardContent className="space-y-3">
         {!view.preparations.length&&<p role="status">No preparation/assignment rows on this page.</p>}
         {view.preparations.map(row=><article key={row.assignment_id} className="space-y-2 border-b pb-2">
           <p>Assignment {row.assignment_id} · Staff {row.staff_user_id} · {row.revoked_at?"Revoked":"Active period"}</p>
           <p>{row.preparation_id??"Unused assignment"} · Received {row.uploaded_count??"Not applicable"} · {row.accounting?.disposition??"Unaccounted / unused"} · Declared {row.accounting?.declared_count??"Not declared"}</p>
-          {row.accounting&&<p>Audit: {row.accounting.accounted_at} · {row.accounting.accounted_by} · {row.accounting.reason??"Completion"}</p>}
+          {row.accounting&&<p>Audit: {manila(row.accounting.accounted_at)} · {row.accounting.accounted_by} · {row.accounting.reason??"Completion"}</p>}
           {s.event_state==="SYNCING"&&s.sealed&&row.preparation_id&&row.accounting===null&&
             <LossForm row={row} submit={submit} disabled={blocked}/>}
         </article>)}
@@ -267,8 +288,8 @@ function Organizer({manager,registered=false,onEvidence}:{manager:Manager;regist
         {!view.claims.length&&<p role="status">No claims on this page.</p>}
         {view.claims.map(row=><article key={row.capture_id} className="space-y-2 border-b pb-2">
           <p>{row.capture_id} · Student {row.student_id} · Checkpoint {row.checkpoint_id}</p>
-          <p>Initial {row.initial_disposition}; resolved {row.disposition}; received {row.received_at}; normalized {row.normalized_at??"Not established"}; {row.provisional_winner?"Provisional winner":"Not a provisional winner"}.</p>
-          {row.decision&&<p>Decision: {row.decision}; {row.review_reason}; {row.basis_reference??"No corroboration reference"}; {row.reviewed_at} · {row.reviewed_by}</p>}
+          <p>Initial {row.initial_disposition}; resolved {row.disposition}; received {manila(row.received_at)}; normalized {row.normalized_at?manila(row.normalized_at):"Not established"}; {row.provisional_winner?"Provisional winner":"Not a provisional winner"}.</p>
+          {row.decision&&<p>Decision: {row.decision}; {row.review_reason}; {row.basis_reference??"No corroboration reference"}; {manila(row.reviewed_at)} · {row.reviewed_by}</p>}
           {s.event_state==="SYNCING"&&s.sealed&&row.initial_disposition==="exception"&&row.decision===null&&
             <ReviewForm row={row} submit={submit} disabled={blocked}/>}
         </article>)}
@@ -279,7 +300,7 @@ function Organizer({manager,registered=false,onEvidence}:{manager:Manager;regist
         <p>Pages are independent reads and may change before confirmation. Missing provisional evidence is not finalized absence.</p>
         {!view.coverage.length&&<p role="status">No coverage rows on this page.</p>}
         {view.coverage.map(row=><div key={row.student_id+":"+row.checkpoint_id}><p>{row.student_id} · {row.checkpoint_label} ·
-          {row.provisional_capture_id?row.validated_capture_at:"No winner"} · {row.final_receipt_id??"No final receipt"}</p>
+          {row.provisional_capture_id?manila(row.validated_capture_at):"No winner"} · {row.final_receipt_id??"No final receipt"}</p>
           {row.obligation_version===2&&<p>{row.category} · {row.required?"Required":"Optional"} · Frozen rate {formatCentavos(row.rate_centavos!)} · {row.finalized?
             (row.required&&!row.final_receipt_id?"Missed required checkpoint":"No required miss")+" · Original missed amount "+formatCentavos(row.missed_centavos!):"Missed amount pending finalization"}</p>}
         </div>)}
@@ -287,10 +308,10 @@ function Organizer({manager,registered=false,onEvidence}:{manager:Manager;regist
           go={coverage=>refresh({...offsets,coverage})}/>
       </CardContent></Card>
       {s.event_state==="FINALIZED"&&<Card><CardHeader><CardTitle>Finalized synthetic results</CardTitle></CardHeader><CardContent className="space-y-3">
-        <p>Backend finalized {s.finalized_records} records at {s.finalized_at} by {s.finalized_by}.</p>
+        <p>Backend finalized {s.finalized_records} records at {manila(s.finalized_at)} by {s.finalized_by}.</p>
         {!view.results.length&&<p role="status">No results on this page.</p>}
         {c.obligation_version===2&&<p>Original Backend assessment, not a balance or settlement status. FINALIZED describes the capture lifecycle; this view does not establish student publication or administrative lock. Required counts exclude optional winners. Checkpoint breakdown is paginated above.</p>}
-        {manager.session.finalization&&sameTime(manager.session.finalization.receipt.finalized_at,s.finalized_at)&&manager.session.finalization.receipt.finalized_by===s.finalized_by&&manager.session.finalization.receipt.record_count===s.finalized_records&&manager.session.finalization.receipt.winner_count===s.provisional_winners&&<p>Original finalization receipt: {String(manager.session.finalization.receipt.finalized_at)} · {String(manager.session.finalization.receipt.finalized_by)} · {String(manager.session.finalization.receipt.winner_count)} winners · {String(manager.session.finalization.receipt.record_count)} records.</p>}
+        {manager.session.finalization&&sameTime(manager.session.finalization.receipt.finalized_at,s.finalized_at)&&manager.session.finalization.receipt.finalized_by===s.finalized_by&&manager.session.finalization.receipt.record_count===s.finalized_records&&manager.session.finalization.receipt.winner_count===s.provisional_winners&&<details className="text-sm"><summary className="cursor-pointer min-h-11 py-3 font-medium">Original finalization receipt (exact timestamp)</summary><p>Original finalization receipt: {String(manager.session.finalization.receipt.finalized_at)} · {String(manager.session.finalization.receipt.finalized_by)} · {String(manager.session.finalization.receipt.winner_count)} winners · {String(manager.session.finalization.receipt.record_count)} records.</p></details>}
         {view.results.map(row=><p key={row.student_id}>{row.student_id} · {row.status} · {row.accepted_checkpoint_count}/{row.required_checkpoint_count}{row.obligation_version===2&&" required · "+row.category+" · Original assessment "+formatCentavos(row.assessed_centavos!)}</p>)}
         <Pager name="results" offset={offsets.results} length={view.results.length} disabled={busy}
           go={results=>refresh({...offsets,results})}/>

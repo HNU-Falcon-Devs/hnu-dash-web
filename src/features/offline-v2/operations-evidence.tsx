@@ -3,6 +3,8 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import Link from "next/link";
+import type { EntryEvent } from "./obligation-contract";
 import type { Preparation, Summary } from "./contract";
 import type { Snapshot } from "./manager";
 
@@ -79,4 +81,37 @@ export function StaffAccounting({initial,eventId}:{initial:Preparation;eventId:s
       ? row.preparation_id===null?"No preparation":row.accounting?"Accounting: "+row.accounting.disposition:"Not accounted"
       : evidence===null?"Current accounting unavailable":"Accounting not on refreshed evidence page"}
   </span>;
+}
+
+export function OpeningReadiness({event,checkpointsHref,rosterHref,organizerAvailable}:{
+  event:EntryEvent;checkpointsHref:string;rosterHref:string;organizerAvailable:boolean;
+}){
+  const read=useOperationsEvidence();
+  const evidence=read?.evidence;
+  const state=read&&read.eventId!==event.event_id?null:evidence===undefined?event.state:evidence?.summary.event_id===event.event_id?evidence.summary.event_state:null;
+  const assignmentClosed=read?.eventId===event.event_id&&read.assignmentClosed;
+  const frozen=event.roster_frozen_at!==null;
+  const actionClass="dash-focus inline-flex min-h-11 items-center rounded-lg border border-dash-control bg-dash-primary px-3 py-2 text-sm font-medium text-dash-on-primary";
+  return <section aria-label="Opening prerequisites" className="space-y-3">
+    <div role="status" className="space-y-2 rounded-lg border border-dash-control bg-dash-elevated p-3">
+      <h3 className="font-semibold">Next step</h3>
+      {state===null?<p>Current lifecycle evidence is unavailable. Refresh organizer evidence or reload the event before acting.</p>:
+        state!=="DRAFT"||assignmentClosed?<><p>{state==="OPEN"&&!assignmentClosed?"Collection is open. Continue Staff collection, then explicitly close when finished.":"Opening is no longer applicable. Review organizer evidence and reconciliation."}</p>
+          {organizerAvailable?<Link className={actionClass} href="#organizer">Go to organizer</Link>:<p>Organizer evidence is unavailable. Reload before taking successor actions.</p>}</>:
+        event.capabilities.can_open?<p>{event.prepared_assignment_count===0?"Ready for explicit opening with the required zero-prepared-Staff acknowledgement.":"Ready for explicit opening. Review the current roster and checkpoints."}</p>:
+        event.checkpoints.length===0?<><p>No checkpoints are configured.{event.capabilities.can_edit?" Add a checkpoint first.":" Editing is unavailable; verify current access and setup."}</p>
+          <Link className={actionClass} href={checkpointsHref}>Go to checkpoints</Link></>:
+        !frozen?<><p>The roster is not frozen. {event.capabilities.can_freeze?"Review the roster and freeze when the Backend permits.":"Freezing is unavailable; verify current access and setup."}</p>
+          <Link className={actionClass} href={rosterHref}>Go to roster</Link></>:
+        <p>Opening readiness is not available from the current Backend capabilities. Reload and review setup; no additional prerequisite is assumed.</p>}
+    </div>
+
+    <dl className="grid gap-2 sm:grid-cols-2">
+      <div className="rounded-lg border border-dash-control p-3"><dt className="text-sm">Checkpoints</dt><dd className="font-semibold">{event.checkpoints.length} configured</dd></div>
+      <div className="rounded-lg border border-dash-control p-3"><dt className="text-sm">Roster</dt><dd className="font-semibold">{frozen?"Frozen · "+event.roster_count+" entries":"Not frozen"}</dd></div>
+      <div className="rounded-lg border border-dash-control p-3"><dt className="text-sm">Active Staff assignments</dt><dd className="font-semibold">{event.active_assignment_count}</dd></div>
+      <div className="rounded-lg border border-dash-control p-3"><dt className="text-sm">Prepared Staff</dt><dd className="font-semibold">{event.prepared_assignment_count}</dd></div>
+    </dl>
+    {organizerAvailable&&<p className="text-sm">Setup counts are from page load. Current lifecycle comes from refreshed organizer evidence.</p>}
+  </section>;
 }

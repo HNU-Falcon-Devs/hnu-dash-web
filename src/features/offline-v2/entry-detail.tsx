@@ -10,13 +10,15 @@ import { managedEntry, entryRoster, entryStaff, entryStaffCandidates, canFreeze,
 import { entryOffset, ENTRY_PAGE_SIZE, organizerContext } from "./entry-contract";
 import { RegisteredSetupForm, RegisteredOpenForm, RegisteredAssignForm, EntryPager, RegisteredSetupBoundary } from "./entry-forms";
 import { RegisteredOrganizerMount } from "./registered-organizer";
-import { OperationsEvidenceProvider, OperationsStateBadge, StaffAccounting, OperationsAssignmentGate } from "./operations-evidence";
+import { OperationsEvidenceProvider, OperationsStateBadge, StaffAccounting, OperationsAssignmentGate, OpeningReadiness } from "./operations-evidence";
 import { isObligationEvent, routeObligation, rules } from "./obligation-contract";
 import { AudienceFields, AudienceSummary, ObligationRuleFields, RuleSummary } from "./obligation-fields";
 import { ObligationPreview } from "./obligation-preview";
 
 export type EntryQuery=Record<string,string|string[]|undefined>;
 type Section="checkpoints"|"roster"|"operations";
+const sectionAction="dash-focus inline-flex min-h-11 items-center rounded-lg border border-dash-control px-3 py-2 font-medium hover:bg-dash-elevated";
+const selectedSection=sectionAction+" bg-dash-primary text-dash-on-primary";
 
 export async function RegisteredEventPage({org,event,email,section,query}:{
   org:string;event:string;email:string;section:Section;query:EntryQuery;
@@ -50,10 +52,10 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
             <Badge variant={d.roster_frozen_at?"success":"outline"}>{d.roster_frozen_at?"Frozen roster":"Roster not frozen"}</Badge></div>
           <p>{formatManila(d.starts_at)} – {formatManila(d.ends_at)} (Asia/Manila) {isObligationEvent(d)?" · Category-based audience":" · Years "+d.target_year_levels.join(", ")}</p>
           {isObligationEvent(d)&&<AudienceSummary value={d.audience}/>}
-          <nav aria-label="Policy-2 event management" className="flex flex-wrap gap-4 text-sm">
-            <Link href={href("checkpoints")} className="underline" aria-current={section==="checkpoints"?"page":undefined}>Event configuration &amp; checkpoints</Link>
-            <Link href={href("roster")} className="underline" aria-current={section==="roster"?"page":undefined}>Manage roster</Link>
-            <Link href={href("operations")} className="underline" aria-current={section==="operations"?"page":undefined}>Staff &amp; operations</Link>
+          <nav aria-label="Policy-2 event management" className="grid gap-2 sm:flex sm:flex-wrap text-sm">
+            <Link href={href("checkpoints")} className={section==="checkpoints"?selectedSection:sectionAction} aria-current={section==="checkpoints"?"page":undefined}>Event configuration &amp; checkpoints</Link>
+            <Link href={href("roster")} className={section==="roster"?selectedSection:sectionAction} aria-current={section==="roster"?"page":undefined}>Manage roster</Link>
+            <Link href={href("operations")} className={section==="operations"?selectedSection:sectionAction} aria-current={section==="operations"?"page":undefined}>Staff &amp; operations</Link>
           </nav>
         </div>
         <RegisteredSetupBoundary key={scope+":"+section} event={d} reloadHref={section==="operations"?href("operations"):undefined}>
@@ -75,7 +77,9 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
               </RegisteredSetupForm>:<p>Publication configuration is read-only in the current event state.</p>}
             </>:<p role="status">Publication configuration is unavailable for this event or account. No configuration is assumed or editable.</p>}
           </CardContent></Card>}
-          <Card><CardHeader><CardTitle>Event checkpoints</CardTitle></CardHeader><CardContent className="space-y-4">
+          <Card><CardHeader><CardTitle>Event checkpoints</CardTitle>
+            {d.capabilities.can_edit&&(!a2||d.checkpoints.length<64)&&<Link href="#create-checkpoint" className={sectionAction+" self-start"}>Add a checkpoint</Link>}
+          </CardHeader><CardContent className="space-y-4">
             {d.checkpoints.length===0&&<p>No checkpoints configured yet.</p>}
             {!d.capabilities.can_edit&&<p>Checkpoint configuration is locked or unavailable.</p>}
             {d.checkpoints.map(point=>{
@@ -85,26 +89,29 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
                 <p>{formatManila(point.opens_at)} – {formatManila(point.closes_at)} · Sort order {point.sort_order}</p>
                 {a2&&rules(point)&&<RuleSummary point={rules(point)!}/> }
                 {d.capabilities.can_edit&&<>
-                  <details><summary className="cursor-pointer text-sm underline">Edit checkpoint {point.label}</summary>
+                  <details className="rounded-lg border border-dash-control p-3"><summary className="cursor-pointer min-h-11 py-3 text-sm font-semibold">Edit checkpoint {point.label}</summary>
                     <RegisteredSetupForm event={d} kind="update-checkpoint" checkpointId={point.checkpoint_id} label={"Save checkpoint "+point.label}>
                       <CheckpointFields checkpoint={checkpoint} window={d} successor/>
                       {a2&&<ObligationRuleFields value={rules(point)??undefined}/> }
                     </RegisteredSetupForm>
                   </details>
+                  <details className="rounded-lg border border-dash-control px-3">
+                    <summary className="cursor-pointer min-h-11 py-3 text-sm text-dash-error-fg">Permanent deletion options</summary>
                   <RegisteredSetupForm event={d} kind="delete-checkpoint" checkpointId={point.checkpoint_id} label={"Delete checkpoint "+point.label} variant="danger">
                     <label className="flex gap-2"><input type="checkbox" name="confirm_delete" value="yes" required/> I confirm permanent deletion of this unfrozen checkpoint.</label>
                   </RegisteredSetupForm>
+                  </details>
                 </>}
               </article>;
             })}
-            {d.capabilities.can_edit&&(!a2||d.checkpoints.length<64)&&<RegisteredSetupForm event={d} kind="create-checkpoint" label="Create checkpoint">
+            {d.capabilities.can_edit&&(!a2||d.checkpoints.length<64)&&<div id="create-checkpoint" className="scroll-mt-4 rounded-lg border border-dash-control p-4 space-y-3"><h3 className="font-semibold">Add a checkpoint</h3><RegisteredSetupForm event={d} kind="create-checkpoint" label="Create checkpoint">
               <CheckpointFields window={d} successor/>
               {a2&&<ObligationRuleFields/>}
-            </RegisteredSetupForm>}
+            </RegisteredSetupForm></div>}
           </CardContent></Card>
         </>}
-        {section==="roster"&&<Card><CardHeader><CardTitle>Frozen event roster</CardTitle></CardHeader><CardContent className="space-y-4">
-          <p>Configured checkpoints: {d.checkpoints.length}. {isObligationEvent(d)?"Category-based frozen obligations.":"Target years: "+d.target_year_levels.join(", ")+ "."}</p>
+        {section==="roster"&&<Card><CardHeader><CardTitle>{d.roster_frozen_at?"Frozen event roster":"Roster setup"}</CardTitle></CardHeader><CardContent className="space-y-4">
+          <p>Configured checkpoints: {d.checkpoints.length}. {isObligationEvent(d)?(d.roster_frozen_at?"Category-based frozen obligations.":"Category-based obligations; roster not frozen."):"Target years: "+d.target_year_levels.join(", ")+ "."}</p>
           {d.roster_frozen_at?<><p>Frozen at {formatManila(d.roster_frozen_at)} · {d.roster_count} entries.</p>
             {!roster?<p role="alert">Frozen roster page unavailable. Reload to verify the scoped snapshot.</p>:<>
               {roster.items.length===0?<p>No rows on this page.</p>:<div className="overflow-x-auto">
@@ -125,13 +132,13 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
         </CardContent></Card>}
         {section==="operations"&&<>
           <Card><CardHeader><CardTitle>Event opening readiness</CardTitle></CardHeader><CardContent className="space-y-3">
-            {organizer&&<p>Setup counts below are from page load. Current lifecycle and reconciliation are in organizer evidence.</p>}
-            <p>Frozen roster entries: {d.roster_count??"Not frozen"}. Configured checkpoints: {d.checkpoints.length}.</p>
-            <p>Effective active Staff assignments: {d.active_assignment_count}; effective prepared Staff assignments: {d.prepared_assignment_count}.</p>
-            <p>Preparation is not proof of scanning, evidence completeness or synchronization. Frozen DRAFT events may be prepared before opening.</p>
-            <p>Workflow: Staff collect while OPEN → Head closes collection → Staff upload during SYNCING before the deadline and seal → Staff complete when eligible (completion can still occur after the deadline or seal during SYNCING) → Head seals, reconciles and finalizes when permitted{a2?"; enrolled A2 events publish at finalization":""}. Load current organizer evidence below before taking action.</p>
-            {d.opened_at&&<p>Opened at: {formatManila(d.opened_at)}</p>}
-            {d.capabilities.can_open?<RegisteredOpenForm key={scope+":"+d.prepared_assignment_count} event={d}/>:<p>Opening is unavailable in the current state or setup.</p>}
+            <OpeningReadiness event={d} checkpointsHref={href("checkpoints")} rosterHref={href("roster")} organizerAvailable={!!organizer}/>
+            {d.opened_at&&<p className="text-sm">Opened at: {formatManila(d.opened_at)}</p>}
+            {d.capabilities.can_open&&<RegisteredOpenForm key={scope+":"+d.prepared_assignment_count} event={d}/>}
+            <details className="text-sm"><summary className="cursor-pointer min-h-11 py-3 font-medium">Staff and Head workflow</summary>
+              <p>Staff collect while OPEN. Head closes collection. Staff upload during SYNCING before the deadline and seal; eligible completion can still occur after the deadline or seal. Head seals, reconciles and finalizes when permitted{a2?"; enrolled A2 events publish at finalization":""}.</p>
+              <p>Preparation is not proof of scanning, evidence completeness or synchronization.</p>
+            </details>
           </CardContent></Card>
           <Card><CardHeader><CardTitle>Attendance Staff and preparation history</CardTitle></CardHeader><CardContent className="space-y-4">
             {!staff?<p role="alert">Scoped Staff assignment history unavailable. Reload before changing assignments.</p>:<>
@@ -140,10 +147,10 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
                   <p className="break-all font-mono">{row.staff_user_id}</p>
                   <p>Assignment {row.assignment_id} · {row.revoked_at?"Revoked "+formatManila(row.revoked_at):"Unrevoked period"} · Assigned {formatManila(row.assigned_at)}</p>
                   <p>{row.preparation_id?"Prepared at "+formatManila(row.issued_at!):"No preparation for this period"}. <StaffAccounting initial={row} eventId={d.event_id}/></p>
-                  {!row.revoked_at&&<RegisteredSetupForm event={d} kind="revoke" assignmentId={row.assignment_id} staffOffset={staffOffset}
+                  {!row.revoked_at&&<details className="rounded-lg border border-dash-control px-3"><summary className="cursor-pointer min-h-11 py-3 text-sm text-dash-error-fg">Revocation options</summary><RegisteredSetupForm event={d} kind="revoke" assignmentId={row.assignment_id} staffOffset={staffOffset}
                     label={"Revoke Staff assignment "+row.assignment_id} variant="danger">
                     <label className="flex gap-2"><input type="checkbox" name="confirm_revoke" value="yes" required/> Confirm revocation of this exact assignment. Unsynchronized evidence must be preserved and escalated, not reattributed.</label>
-                  </RegisteredSetupForm>}
+                  </RegisteredSetupForm></details>}
                 </li>)}
               </ul>}
               <EntryPager root={href("operations")+"&members_page="+(memberOffset/ENTRY_PAGE_SIZE+1)+"&staff_page="} offset={staffOffset}
@@ -159,7 +166,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
               </>}
             </OperationsAssignmentGate>}
           </CardContent></Card>
-          {organizer?<RegisteredOrganizerMount key={scope+":"+organizer.starts_at+":"+organizer.ends_at} context={organizer}/>:
+          {organizer?<div id="organizer" className="scroll-mt-4"><RegisteredOrganizerMount key={scope+":"+organizer.starts_at+":"+organizer.ends_at} context={organizer}/></div>:
             d.state!=="DRAFT"?<p role="alert">Organizer context unavailable. No successor operations are enabled.</p>:
             <p>Organizer closure and reconciliation become available after opening.</p>}
         </>}

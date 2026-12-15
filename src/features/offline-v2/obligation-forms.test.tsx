@@ -2,7 +2,7 @@ import { beforeEach,describe,it,expect,vi } from "vitest";
 import { act,fireEvent,render,screen,waitFor,within } from "@testing-library/react";
 import { RegisteredCreateForm,RegisteredSetupBoundary } from "./entry-forms";
 import { ObligationPreview } from "./obligation-preview";
-import { PopulationPanel } from "./obligation-fields";
+import { PopulationPanel,ObligationRuleFields,RuleSummary } from "./obligation-fields";
 import { createRegisteredEvent,loadObligationPreview,mutateRegisteredEvent,savePopulation } from "./entry-actions";
 import { context,ORG,EVENT,ACTOR,IN,OUT } from "./test-fixtures";
 import { reviewedObligationSetup, type Audience,type ObligationEvent,type ObligationIntent,type Preview } from "./obligation-contract";
@@ -142,4 +142,17 @@ it("displays the exact reviewed publication grace and carries it with the freeze
   fireEvent.submit(freeze);
   await screen.findByText("Preview stale");
   expect(vi.mocked(mutateRegisteredEvent).mock.calls[0][4].get("reviewed_grace")).toBe(JSON.stringify(publicationGrace));
+});
+
+it("renders exact peso equivalents without changing integer centavo input or requirement semantics",()=>{
+  const rules={regular_required:true,regular_rate_centavos:12345,officer_required:false,officer_rate_centavos:0};
+  render(<><RuleSummary point={rules}/><form aria-label="Rate inputs"><ObligationRuleFields value={rules}/></form></>);
+  const summary=screen.getByText(/Regular: required/);
+  expect(summary).toHaveTextContent("₱123.45 (12345 centavos)");
+  expect(summary).toHaveTextContent("Officer: optional · ₱0.00 (0 centavos)");
+  const form=screen.getByRole("form",{name:"Rate inputs"}) as HTMLFormElement;
+  expect(new FormData(form).get("regular_rate_centavos")).toBe("12345");
+  expect(new FormData(form).get("officer_rate_centavos")).toBe("0");
+  expect(new FormData(form).get("officer_required")).toBe("false");
+  console.info("POLISH_RENDER checkpoint rates",summary.textContent);
 });

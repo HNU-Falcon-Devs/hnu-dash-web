@@ -158,7 +158,7 @@ it("lists historical and A2 operations separately while exposing only A2 creatio
   rpc.mockResolvedValue({data:true,error:null});
   vi.mocked(entryList).mockResolvedValue({actor:EVENT,creation_enabled:true,total:1,items:[{
     event_id:EVENT,organization_id:ORG,title:"Historical policy-2",starts_at:draft.starts_at,ends_at:draft.ends_at,
-    target_year_levels:[1,3],state:"DRAFT",
+    target_year_levels:[1,3],state:"DRAFT",roster_frozen_at:null,
   }] as never});
   vi.mocked(obligationList).mockResolvedValue({actor:EVENT,email:"staff@hnu.edu.ph",creation_enabled:true,total:1,population:[{program_code:"BSIT",year_level:1}],
     items:[{policy_version:2,obligation_version:2,event_id:EVENT,organization_id:ORG,title:"A2 synthetic",starts_at:draft.starts_at,ends_at:draft.ends_at,
@@ -227,4 +227,31 @@ it.each([
   expect(readPublicationEligibility).toHaveBeenCalledWith(expect.objectContaining({actor:EVENT,email:"staff@hnu.edu.ph"}),ORG);
   expect(screen.getByText(new RegExp(warning))).toBeVisible();
   expect(screen.getByRole("button",{name:"Create A2 draft event"})).toBeEnabled();
+});
+
+it("renders current events and creation before empty historical sections, with finalized administrative actions separate",async()=>{
+  rpc.mockResolvedValue({data:true,error:null});
+  eventRange.mockResolvedValue({data:[],count:0,error:null});
+  const item={policy_version:2 as const,obligation_version:2 as const,event_id:EVENT,organization_id:ORG,title:"Current draft",starts_at:draft.starts_at,ends_at:draft.ends_at,
+    state:"DRAFT" as const,roster_frozen_at:null,opened_at:null,closed_at:null,sync_deadline:null,
+    audience:{regular:{mode:"selected" as const,pairs:[{program_code:"BSIT",year_level:1}]},officer:{mode:"disabled" as const,pairs:[]}}};
+  vi.mocked(obligationList).mockResolvedValue({actor:EVENT,email:"staff@hnu.edu.ph",creation_enabled:true,total:2,population:[{program_code:"BSIT",year_level:1}],
+    items:[{...item,event_id:ORG,title:"Finalized synthetic",state:"FINALIZED",roster_frozen_at:draft.starts_at,opened_at:draft.starts_at,closed_at:draft.ends_at,sync_deadline:draft.ends_at},item]});
+  await display();
+  const list=screen.getByRole("list",{name:"A2 obligation events"});
+  const items=within(list).getAllByRole("listitem");
+  expect(items[0]).toHaveTextContent("Current draft");
+  expect(items[1]).toHaveTextContent("Finalized synthetic");
+  expect(within(items[1]).queryByText(/edit draft/i)).not.toBeInTheDocument();
+  const admin=within(items[1]).getByRole("navigation",{name:"Finalized synthetic administrative actions"});
+  expect(within(admin).getByRole("link",{name:"Review disputes"})).toHaveAttribute("href",`/organizations/${ORG}/reviews/${ORG}`);
+  expect(within(admin).getByRole("link",{name:"Administrative lock"})).toHaveAttribute("href",`/organizations/${ORG}/reviews/${ORG}/lock`);
+  const entry=screen.getByRole("link",{name:"Create or recover A2 draft"});
+  expect(entry).toHaveAttribute("href","#create-a2");
+  const form=screen.getByRole("form",{name:"Create A2 draft event"});
+  const history=screen.getByRole("region",{name:"Historical event management"});
+  expect(entry.compareDocumentPosition(list)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(form.compareDocumentPosition(history)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(items[0]).getByRole("link",{name:"View checkpoints and edit draft"})).toHaveClass("min-h-11");
+  console.info("POLISH_RENDER events",JSON.stringify({entry:entry.textContent,items:items.map(x=>within(x).getByRole("heading").textContent),admin:Array.from(admin.querySelectorAll("a"),x=>x.textContent),history:within(history).getByRole("heading",{name:"Historical event management"}).textContent}));
 });

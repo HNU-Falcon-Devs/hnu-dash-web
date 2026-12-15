@@ -425,3 +425,19 @@ describe("registered Operations evidence presentation",()=>{
     expect(h.mutate).not.toHaveBeenCalled();
   });
 });
+
+it("renders organizer deadline in Manila with exact microseconds and preserves the original timestamp",async()=>{
+  const h=harness(context,syncing);
+  await h.manager.refresh();
+  render(<RegisteredOrganizer manager={h.manager}/>);
+  const local=screen.getByText("2027-01-02 13:00:00.123456 (UTC+08:00)");
+  expect(local).toBeVisible();
+  const exact=screen.getByText("Exact lifecycle timestamps");
+  expect(exact.closest("details")).not.toHaveAttribute("open");
+  expect(exact.closest("details")).toHaveTextContent(cutoff);
+  expect(h.manager.current()?.summary.sync_deadline).toBe(cutoff);
+  expect(screen.getByText("SYNCING",{exact:true})).toBeVisible();
+  expect(screen.getByRole("form",{name:"Seal uploads manually"})).toBeVisible();
+  expect(h.mutate).not.toHaveBeenCalled();
+  console.info("POLISH_RENDER organizer deadline",local.textContent,"exact",cutoff);
+});
