@@ -12,6 +12,9 @@ import { EntryPager, RegisteredCreateForm } from "@/features/offline-v2/entry-fo
 
 export const dynamic = "force-dynamic";
 
+const eventAction="dash-focus inline-flex min-h-11 items-center justify-center rounded-lg border border-dash-control px-3 py-2 text-sm font-medium hover:bg-dash-elevated";
+const primaryAction="dash-focus inline-flex min-h-11 items-center justify-center rounded-lg border border-dash-control bg-dash-primary px-3 py-2 text-sm font-medium text-dash-on-primary hover:underline";
+
 type Org = { id: string; name: string; slug: string };
 type Event = {
   policy_version: 1; id: string; organization_id: string; title: string; starts_at: string;
@@ -101,7 +104,67 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                 {organization.slug} · Dates and times shown in Philippine time (Asia/Manila).
               </p>
             </div>
-            <div className={canManage ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(19rem,0.85fr)]" : "space-y-6"}>
+            <div className="space-y-6">
+              {canManage&&<>
+                    <RegisteredCreateForm key={auth.actor+":"+id+":legacy-recovery"} actor={auth.actor}
+                      organizationId={id} enabled={false} version={1} recoveryOnly/>
+
+                <Card><CardHeader><CardTitle>A2 obligation events</CardTitle></CardHeader><CardContent className="space-y-4">
+                  {scopedA2&&<div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm">Current events first on this page. Finalized events remain available below.</p>
+                    <Link href="#create-a2" className={primaryAction}>{scopedA2.creation_enabled&&!!scopedA2.population?.length?"Create or recover A2 draft":"Creation status and recovery"}</Link>
+                  </div>}
+                  {!scopedA2?<p role="status">A2 event discovery unavailable. No fallback creation is offered.</p>:<>
+                    {scopedA2.items.length===0?<p>No A2 events on this page.</p>:<ul aria-label="A2 obligation events" className="divide-y divide-dash-control">
+                      {[...scopedA2.items.filter(event=>event.state!=="FINALIZED"),...scopedA2.items.filter(event=>event.state==="FINALIZED")].map(event=><li key={event.event_id} className="space-y-2 py-4">
+                        <h3 className="font-semibold">{event.title} <Badge variant="outline">{event.state}</Badge></h3>
+                        <p>{formatManila(event.starts_at)} – {formatManila(event.ends_at)} · Policy 2 / obligation 2</p>
+                        <nav aria-label={event.title+" management"} className="grid gap-2 sm:flex sm:flex-wrap text-sm">
+                          <Link className={event.state==="DRAFT"&&event.roster_frozen_at===null?primaryAction:eventAction} href={root+"/"+event.event_id+"/checkpoints?policy=2&obligation=2"}>{event.state==="DRAFT"&&event.roster_frozen_at===null?"View checkpoints and edit draft":"View checkpoints"}</Link>
+                          <Link className={eventAction} href={root+"/"+event.event_id+"/roster?policy=2&obligation=2"}>{event.roster_frozen_at?"View frozen roster":"Manage roster"}</Link>
+                          <Link className={event.state==="OPEN"||event.state==="SYNCING"||event.state==="DRAFT"&&event.roster_frozen_at!==null?primaryAction:eventAction} href={root+"/"+event.event_id+"/operations?policy=2&obligation=2"}>Manage Staff &amp; operations</Link>
+                        </nav>
+                        {event.state==="FINALIZED"&&<nav aria-label={event.title+" administrative actions"} className="grid gap-2 border-t border-dash-control pt-2 sm:flex sm:flex-wrap">
+                          <Link className={eventAction} href={`/organizations/${id}/reviews/${event.event_id}`}>Review disputes</Link>
+                          <Link className={eventAction} href={`/organizations/${id}/reviews/${event.event_id}/lock`}>Administrative lock</Link>
+                        </nav>}
+                      </li>)}
+                    </ul>}
+                    <EntryPager root={obligationHref} offset={obligationOffset} hasNext={obligationOffset+ENTRY_PAGE_SIZE<scopedA2.total} name="A2 events"/>
+                    <div id="create-a2" className="scroll-mt-4 border-t border-dash-control pt-4 space-y-3">
+                    <h3 className="font-semibold">Create A2 draft event</h3>
+                    {(!scopedA2.population||scopedA2.population.length===0)&&<p>Configure organization population before new A2 creation.</p>}
+                    <RegisteredCreateForm key={scopedA2.actor+":"+id+":a2"} actor={scopedA2.actor} organizationId={id} version={2}
+                      population={scopedA2.population} publicationEligibility={publicationEligibility} enabled={scopedA2.creation_enabled&&!!scopedA2.population?.length}/>
+                    </div>
+                  </>}
+                </CardContent></Card>
+
+                <section aria-label="Historical event management" className="space-y-4">
+                  <h3 className="text-lg font-semibold">Historical event management</h3>
+                <Card>
+                  <CardHeader><CardTitle>Registered policy-2 events</CardTitle></CardHeader>
+                  <CardContent className="space-y-4">
+                    {!successor ? <p role="alert">Policy-2 event discovery is unavailable. Legacy events remain separate; no fallback creation is available.</p> : <>
+                      {successor.items.length===0 ? <p>No registered policy-2 events on this page.</p> :
+                        <ul aria-label="Registered policy-2 events" className="divide-y divide-slate-200 dark:divide-slate-800">
+                          {successor.items.map(event=><li key={event.event_id} className="space-y-2 py-4">
+                            <h3 className="font-semibold">{event.title} <Badge variant="outline">{event.state}</Badge></h3>
+                            <p className="text-sm">{formatManila(event.starts_at)} – {formatManila(event.ends_at)} · Years {event.target_year_levels.join(", ")}</p>
+                            <nav aria-label={event.title+" management"} className="grid gap-2 sm:flex sm:flex-wrap text-sm">
+                              <Link className={event.state==="DRAFT"&&event.roster_frozen_at===null?primaryAction:eventAction} href={root+"/"+event.event_id+"/checkpoints?policy=2"}>{event.state==="DRAFT"&&event.roster_frozen_at===null?"View checkpoints and edit draft":"View checkpoints"}</Link>
+                              <Link className={eventAction} href={root+"/"+event.event_id+"/roster?policy=2"}>{event.roster_frozen_at?"View frozen roster":"Manage roster"}</Link>
+                              <Link className={event.state==="OPEN"||event.state==="SYNCING"||event.state==="DRAFT"&&event.roster_frozen_at!==null?primaryAction:eventAction} href={root+"/"+event.event_id+"/operations?policy=2"}>Manage Staff &amp; operations</Link>
+                            </nav>
+                          </li>)}
+                        </ul>}
+                      <EntryPager root={successorHref} offset={successorOffset} hasNext={successorOffset+ENTRY_PAGE_SIZE<successor.total} name="policy-2 events"/>
+                    </>}
+                  </CardContent>
+                </Card>
+
+                </section>
+              </>}
               <Card>
                 <CardHeader><CardTitle>Legacy policy-1 events</CardTitle></CardHeader>
                 <CardContent>
@@ -124,22 +187,24 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                             <div><dt className="inline font-medium">Ends: </dt><dd className="inline">{formatManila(event.ends_at)}</dd></div>
                             <div><dt className="inline font-medium">Target years: </dt><dd className="inline">{event.target_year_levels.join(", ")}</dd></div>
                           </dl>
+                          <nav aria-label={event.title+" management"} className="grid gap-2 sm:flex sm:flex-wrap">
                           <Link href={`/organizations/${id}/events/${event.id}/checkpoints`}
-                            className="inline-block text-sm font-medium text-emerald-700 underline dark:text-emerald-400">
+                            className={eventAction}>
                             View checkpoints
                           </Link>
                           {canManage && (
                             <Link href={`/organizations/${id}/events/${event.id}/roster`}
-                              className="ml-4 inline-block text-sm font-medium text-emerald-700 underline dark:text-emerald-400">
+                              className={eventAction}>
                               Manage roster
                             </Link>
                           )}
                           {canManage && (
                             <Link href={`/organizations/${id}/events/${event.id}/operations`}
-                              className="ml-4 inline-block text-sm font-medium text-emerald-700 underline dark:text-emerald-400">
+                              className={eventAction}>
                               Manage Staff &amp; activation
                             </Link>
                           )}
+                          </nav>
                           {canManage && event.state === "DRAFT" && event.roster_frozen_at === null && (
                             <details className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
                               <summary className="cursor-pointer text-sm font-medium text-emerald-700 dark:text-emerald-400">
@@ -155,51 +220,7 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                   {!eventError&&<EntryPager root={legacyHref} offset={legacyOffset} hasNext={legacyOffset+ENTRY_PAGE_SIZE<legacyTotal} name="legacy events"/>}
                 </CardContent>
               </Card>
-              {canManage && <div className="space-y-6">
-                <Card>
-                  <CardHeader><CardTitle>Registered policy-2 events</CardTitle></CardHeader>
-                  <CardContent className="space-y-4">
-                    {!successor ? <p role="alert">Policy-2 event discovery is unavailable. Legacy events remain separate; no fallback creation is available.</p> : <>
-                      {successor.items.length===0 ? <p>No registered policy-2 events on this page.</p> :
-                        <ul aria-label="Registered policy-2 events" className="divide-y divide-slate-200 dark:divide-slate-800">
-                          {successor.items.map(event=><li key={event.event_id} className="space-y-2 py-4">
-                            <h3 className="font-semibold">{event.title} <Badge variant="outline">{event.state}</Badge></h3>
-                            <p className="text-sm">{formatManila(event.starts_at)} – {formatManila(event.ends_at)} · Years {event.target_year_levels.join(", ")}</p>
-                            <nav aria-label={event.title+" management"} className="flex flex-wrap gap-3 text-sm">
-                              <Link className="underline" href={root+"/"+event.event_id+"/checkpoints?policy=2"}>View checkpoints and edit draft</Link>
-                              <Link className="underline" href={root+"/"+event.event_id+"/roster?policy=2"}>Manage roster</Link>
-                              <Link className="underline" href={root+"/"+event.event_id+"/operations?policy=2"}>Manage Staff &amp; operations</Link>
-                            </nav>
-                          </li>)}
-                        </ul>}
-                      <EntryPager root={successorHref} offset={successorOffset} hasNext={successorOffset+ENTRY_PAGE_SIZE<successor.total} name="policy-2 events"/>
-                    </>}
-                    <RegisteredCreateForm key={auth.actor+":"+id+":legacy-recovery"} actor={auth.actor}
-                      organizationId={id} enabled={false} version={1} recoveryOnly/>
-                  </CardContent>
-                </Card>
-                <Card><CardHeader><CardTitle>A2 obligation events</CardTitle></CardHeader><CardContent className="space-y-4">
-                  {!scopedA2?<p role="status">A2 event discovery unavailable. No fallback creation is offered.</p>:<>
-                    {scopedA2.items.length===0?<p>No A2 events on this page.</p>:<ul aria-label="A2 obligation events" className="divide-y divide-dash-control">
-                      {scopedA2.items.map(event=><li key={event.event_id} className="space-y-2 py-4">
-                        <h3 className="font-semibold">{event.title} <Badge variant="outline">{event.state}</Badge></h3>
-                        <p>{formatManila(event.starts_at)} – {formatManila(event.ends_at)} · Policy 2 / obligation 2</p>
-                        <nav aria-label={event.title+" management"} className="flex flex-wrap gap-3 text-sm">
-                          <Link className="underline" href={root+"/"+event.event_id+"/checkpoints?policy=2&obligation=2"}>View checkpoints and edit draft</Link>
-                          <Link className="underline" href={root+"/"+event.event_id+"/roster?policy=2&obligation=2"}>Manage roster</Link>
-                          <Link className="underline" href={root+"/"+event.event_id+"/operations?policy=2&obligation=2"}>Manage Staff &amp; operations</Link>
-                          {event.state==="FINALIZED"&&<><Link className="underline" href={`/organizations/${id}/reviews/${event.event_id}`}>Review disputes</Link><Link className="underline" href={`/organizations/${id}/reviews/${event.event_id}/lock`}>Administrative lock</Link></>}
-                        </nav>
-                      </li>)}
-                    </ul>}
-                    <EntryPager root={obligationHref} offset={obligationOffset} hasNext={obligationOffset+ENTRY_PAGE_SIZE<scopedA2.total} name="A2 events"/>
-                    <h3 className="font-semibold">Create A2 draft event</h3>
-                    {(!scopedA2.population||scopedA2.population.length===0)&&<p>Configure organization population before new A2 creation.</p>}
-                    <RegisteredCreateForm key={scopedA2.actor+":"+id+":a2"} actor={scopedA2.actor} organizationId={id} version={2}
-                      population={scopedA2.population} publicationEligibility={publicationEligibility} enabled={scopedA2.creation_enabled&&!!scopedA2.population?.length}/>
-                  </>}
-                </CardContent></Card>
-              </div>}
+
             </div>
             {permissionError && <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">
               Could not verify event-management permissions. Create and edit controls are unavailable.

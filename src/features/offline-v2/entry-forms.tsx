@@ -255,7 +255,7 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
           <label className="flex gap-2"><input type="checkbox" name="retry_checkpoint" value="yes" required/> I reviewed current checkpoints and confirm creating with the original identifier.</label></>}
         {children}
         {a2&&<label className="flex gap-2"><input type="checkbox" name="confirm_reconciled" value="yes" required/> I reviewed current setup and reconciled any earlier unconfirmed operation.</label>}
-        <Button type="submit" variant={variant} isLoading={pending}>{label}</Button>
+        <Button type="submit" variant={variant} className="min-h-11 w-full sm:w-auto" isLoading={pending}>{label}</Button>
       </>}
     </fieldset>}
     {state.message&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite">{state.message}</p>}

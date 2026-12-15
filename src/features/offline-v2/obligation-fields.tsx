@@ -4,6 +4,7 @@ import { useActionState, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { savePopulation, type SetupState } from "./entry-actions";
 import { formatPairs, type Pair, type Audience, type Rules } from "./obligation-contract";
+import { formatCentavos } from "./contract";
 
 const field="dash-focus w-full rounded-lg border border-dash-control bg-dash-surface px-3 py-2 text-sm text-foreground";
 const initial:SetupState={status:"idle",message:""};
@@ -70,11 +71,11 @@ export function ObligationRuleFields({value}:{value?:Rules}) {
         <input name={category+"_rate_centavos"} type="text" inputMode="numeric" pattern="0|[1-9][0-9]{0,6}" maxLength={7} required defaultValue={String(value?.[category+"_rate_centavos" as keyof Rules]??0)} className={field}/>
       </label>
     </div>)}
-    <p className="text-sm">Integer centavos only, 0–1,000,000. Optional must be zero; required zero is valid. Synthetic policy only.</p>
+    <p className="text-sm">Integer centavos only, 0–1,000,000 (₱0.00–₱10,000.00). 100 centavos = ₱1.00. Optional must be zero; required zero is valid. Synthetic policy only.</p>
   </fieldset>;
 }
 export function RuleSummary({point}:{point:Rules}) {
-  return <p className="text-sm">Regular: {point.regular_required?"required":"optional"} · {point.regular_rate_centavos} centavos; Officer: {point.officer_required?"required":"optional"} · {point.officer_rate_centavos} centavos.</p>;
+  return <p className="text-sm">Regular: {point.regular_required?"required":"optional"} · {formatCentavos(point.regular_rate_centavos)} ({point.regular_rate_centavos} centavos); Officer: {point.officer_required?"required":"optional"} · {formatCentavos(point.officer_rate_centavos)} ({point.officer_rate_centavos} centavos).</p>;
 }
 
 export function AudienceSummary({value}:{value:Audience}) {
