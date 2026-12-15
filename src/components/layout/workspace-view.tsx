@@ -11,7 +11,7 @@ export function WorkspaceView({ identity }: { identity?: AccountIdentity | null 
       </div>
       <p className="flex items-start gap-3 rounded-lg bg-dash-warning-bg p-4 text-sm leading-5 text-dash-warning-fg">
         <svg className="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z M12 9v5 M12 17h.01" /></svg>
-        <span>Synthetic evaluation only. Not approved for institutional attendance.</span>
+        <span>Use synthetic data unless approved for closed alpha. Not approved for institutional attendance.</span>
       </p>
       {identity !== undefined && (
         <section aria-labelledby="account-identity" className="space-y-3 rounded-lg border border-dash-border bg-dash-surface p-4 sm:p-6">

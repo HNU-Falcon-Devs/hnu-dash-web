@@ -15,7 +15,7 @@ function ImportSubmission({ rows, expectedActor }: { rows: StudentRow[]; expecte
       <input type="hidden" name="rows" value={JSON.stringify(rows)} readOnly />
       <p className="text-sm text-slate-700 dark:text-slate-300">
         Importing an existing student ID <strong>updates that student&apos;s name, program, and year level</strong>.
-        The authoritative email may be added but cannot replace an existing different email. This does not bind accounts, activate students, or delete omitted records. Use synthetic data only until institutional approval.
+        The authoritative email may be added but cannot replace an existing different email. This does not bind accounts, activate students, or delete omitted records. Use synthetic data unless the owner has approved a closed-alpha import for consenting participants.
       </p>
       <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" name="confirm_import" value="yes" required
