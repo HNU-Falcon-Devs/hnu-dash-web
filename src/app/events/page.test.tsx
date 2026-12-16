@@ -84,14 +84,14 @@ describe("events organization picker", () => {
   it("shows the real empty state", async () => {
     order.mockResolvedValueOnce({ data: [], error: null });
     await show();
-    expect(screen.getByText("No organizations are available to your account.")).toBeInTheDocument();
+    expect(screen.getByText(/^No organizations are available to your account/)).toBeInTheDocument();
   });
 
   it("distinguishes an organization read failure from an empty directory",async()=>{
     order.mockResolvedValue({data:null,error:{code:"42501"}});
     await show();
     expect(screen.getByRole("alert")).toHaveTextContent("Could not load organizations");
-    expect(screen.queryByText("No organizations are available to your account.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^No organizations are available to your account/)).not.toBeInTheDocument();
     expect(screen.queryByRole("link",{name:"COECS"})).not.toBeInTheDocument();
   });
 

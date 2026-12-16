@@ -142,7 +142,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
           </CardContent></Card>
           <Card><CardHeader><CardTitle>Attendance Staff and preparation history</CardTitle></CardHeader><CardContent className="space-y-4">
             {!staff?<p role="alert">Scoped Staff assignment history unavailable. Reload before changing assignments.</p>:<>
-              {staff.length===0?<p>No assignment periods on this page.</p>:<ul aria-label="Staff assignment periods" className="space-y-4">
+              {staff.length===0?<p>No staff assignments on this page. Assign staff before they prepare their devices for this event.</p>:<ul aria-label="Staff assignment periods" className="space-y-4">
                 {staff.map(row=><li key={row.assignment_id} className="space-y-2 border-b pb-3">
                   <p className="break-all font-mono">{row.staff_user_id}</p>
                   <p>Assignment {row.assignment_id} · {row.revoked_at?"Revoked "+formatManila(row.revoked_at):"Unrevoked period"} · Assigned {formatManila(row.assigned_at)}</p>

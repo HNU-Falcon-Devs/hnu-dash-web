@@ -52,7 +52,7 @@ export function FinalizedResults({
     <Card>
       <CardHeader><CardTitle>Finalized prototype results</CardTitle></CardHeader>
       <CardContent className="space-y-4 text-sm">
-        <p>Backend-persisted, immutable synthetic-only classifications. These are not institution-approved attendance results.</p>
+        <p>Finalized results for simulated attendance.</p>
         {error ? (
           <p role="alert">{error} <a href={reloadHref} className="underline">Reload finalized results</a></p>
         ) : !first ? (

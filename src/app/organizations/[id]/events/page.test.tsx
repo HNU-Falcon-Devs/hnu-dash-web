@@ -109,7 +109,7 @@ describe("organization-scoped draft event page", () => {
   it("shows empty or failed list states without dummy records", async () => {
     eventRange.mockResolvedValueOnce({ data: [], count:0, error: null });
     await display();
-    expect(screen.getByText("No events are visible in this organization.")).toBeInTheDocument();
+    expect(screen.getByText(/^No events are visible in this organization/)).toBeInTheDocument();
   });
 
   it("rejects missing/RLS-invisible organizations", async () => {

@@ -17,7 +17,7 @@ describe('mobile navigation drawer', () => {
 
   it('retains the evaluation notice for non-Home content', () => {
     render(<Providers><AppShell activePath="/events"><h2>Events</h2></AppShell></Providers>);
-    expect(screen.getByText(/Use synthetic data unless approved for closed alpha/)).toBeInTheDocument();
+    expect(screen.getByText(/Closed alpha/)).toBeInTheDocument();
   });
 
   it('focuses the drawer, closes with Escape, and restores focus to the opener', () => {

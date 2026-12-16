@@ -14,7 +14,7 @@ describe("login page", () => {
     expect(screen.getByText("Application permissions are assigned separately.")).toBeInTheDocument();
     const main = screen.getByRole("main");
     const action = within(main).getByRole("button", { name: "Continue with Google" });
-    const warning = within(main).getByText("Use synthetic data unless approved for closed alpha.");
+    const warning = within(main).getByText("Closed alpha. Simulated attendance only.");
     expect(warning.parentElement).toHaveTextContent("Not approved for institutional attendance.");
     expect(action.compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText("H", { exact: true })).not.toBeInTheDocument();

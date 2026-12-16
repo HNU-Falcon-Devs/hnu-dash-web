@@ -53,7 +53,7 @@ export function OfflinePanel({ event, organizationId, evidence, root, query, cov
   return <Card>
     <CardHeader><CardTitle>Offline reconciliation</CardTitle></CardHeader>
     <CardContent className="space-y-5 text-sm">
-      <p>Offline-enabled (irreversible). Synthetic prototype only. Known preparations are not devices or proof that every capture was submitted.</p>
+      <p>Offline collection is enabled and cannot be turned off. This list shows saved preparations. Check with staff that uploads are complete before sealing.</p>
       <p>Upload cutoff: <Time value={s.upload_cutoff} />. Upload sealing uses Backend server time.</p>
       <p className="break-words">Sealed: <Time value={s.sealed_at} /> · Manager: {s.sealed_by ?? "Not recorded"}</p>
       <p className="break-words">Reconciliation confirmed: <Time value={s.confirmed_at} /> · Manager: {s.confirmed_by ?? "Not recorded"}</p>

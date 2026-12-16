@@ -73,7 +73,7 @@ describe("protected organizations directory", () => {
   it("shows a real empty state without fabricating records", async () => {
     order.mockResolvedValue({ data: [], error: null });
     await showPage();
-    expect(screen.getByText("No organizations are available to your account.")).toBeInTheDocument();
+    expect(screen.getByText(/^No organizations are available to your account/)).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Organizations" })).not.toBeInTheDocument();
   });
 
@@ -81,7 +81,7 @@ describe("protected organizations directory", () => {
     order.mockResolvedValue({ data: null, error: { message: "denied" } });
     await showPage();
     expect(screen.getByRole("alert")).toHaveTextContent("Could not load organizations");
-    expect(screen.queryByText("No organizations are available to your account.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^No organizations are available to your account/)).not.toBeInTheDocument();
   });
 
   it("fails closed if administrator status cannot be retrieved", async () => {
