@@ -191,7 +191,7 @@ function Organizer({manager,registered=false,onEvidence}:{manager:Manager;regist
   const blocked=busy||manager.session.pending!==null||manager.session.lost||manager.session.finalization!==undefined;
   return <section aria-label={registered?"Registered policy-2 organizer":"Synthetic successor organizer"} className="space-y-4">
     <Card><CardHeader><CardTitle>{c.title} — {registered?"Policy 2 organizer":"Policy 2 fixture"}</CardTitle></CardHeader><CardContent className="space-y-3">
-      <p>{registered?"Registered event, synthetic acceptance only. No institutional attendance or activation approval.":"Fixture-only. Not an operational event route or institutional attendance."} The Backend owns all authorization and state.</p>
+      <p>{registered?"Closed alpha. Use this event for simulated attendance only.":"Fixture-only. Not an operational event route or institutional attendance."}</p>
       <Button type="button" variant="outline" className="min-h-11 w-full sm:w-auto" disabled={busy} onClick={()=>refresh(offsets)}>Refresh authoritative evidence</Button>
       <p ref={statusRef} tabIndex={-1} role="status" aria-live="polite">{busy?"Loading scoped evidence…":message}</p>
       {!view&&!busy&&<p role="alert">Scoped evidence unavailable. Refresh before any new action; no results are inferred.</p>}

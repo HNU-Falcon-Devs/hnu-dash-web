@@ -629,7 +629,7 @@ describe("M4.4 offline Operations workspace", () => {
   it("shows claims as untrusted and preparations as known sessions, withholding early seal and review", async () => {
     setup("SYNCING");
     await show();
-    expect(screen.getByText(/Known preparations are not devices/)).toBeInTheDocument();
+    expect(screen.getByText(/This list shows saved preparations/)).toBeInTheDocument();
     expect(screen.getByText(/Claimed time \(untrusted\)/)).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Provisional accepted canonical evidence by student and checkpoint" })).toBeInTheDocument();
     expect(screen.getByText(/Ineligible for approval/)).toBeInTheDocument();

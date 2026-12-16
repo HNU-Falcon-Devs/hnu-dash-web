@@ -173,7 +173,7 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                       Could not load events. <Link href={`/organizations/${id}/events`} className="underline">Retry</Link>
                     </p>
                   ) : events.length === 0 ? (
-                    <p className="text-sm text-slate-600 dark:text-slate-400">No events are visible in this organization.</p>
+                    <p className="text-sm text-slate-600 dark:text-slate-400">No events are visible in this organization. Check with your organization Head about upcoming events.</p>
                   ) : (
                     <ul aria-label="Organization events" className="divide-y divide-slate-200 dark:divide-slate-800">
                       {events.map(event => (

@@ -17,7 +17,7 @@ export default async function Home() {
           <h1 className="text-xl font-bold">HNU DASH is unavailable</h1>
           <p className="mt-3 text-sm text-dash-muted">
             {auth.status === "unconfigured"
-              ? "The development authentication settings have not been configured."
+              ? "Sign-in is unavailable for this site. Contact your DASH coordinator."
               : "We could not verify your access right now. Please try again."}
           </p>
           <Link className="dash-focus mt-5 inline-flex min-h-10 items-center rounded-md text-sm font-semibold text-dash-secondary underline" href="/">Try again</Link>

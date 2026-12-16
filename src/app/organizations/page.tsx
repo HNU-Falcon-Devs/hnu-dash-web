@@ -81,7 +81,7 @@ export default async function OrganizationsPage() {
                   <Link href="/organizations" className="text-sm font-medium text-emerald-700 underline dark:text-emerald-400">Retry</Link>
                 </div>
               ) : organizations.length === 0 ? (
-                <p className="text-sm text-slate-600 dark:text-slate-400">No organizations are available to your account.</p>
+                <p className="text-sm text-slate-600 dark:text-slate-400">No organizations are available to your account. If you expect access, check with your DASH coordinator.</p>
               ) : (
                 <ul className="divide-y divide-slate-200 dark:divide-slate-800" aria-label="Organizations">
                   {organizations.map((organization) => (

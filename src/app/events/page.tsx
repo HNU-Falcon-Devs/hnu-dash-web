@@ -55,7 +55,7 @@ export default async function EventsPage() {
               </p>
             ) : organizations.length === 0 ? (
               <p className="text-sm text-slate-600 dark:text-slate-400">
-                No organizations are available to your account.
+                No organizations are available to your account. Ask your organizer to check your access.
               </p>
             ) : (
               <ul aria-label="Event organizations" className="divide-y divide-slate-200 dark:divide-slate-800">

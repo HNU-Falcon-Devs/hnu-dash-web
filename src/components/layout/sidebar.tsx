@@ -31,7 +31,7 @@ export function Sidebar({ className, onItemClick, onClose, showCloseButton = fal
           </Link>;
         })}
       </nav>
-      {showEvaluationNotice && <p className="border-t border-dash-border p-5 text-xs leading-5 text-dash-muted">Use synthetic data unless approved for closed alpha. Not approved for institutional attendance.</p>}
+      {showEvaluationNotice && <p className="border-t border-dash-border p-5 text-xs leading-5 text-dash-muted">Closed alpha. Simulated attendance only. Not approved for institutional attendance.</p>}
     </aside>
   );
 }
