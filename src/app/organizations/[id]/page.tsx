@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getVerifiedSession, sameVerifiedSession } from "@/lib/auth";
 import { AssignMembershipForm, MembershipEditor } from "./membership-forms";
+import { InvitationManager } from "@/features/officer-invitations/manager";
 import { isUuid } from "./validation";
 import { isRevision, authorityKey, type Authority } from "./membership-contract";
 import type { Pair } from "@/features/offline-v2/obligation-contract";
@@ -160,6 +161,7 @@ export default async function OrganizationDetailsPage({
                 </Card>
               )}
             </div>
+            {authority && organization.active && <Card><CardHeader><CardTitle>Staff invitations</CardTitle></CardHeader><CardContent><InvitationManager key={authorityKey(id, authority)} organizationId={id} organizationName={organization.name} /></CardContent></Card>}
             {permissionError && <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">
               Could not verify administrator permissions or delegated authority. Membership changes are unavailable.
             </p>}
