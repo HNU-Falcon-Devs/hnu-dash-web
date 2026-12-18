@@ -59,7 +59,8 @@ describe("verified session fence", () => {
     expect(await sameVerifiedSession(session)).toBe(true);
     expect(createClient).toHaveBeenCalledTimes(1);
     expect(getUser).toHaveBeenCalledTimes(2);
-    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(rpc).toHaveBeenCalledWith("activate_staff_invitations", {});
   });
 
   it.each([
