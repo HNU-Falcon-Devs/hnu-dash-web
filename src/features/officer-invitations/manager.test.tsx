@@ -81,7 +81,7 @@ describe("Head Staff invitation management", () => {
     vi.mocked(listStaffInvitations).mockResolvedValueOnce({ status: "unavailable" });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await screen.findByText(/Invitation history unavailable/);
-    expect(screen.getByRole("alert").textContent).toContain(id);
+    expect(screen.getByText(/Cancellation is not yet confirmed for invitation/).textContent).toContain(id);
     expect(screen.queryByText(/Cancellation confirmed from invitation history/)).not.toBeInTheDocument();
 
     vi.mocked(listStaffInvitations).mockResolvedValueOnce({
