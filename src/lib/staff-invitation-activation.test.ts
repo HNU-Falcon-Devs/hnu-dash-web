@@ -17,7 +17,7 @@ function fixture(values: unknown[]) {
 describe("verified Staff invitation startup", () => {
   it("calls the canonical empty-payload RPC and stops on completion", async () => {
     const x = fixture([ok(false)]);
-    await activatePendingStaff(x.client, actor, email);
+    expect(await activatePendingStaff(x.client, actor, email)).toBe("completed");
     expect(x.rpc).toHaveBeenCalledExactlyOnceWith("activate_staff_invitations", {});
     expect(x.getUser).not.toHaveBeenCalled();
     expect(x.abortSignal).toHaveBeenCalledWith(expect.any(AbortSignal));
@@ -37,16 +37,17 @@ describe("verified Staff invitation startup", () => {
   it("treats malformed, failed or pre-migration activation as nonfatal", async () => {
     for (const value of [null, { status: "ok", more: true }, { status: "other" }]) {
       const x = fixture([value]);
-      await expect(activatePendingStaff(x.client, actor, email)).resolves.toBeUndefined();
+      await expect(activatePendingStaff(x.client, actor, email)).resolves.toBe("retry");
       expect(x.rpc).toHaveBeenCalledOnce();
     }
     const x = fixture([]);
     x.abortSignal.mockRejectedValueOnce(new Error("network"));
-    await expect(activatePendingStaff(x.client, actor, email)).resolves.toBeUndefined();
+    await expect(activatePendingStaff(x.client, actor, email)).resolves.toBe("retry");
   });
   it("retries busy with a bounded attempt count", async () => {
     const x = fixture([{ status: "busy" }, ok(false)]);
-    await activatePendingStaff(x.client, actor, email);
+    expect(await activatePendingStaff(x.client, actor, email)).toBe("completed");
     expect(x.rpc).toHaveBeenCalledTimes(2);
+    expect(x.getUser).toHaveBeenCalledOnce();
   });
 });

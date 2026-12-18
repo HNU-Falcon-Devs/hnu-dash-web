@@ -59,8 +59,14 @@ describe("verified session fence", () => {
     expect(await sameVerifiedSession(session)).toBe(true);
     expect(createClient).toHaveBeenCalledTimes(1);
     expect(getUser).toHaveBeenCalledTimes(2);
-    expect(rpc).toHaveBeenCalledTimes(3);
-    expect(rpc).toHaveBeenCalledWith("activate_staff_invitations", {});
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(rpc).not.toHaveBeenCalledWith("activate_staff_invitations", {});
+  });
+
+  it("does not activate on unrelated verified requests or session-state reads", async () => {
+    await getAuthState();
+    await getVerifiedSession();
+    expect(rpc.mock.calls).toEqual([["hnu_verified_user"], ["hnu_verified_user"]]);
   });
 
   it.each([

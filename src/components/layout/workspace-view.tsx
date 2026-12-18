@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { AccountIdentity } from '@/lib/account-identity';
 import { IdentityLinkForm } from './identity-link-form';
+import { StaffInvitationRefresh } from '@/features/officer-invitations/activation-refresh';
 
 export function WorkspaceView({ identity }: { identity?: AccountIdentity | null }) {
   return (
@@ -32,6 +33,7 @@ export function WorkspaceView({ identity }: { identity?: AccountIdentity | null 
                   <IdentityLinkForm key={identity.actor} actor={identity.actor} />
                 </div>
               )}
+              <StaffInvitationRefresh key={identity.actor} actor={identity.actor} />
               {identity.platformAdmin && <p className="text-sm font-medium">Platform administrator</p>}
               <h4 className="text-sm font-semibold">Organization affiliations</h4>
               {identity.affiliations.length ? (
