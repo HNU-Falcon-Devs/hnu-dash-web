@@ -35,6 +35,8 @@ export function InvitationManager({ organizationId, organizationName }: {
   const [attempt, setAttempt] = useState<IssueInput | null>(null);
   const [message, setMessage] = useState("");
   const [cancelId, setCancelId] = useState<string | null>(null);
+  const [cancelPendingId, setCancelPendingId] = useState<string | null>(null);
+  const cancelPendingRef = useRef<string | null>(null);
   const [cancelBusy, setCancelBusy] = useState(false);
   const [ack, setAck] = useState(false);
   const busy = useRef(false);
@@ -65,6 +67,22 @@ export function InvitationManager({ organizationId, organizationName }: {
       setListAvailable(result.status === "ok");
       setItems(result.status === "ok" ? result.items : []);
       setLoading(false);
+      // Do not confirm cancellation unless authorized history contains its exact terminal ID.
+      const pendingId = cancelPendingRef.current;
+      if (result.status === "ok" && pendingId) {
+        const entry = result.items.find(item => item.invitationId === pendingId);
+        if (entry && entry.status !== "pending") {
+          cancelPendingRef.current = null;
+          setCancelPendingId(null);
+          setMessage(entry.status === "cancelled"
+            ? "Cancellation confirmed from invitation history."
+            : entry.status === "activated"
+              ? "Invitation activated before cancellation. Existing Staff access remains; use direct membership management to revoke it if needed."
+              : `Invitation is ${entry.status}; cancellation was not confirmed. See invitation history.`);
+        } else {
+          setMessage(`Cancellation remains unconfirmed for invitation ${pendingId}. Refresh history or explicitly retry cancellation.`);
+        }
+      }
     })();
     return () => { active = false; };
   }, [organizationId, page, revision]);
@@ -118,12 +136,15 @@ export function InvitationManager({ organizationId, organizationName }: {
   async function cancel(id: string) {
     if (busy.current || cancelBusy || cancelId !== id) return;
     setCancelBusy(true);
+    // Preserve the exact target across transport ambiguity and failed history refresh.
+    cancelPendingRef.current = id;
+    setCancelPendingId(id);
     try {
       const result = await cancelStaffInvitation(organizationId, id).catch(() => ({ status: "unknown" as const }));
       if (!live.current) return;
       setMessage(result.status === "ok"
-        ? result.invitation.status === "cancelled" ? "Invitation cancelled." : "Invitation is already terminal. Existing access is unchanged."
-        : "Cancellation outcome unknown. Refresh the invitation list before trying again.");
+        ? `Cancellation response received for invitation ${id}. Verifying its terminal state in authorized history.`
+        : `Cancellation outcome unconfirmed for invitation ${id}. Refresh history; never assume a grant was revoked.`);
       refresh();
     } finally { setCancelId(null); setCancelBusy(false); }
   }
@@ -175,6 +196,7 @@ export function InvitationManager({ organizationId, organizationName }: {
     {mode === "done" && <Button type="button" variant="outline" onClick={reset}>Invite another officer</Button>}
 
     <div className="space-y-3 border-t border-dash-control pt-4">
+      {cancelPendingId && <p role="alert" className="break-all text-sm">Cancellation is not yet confirmed for invitation {cancelPendingId}. Refresh authorized history to verify its outcome.</p>}
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-base font-semibold">Invitation history</h3>
         <Button type="button" size="sm" variant="outline" onClick={refresh}>Refresh</Button>
