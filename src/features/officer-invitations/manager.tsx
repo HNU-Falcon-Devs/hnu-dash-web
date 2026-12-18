@@ -90,6 +90,7 @@ export function InvitationManager({ organizationId, organizationName }: {
   const recipient = normalizedEmail(email);
   const valid = recipient !== null && validInvitationInput(recipient, selected);
   const refresh = () => setRevision(x => x + 1);
+  const cancellationUnresolved = cancelPendingId !== null;
 
   async function submit(input: IssueInput) {
     if (busy.current) return;
@@ -134,7 +135,7 @@ export function InvitationManager({ organizationId, organizationName }: {
   }
 
   async function cancel(id: string) {
-    if (busy.current || cancelBusy || cancelId !== id) return;
+    if (busy.current || cancelBusy || cancelPendingRef.current !== null || cancelId !== id) return;
     setCancelBusy(true);
     // Preserve the exact target across transport ambiguity and failed history refresh.
     cancelPendingRef.current = id;
@@ -215,9 +216,9 @@ export function InvitationManager({ organizationId, organizationName }: {
             {item.status === "pending" && <div className="flex flex-wrap items-center gap-2">
               {cancelId === item.invitationId ? <>
                 <span className="text-sm">Cancel this pending invitation?</span>
-                <Button type="button" size="sm" variant="danger" disabled={cancelBusy} onClick={() => void cancel(item.invitationId)}>Confirm cancellation</Button>
-                <Button type="button" size="sm" variant="outline" disabled={cancelBusy} onClick={() => setCancelId(null)}>Keep</Button>
-              </> : <Button type="button" size="sm" variant="outline" onClick={() => setCancelId(item.invitationId)}>Cancel invitation</Button>}
+                <Button type="button" size="sm" variant="danger" disabled={cancelBusy || cancellationUnresolved} onClick={() => void cancel(item.invitationId)}>Confirm cancellation</Button>
+                <Button type="button" size="sm" variant="outline" disabled={cancelBusy || cancellationUnresolved} onClick={() => setCancelId(null)}>Keep</Button>
+              </> : <Button type="button" size="sm" variant="outline" disabled={cancelBusy || cancellationUnresolved} onClick={() => { if (cancelPendingRef.current !== null || cancelBusy) return; setCancelId(item.invitationId); }}>Cancel invitation</Button>}
             </div>}
           </li>)}
         </ul>}
