@@ -87,6 +87,7 @@ export function InvitationManager({ organizationId, organizationName }: {
         setAttempt(null);
         return;
       }
+      setAck(false);
       setMessage(result.status === "rate_limited"
         ? description.rate_limited + " Wait at least " + result.retryAfter + " seconds before retrying this exact request."
         : description[result.status] ?? description.unknown);
