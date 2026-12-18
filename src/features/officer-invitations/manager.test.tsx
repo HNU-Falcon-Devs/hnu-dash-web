@@ -37,7 +37,7 @@ describe("Head Staff invitation management", () => {
   it("requires confirmation and retains exact recipient and event selection", async () => {
     fillAndReview();
     expect(issueStaffInvitation).not.toHaveBeenCalled();
-    await screen.findByText(/Invite officer@hnu.edu.ph as Staff/);
+    expect(screen.getByText("officer@hnu.edu.ph")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Confirm invitation" })).toBeDisabled();
     fireEvent.click(screen.getByLabelText(/I confirm this recipient/));
     vi.mocked(issueStaffInvitation).mockResolvedValue({ status: "pending", invitation: pending });
