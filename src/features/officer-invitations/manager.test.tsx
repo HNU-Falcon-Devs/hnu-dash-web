@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InvitationManager } from "./manager";
 import { cancelStaffInvitation, issueStaffInvitation, listInvitableEvents, listStaffInvitations } from "./actions";
@@ -68,5 +68,68 @@ describe("Head Staff invitation management", () => {
     expect(cancelStaffInvitation).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
     await waitFor(() => expect(cancelStaffInvitation).toHaveBeenCalledWith(org, id));
+  });
+
+  it("retains the unconfirmed cancellation ID after failed history and reconciles exact cancelled record", async () => {
+    vi.mocked(listStaffInvitations).mockResolvedValue({ status: "ok", items: [pending] });
+    vi.mocked(cancelStaffInvitation).mockResolvedValue({ status: "unknown" });
+    render(<InvitationManager organizationId={org} organizationName="Synthetic Organization" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel invitation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
+    await screen.findByText(/Cancellation is not yet confirmed for invitation/);
+
+    vi.mocked(listStaffInvitations).mockResolvedValueOnce({ status: "unavailable" });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(/Invitation history unavailable/);
+    expect(screen.getByRole("alert").textContent).toContain(id);
+    expect(screen.queryByText(/Cancellation confirmed from invitation history/)).not.toBeInTheDocument();
+
+    vi.mocked(listStaffInvitations).mockResolvedValueOnce({
+      status: "ok", items: [{ ...pending, status: "cancelled", email: null }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("Cancellation confirmed from invitation history.");
+    expect(screen.queryByText(/Cancellation is not yet confirmed/)).not.toBeInTheDocument();
+  });
+
+  it("distinguishes activation winning the cancellation race from successful revocation", async () => {
+    vi.mocked(listStaffInvitations).mockResolvedValue({ status: "ok", items: [pending] });
+    vi.mocked(cancelStaffInvitation).mockResolvedValue({ status: "unknown" });
+    render(<InvitationManager organizationId={org} organizationName="Synthetic Organization" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel invitation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
+    await screen.findByText(/Cancellation is not yet confirmed/);
+    vi.mocked(listStaffInvitations).mockResolvedValueOnce({
+      status: "ok", items: [{ ...pending, status: "activated", email: null }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(/Invitation activated before cancellation/);
+    expect(screen.queryByText(/Cancellation is not yet confirmed/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Existing Staff access remains/)).toBeInTheDocument();
+  });
+
+  it("discards in-flight invitation history after account/tenure key switch", async () => {
+    let resolveFirst!: (value: Awaited<ReturnType<typeof listStaffInvitations>>) => void;
+    const first = new Promise<Awaited<ReturnType<typeof listStaffInvitations>>>(resolve => { resolveFirst = resolve; });
+    vi.mocked(listStaffInvitations).mockReturnValueOnce(first).mockResolvedValue({ status: "ok", items: [] });
+    const { rerender } = render(<InvitationManager key="actor-a:head:1" organizationId={org} organizationName="Synthetic Organization" />);
+    rerender(<InvitationManager key="actor-b:head:2" organizationId={org} organizationName="Synthetic Organization" />);
+    await screen.findByText("No invitations on this page.");
+    await act(async () => { resolveFirst({ status: "ok", items: [pending] }); });
+    expect(screen.queryByText("officer@hnu.edu.ph")).not.toBeInTheDocument();
+  });
+
+  it("discards in-flight cancellation after account/tenure key switch", async () => {
+    let resolveCancel!: (value: Awaited<ReturnType<typeof cancelStaffInvitation>>) => void;
+    const first = new Promise<Awaited<ReturnType<typeof cancelStaffInvitation>>>(resolve => { resolveCancel = resolve; });
+    vi.mocked(listStaffInvitations).mockResolvedValue({ status: "ok", items: [pending] });
+    vi.mocked(cancelStaffInvitation).mockReturnValueOnce(first);
+    const { rerender } = render(<InvitationManager key="actor-a:head:1" organizationId={org} organizationName="Synthetic Organization" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel invitation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
+    rerender(<InvitationManager key="actor-b:head:2" organizationId={org} organizationName="Synthetic Organization" />);
+    await act(async () => { resolveCancel({ status: "unknown" }); });
+    expect(screen.queryByText(/Cancellation outcome unconfirmed/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Cancellation is not yet confirmed/)).not.toBeInTheDocument();
   });
 });
