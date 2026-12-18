@@ -110,6 +110,53 @@ describe("Head Staff invitation management", () => {
     expect(screen.getByText(/Existing Staff access remains/)).toBeInTheDocument();
   });
 
+  it("serializes ambiguous cancellation A, preserves its ID across pagination, then permits B after exact terminal reconciliation", async () => {
+    const invitationB = {
+      ...pending, invitationId: "55555555-5555-4555-8555-555555555555",
+      email: "second@hnu.edu.ph",
+    };
+    vi.mocked(listStaffInvitations).mockResolvedValue({ status: "ok", items: [pending, invitationB] });
+    vi.mocked(cancelStaffInvitation).mockResolvedValue({ status: "unknown" });
+    render(<InvitationManager organizationId={org} organizationName="Synthetic Organization" />);
+
+    const cancelButtons = await screen.findAllByRole("button", { name: "Cancel invitation" });
+    fireEvent.click(cancelButtons[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
+    await waitFor(() => expect(cancelStaffInvitation).toHaveBeenCalledExactlyOnceWith(org, id));
+    await screen.findByText(/Cancellation remains unconfirmed/);
+    expect(screen.getByText(/Cancellation is not yet confirmed for invitation/).textContent).toContain(id);
+
+    // A's request has finished. B is still visible, but must not be actionable.
+    const remainingCancelButtons = screen.getAllByRole("button", { name: "Cancel invitation" });
+    expect(remainingCancelButtons.every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+    fireEvent.click(remainingCancelButtons[1]);
+    expect(screen.queryByRole("button", { name: "Confirm cancellation" })).not.toBeInTheDocument();
+    expect(cancelStaffInvitation).toHaveBeenCalledTimes(1);
+
+    // An authorized page with no matching A record must not release its guard.
+    vi.mocked(listStaffInvitations).mockResolvedValueOnce({ status: "ok", items: [invitationB] });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(/Cancellation remains unconfirmed/);
+    expect(screen.getByText(/Cancellation is not yet confirmed for invitation/).textContent).toContain(id);
+    expect(screen.getByRole("button", { name: "Cancel invitation" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel invitation" }));
+    expect(cancelStaffInvitation).toHaveBeenCalledTimes(1);
+
+    // Exact authorized terminal A is the only release condition.
+    vi.mocked(listStaffInvitations).mockResolvedValueOnce({
+      status: "ok", items: [{ ...pending, status: "cancelled", email: null }, invitationB],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("Cancellation confirmed from invitation history.");
+    expect(screen.queryByText(/Cancellation is not yet confirmed for invitation/)).not.toBeInTheDocument();
+
+    const buttonB = screen.getByRole("button", { name: "Cancel invitation" });
+    expect(buttonB).toBeEnabled();
+    fireEvent.click(buttonB);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
+    await waitFor(() => expect(cancelStaffInvitation).toHaveBeenNthCalledWith(2, org, invitationB.invitationId));
+  });
+
   it("discards in-flight invitation history after account/tenure key switch", async () => {
     let resolveFirst!: (value: Awaited<ReturnType<typeof listStaffInvitations>>) => void;
     const first = new Promise<Awaited<ReturnType<typeof listStaffInvitations>>>(resolve => { resolveFirst = resolve; });
