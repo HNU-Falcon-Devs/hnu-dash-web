@@ -77,6 +77,7 @@ describe("Head Staff invitation management", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Cancel invitation" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
     await screen.findByText(/Cancellation is not yet confirmed for invitation/);
+    await screen.findByText(/Cancellation remains unconfirmed/); // Settle cancellation-triggered history refresh.
 
     vi.mocked(listStaffInvitations).mockResolvedValueOnce({ status: "unavailable" });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -99,6 +100,7 @@ describe("Head Staff invitation management", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Cancel invitation" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
     await screen.findByText(/Cancellation is not yet confirmed/);
+    await screen.findByText(/Cancellation remains unconfirmed/); // Do not race the first automatic refresh.
     vi.mocked(listStaffInvitations).mockResolvedValueOnce({
       status: "ok", items: [{ ...pending, status: "activated", email: null }],
     });
