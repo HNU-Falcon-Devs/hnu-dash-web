@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
+import { activatePendingStaff } from "@/lib/staff-invitation-activation";
 
 export type AuthState =
   | { status: "unconfigured" | "signed-out" | "denied" | "error" }
@@ -22,6 +23,8 @@ export async function getVerifiedSession(): Promise<VerifiedSession> {
     const { data: verified, error: verificationError } = await supabase.rpc("hnu_verified_user");
     if (verificationError) return { status: "error" };
     if (verified !== true) return { status: "denied" };
+    // Caller-only activation precedes organization reads. Failed invites never invalidate authentication.
+    await activatePendingStaff(supabase, user.id, user.email ?? "");
     return { status: "authenticated", actor: user.id, email: user.email ?? "", client: supabase };
   } catch {
     return { status: "error" };
