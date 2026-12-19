@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { isIdentityTransportSafe, isSupabaseConfigured } from "@/lib/supabase/env";
 import { sameVerifiedSession } from "@/lib/auth";
+import { activatePendingStaff } from "@/lib/staff-invitation-activation";
 
 function redirectTo(request: Request, path: string) {
   const response = NextResponse.redirect(new URL(path, request.url));
@@ -34,6 +35,9 @@ export async function GET(request: Request) {
       return redirectTo(request, "/login?error=access_denied");
     }
     const session = { status: "authenticated" as const, actor: user.id, email: user.email, client: supabase };
+    if (!await sameVerifiedSession(session)) return redirectTo(request, "/login?error=auth_unavailable");
+    // Best-effort post-exchange activation. The account must remain verified before any subsequent reads.
+    await activatePendingStaff(supabase, user.id, user.email);
     if (!await sameVerifiedSession(session)) return redirectTo(request, "/login?error=auth_unavailable");
     if (isIdentityTransportSafe()) {
       try {

@@ -35,7 +35,9 @@ beforeEach(() => {
   onboarding.mockResolvedValue({ data: { status: "linked" }, error: null });
   abortSignal.mockImplementation(() => onboarding());
   rpc.mockImplementation((name: string) => name === "onboard_student_identity"
-    ? { abortSignal } : Promise.resolve({ data: true, error: null }));
+    ? { abortSignal } : name === "activate_staff_invitations"
+    ? { abortSignal: () => Promise.resolve({ data: { status: "ok", activated: 0, failed: 0, expired: 0, more: false }, error: null }) }
+    : Promise.resolve({ data: true, error: null }));
   signOut.mockResolvedValue({ error: null });
 });
 
@@ -46,10 +48,10 @@ describe("OAuth callback", () => {
     const response = await GET(request("?code=test-code"));
     expect(exchangeCodeForSession).toHaveBeenCalledWith("test-code");
     expect(rpc).toHaveBeenCalledWith("hnu_verified_user");
-    expect(rpc.mock.calls).toEqual([["hnu_verified_user"], ["hnu_verified_user"], ["onboard_student_identity"], ["hnu_verified_user"]]);
+    expect(rpc.mock.calls).toEqual([["hnu_verified_user"], ["hnu_verified_user"], ["activate_staff_invitations", {}], ["hnu_verified_user"], ["onboard_student_identity"], ["hnu_verified_user"]]);
     expect(abortSignal).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
     expect(createClient).toHaveBeenCalledOnce();
-    expect(getUser).toHaveBeenCalledTimes(3);
+    expect(getUser).toHaveBeenCalledTimes(4);
     expect(response.headers.get("location")).toBe("http://localhost:3000/");
     expect(response.headers.get("cache-control")).toContain("no-store");
   });
@@ -93,7 +95,7 @@ describe("OAuth callback", () => {
     onboarding.mockRejectedValueOnce(new Error("private"));
     const response = await GET(request("?code=test-code"));
     expect(response.headers.get("location")).toBe("http://localhost:3000/");
-    expect(getUser).toHaveBeenCalledTimes(3);
+    expect(getUser).toHaveBeenCalledTimes(4);
     expect(onboarding).toHaveBeenCalledOnce();
   });
 
@@ -127,6 +129,7 @@ describe("OAuth callback", () => {
 
   it("does not publish a successful callback after the session changes during onboarding", async () => {
     getUser.mockResolvedValueOnce({ data: { user }, error: null })
+      .mockResolvedValueOnce({ data: { user }, error: null })
       .mockResolvedValueOnce({ data: { user }, error: null })
       .mockResolvedValueOnce({ data: { user: { ...user, email: "changed@hnu.edu.ph" } }, error: null });
     const response = await GET(request("?code=test-code"));
