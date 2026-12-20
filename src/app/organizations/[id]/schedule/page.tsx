@@ -17,7 +17,7 @@ function groups(events: Summary[]) {
   const past: Summary[] = [];
   const month = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "Asia/Manila" });
   for (const event of events) {
-    if (Date.parse(event.ends_at) < now || event.state === "FINALIZED" || event.state === "LOCKED") {
+    if (Date.parse(event.ends_at) < now) {
       past.push(event);
       continue;
     }
