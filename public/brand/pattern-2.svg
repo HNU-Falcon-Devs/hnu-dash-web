@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 128" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+        <g stroke="#FFFFFF" stroke-width="1.1" fill="none">
+          <path d="M180 128 L290 0 M210 128 L320 0 M240 128 L350 0 M270 128 L380 0 M300 128 L410 0"/>
+          <polygon points="278,28 326,28 302,72" fill="rgba(255,255,255,0.12)"/>
+        </g>
+      </svg>

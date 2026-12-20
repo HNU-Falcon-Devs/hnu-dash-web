@@ -1,3 +1,4 @@
+import { shellIdentity } from "@/lib/account-identity";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
@@ -41,13 +42,13 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
   const href=(part:Section)=>root+"/"+part+"?policy=2"+(version===2?"&obligation=2":"");
   if(context&&!await sameEntryIdentity(context))return <AppShell userEmail={email} activePath="/events"><p role="alert">Event scope changed. Reload and verify your account.</p></AppShell>;
   const scope=d?d.actor_id+":"+d.organization_id+":"+d.event_id+":"+d.role+":"+version:"unavailable";
-  return <AppShell userEmail={email} activePath="/events">
+  return <AppShell org={org} identity={await shellIdentity(email)} userEmail={email} activePath="/events">
     <OperationsEvidenceProvider key={scope+":"+section} eventId={d?.event_id??null} initialState={d?.state??null}>
     <div className="mx-auto max-w-6xl space-y-6" key={scope}>
       <Link className="text-sm font-medium text-emerald-700 underline dark:text-emerald-400" href={"/organizations/"+org+"/events"}>Back to organization events</Link>
       {!d?<p role="alert">Registered policy-2 event is unavailable or access is denied. <Link href={href(section)} className="underline">Retry scoped read</Link></p>:<>
         <div className="space-y-2">
-          <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{d.title} — {section}</h2>
+          <h2 className="dash-title">{d.title} — {section}</h2>
           <div className="flex flex-wrap gap-2"><Badge variant="outline">Policy 2</Badge><Badge variant="outline">Obligation version {version}</Badge>{section==="operations"&&organizer?<OperationsStateBadge initial={d.state} eventId={d.event_id}/>:<Badge variant={d.state==="DRAFT"?"warning":"default"}>{d.state}</Badge>}
             <Badge variant={d.roster_frozen_at?"success":"outline"}>{d.roster_frozen_at?"Frozen roster":"Roster not frozen"}</Badge></div>
           <p>{formatManila(d.starts_at)} – {formatManila(d.ends_at)} (Asia/Manila) {isObligationEvent(d)?" · Category-based audience":" · Years "+d.target_year_levels.join(", ")}</p>

@@ -1,3 +1,6 @@
+import { hasReviewTab } from "@/features/attendance-review/server";
+import { OrganizationHeader } from "@/components/layout/organization";
+import { readAccount } from "@/lib/account-identity";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
@@ -88,6 +91,9 @@ export default async function OrganizationDetailsPage({
   if(authority&&!organizationError) {
     population=await scopedPopulation({client:auth.client,actor:auth.actor,email:auth.email},id);
   }
+  const account = await readAccount(auth);
+  const affiliation = account?.affiliations.find(a => a.organization_id === id);
+  const canReview = affiliation ? await hasReviewTab(auth, id, affiliation.role, !!account?.student) : false;
   if (!await sameVerifiedSession(auth)) return (
     <main role="alert" className="p-6">Organization details are unavailable. Please try again.</main>
   );
@@ -95,20 +101,21 @@ export default async function OrganizationDetailsPage({
   if (!organizationError && !organization) notFound();
 
   return (
-    <AppShell userEmail={auth.email} activePath="/organizations">
+    <AppShell org={id} identity={account} userEmail={auth.email} activePath="/organizations">
       <div className="mx-auto max-w-6xl space-y-6">
+        {affiliation ? <OrganizationHeader affiliation={affiliation} current="People" canReview={canReview} /> :
         <Link href="/organizations" className="text-sm font-medium text-dash-secondary underline dash-focus">
           All organizations
-        </Link>
+        </Link>}
         {organizationError || !organization ? (
           <div role="alert" className="rounded-xl border border-rose-200 bg-white p-6 text-sm text-rose-700 dark:border-rose-900 dark:bg-slate-900 dark:text-rose-400">
             Could not load organization details. <Link href={`/organizations/${id}`} className="underline">Retry</Link>
           </div>
         ) : (
           <>
-            <div>
+            {!affiliation && <div>
               <div className="flex flex-wrap items-center gap-3">
-                <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{organization.name}</h2>
+                <h2 className="dash-title">{organization.name}</h2>
                 <Badge variant={organization.active ? "success" : "default"}>
                   {organization.active ? "Active" : "Inactive"}
                 </Badge>
@@ -118,7 +125,7 @@ export default async function OrganizationDetailsPage({
                 className="mt-3 inline-block text-sm font-semibold text-dash-secondary underline dash-focus">
                 View organization events
               </Link>
-            </div>
+            </div>}
             {authority&&<Card><CardHeader><CardTitle>Academic population</CardTitle></CardHeader><CardContent><PopulationPanel key={authorityKey(id,authority)} org={id} actor={auth.actor} population={population} editable={authority.mode==="admin"&&organization.active}/></CardContent></Card>}
             <div className={authority ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(19rem,0.85fr)]" : "space-y-6"}>
               <Card>
@@ -138,7 +145,7 @@ export default async function OrganizationDetailsPage({
                             <div className="min-w-0 space-y-1">
                               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Auth user UUID</p>
                               <p className="break-all font-mono text-sm">{membership.user_id}</p>
-                              <p className="text-sm capitalize">{membership.role}</p>
+                              <p className="text-sm capitalize">{membership.role === "leader" ? "Head" : "Staff"}</p>
                             </div>
                             <Badge variant={membership.active ? "success" : "default"}>
                               {membership.active ? "Active" : "Inactive"}

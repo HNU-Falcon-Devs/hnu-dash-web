@@ -1,3 +1,6 @@
+import { hasReviewTab } from "@/features/attendance-review/server";
+import { OrganizationHeader } from "@/components/layout/organization";
+import { readAccount } from "@/lib/account-identity";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
@@ -78,6 +81,9 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
   const a2 = !organizationError && organization && canManage ? await obligationList(id,obligationOffset,identity) : null;
   const scopedA2=a2?.actor===auth.actor&&a2.email===auth.email?a2:null;
   const publicationEligibility=scopedA2?await readPublicationEligibility(identity,id):null;
+  const account = await readAccount(auth);
+  const affiliation = account?.affiliations.find(a => a.organization_id === id);
+  const canReview = affiliation ? await hasReviewTab(auth, id, affiliation.role, !!account?.student) : false;
   if(!await sameVerifiedSession(auth))return <main role="alert" className="p-8 text-center">Events are unavailable. Account scope changed.</main>;
   const root = `/organizations/${id}/events`;
   const legacyHref = root+`?obligation_page=${obligationOffset/ENTRY_PAGE_SIZE+1}&entry_page=${successorOffset/ENTRY_PAGE_SIZE+1}&legacy_page=`;
@@ -85,13 +91,14 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
   const obligationHref=root+`?legacy_page=${legacyOffset/ENTRY_PAGE_SIZE+1}&entry_page=${successorOffset/ENTRY_PAGE_SIZE+1}&obligation_page=`;
 
   return (
-    <AppShell userEmail={auth.email} activePath="/events">
+    <AppShell org={id} identity={account} userEmail={auth.email} activePath="/events">
       <div className="mx-auto max-w-6xl space-y-6">
+        {affiliation ? <OrganizationHeader affiliation={affiliation} current="Events" canReview={canReview} /> :
         <div className="flex flex-wrap gap-4 text-sm">
           <Link href="/events" className="font-medium text-emerald-700 underline dark:text-emerald-400">All event organizations</Link>
           <Link href={`/organizations/${id}`} className="font-medium text-emerald-700 underline dark:text-emerald-400">Organization details</Link>
           <Link href={`/organizations/${id}/reviews`} className="font-medium underline text-dash-secondary">Attendance review</Link>
-        </div>
+        </div>}
         {organizationError || !organization ? (
           <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">
             Could not load this organization. <Link href={`/organizations/${id}/events`} className="underline">Retry</Link>
@@ -99,7 +106,7 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
         ) : (
           <>
             <div>
-              <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{organization.name} — Events</h2>
+              <h2 className="dash-title">{affiliation ? "Event management and access" : organization.name + " — Events"}</h2>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
                 {organization.slug} · Dates and times shown in Philippine time (Asia/Manila).
               </p>

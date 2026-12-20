@@ -1,3 +1,4 @@
+import { shellIdentity } from "@/lib/account-identity";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/app-shell";
 import { reviewAccess,sameActor } from "@/features/attendance-review/server";
@@ -18,7 +19,7 @@ export default async function AuditPage(){
     }
   }catch{/* Scope is independently verified; names are display only. */}
   if(!await sameActor(c,true))return <main role="alert" className="p-8">Account scope changed. Reload audit reporting.</main>;
-  return <AppShell userEmail={c.session.email} activePath="/events"><div className="mx-auto max-w-6xl space-y-4">
+  return <AppShell identity={await shellIdentity(c.session, c.identity)} userEmail={c.session.email} activePath="/events"><div className="mx-auto max-w-6xl space-y-4">
     <Link className="underline text-dash-secondary" href="/events">Back to events</Link>
     <AuditDesk key={c.session.actor+":"+linked+":"+roles.map(r=>r.organization_id).sort().join(",")} actor={c.session.actor} linked={linked} organizations={roles.map(x=>({id:x.organization_id,name:names.get(x.organization_id)??x.organization_id}))}/>
   </div></AppShell>;

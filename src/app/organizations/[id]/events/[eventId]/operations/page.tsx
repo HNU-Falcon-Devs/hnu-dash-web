@@ -1,3 +1,4 @@
+import { shellIdentity } from "@/lib/account-identity";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { RegisteredEventPage, type EntryQuery } from "@/features/offline-v2/entry-detail";
@@ -329,7 +330,7 @@ export default async function EventOperationsPage({
     ? await readOfflineEvidence(client, event, query.preparations_page, query.claims_page) : null;
 
   return (
-    <AppShell userEmail={auth.email} activePath="/events">
+    <AppShell org={orgId} identity={await shellIdentity(auth.email)} userEmail={auth.email} activePath="/events">
       <div className="mx-auto max-w-6xl space-y-6">
         <Link href={"/organizations/" + orgId + "/events"}
           className="text-sm font-medium text-emerald-700 underline dark:text-emerald-400">
@@ -342,7 +343,7 @@ export default async function EventOperationsPage({
         ) : event ? (
           <>
             <div className="space-y-2">
-              <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{event.title} — Operations</h2>
+              <h2 className="dash-title">{event.title} — Operations</h2>
               <div className="flex flex-wrap items-center gap-3">
                 <Badge variant={event.state === "DRAFT" ? "warning" : "default"}>{event.state}</Badge>
                 <Badge variant={event.roster_frozen_at ? "success" : "outline"}>

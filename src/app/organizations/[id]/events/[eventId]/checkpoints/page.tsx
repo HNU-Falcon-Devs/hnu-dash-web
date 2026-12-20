@@ -1,3 +1,4 @@
+import { shellIdentity } from "@/lib/account-identity";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { RegisteredEventPage, type EntryQuery } from "@/features/offline-v2/entry-detail";
@@ -77,7 +78,7 @@ export default async function EventCheckpointsPage({
   const url = `/organizations/${organizationId}/events/${eventId}/checkpoints`;
 
   return (
-    <AppShell userEmail={auth.email} activePath="/events">
+    <AppShell org={organizationId} identity={await shellIdentity(auth.email)} userEmail={auth.email} activePath="/events">
       <div className="mx-auto max-w-6xl space-y-6">
         <Link href={`/organizations/${organizationId}/events`}
           className="text-sm font-medium text-emerald-700 underline dark:text-emerald-400">Back to organization events</Link>
@@ -88,7 +89,7 @@ export default async function EventCheckpointsPage({
         ) : (
           <>
             <div>
-              <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{event.title} — Checkpoints</h2>
+              <h2 className="dash-title">{event.title} — Checkpoints</h2>
               <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-slate-600 dark:text-slate-300">
                 <Badge variant={event.state === "DRAFT" ? "warning" : "default"}>{event.state}</Badge>
                 <span>{formatManila(event.starts_at)} – {formatManila(event.ends_at)} (Asia/Manila)</span>

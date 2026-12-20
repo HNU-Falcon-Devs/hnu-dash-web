@@ -1,3 +1,4 @@
+import { shellIdentity } from "@/lib/account-identity";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { RegisteredEventPage, type EntryQuery } from "@/features/offline-v2/entry-detail";
@@ -104,7 +105,7 @@ export default async function EventRosterPage({
   const lastPage = Math.max(1, Math.ceil((snapshotCount ?? 0) / PAGE_SIZE));
 
   return (
-    <AppShell userEmail={auth.email} activePath="/events">
+    <AppShell org={orgId} identity={await shellIdentity(auth.email)} userEmail={auth.email} activePath="/events">
       <div className="mx-auto max-w-6xl space-y-6">
         <Link href={`/organizations/${orgId}/events`}
           className="text-sm font-medium text-emerald-700 underline dark:text-emerald-400">
@@ -122,7 +123,7 @@ export default async function EventRosterPage({
         ) : (
           <>
             <div>
-              <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{event.title} — Roster</h2>
+              <h2 className="dash-title">{event.title} — Roster</h2>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
                 {organizationName || "Organization unavailable"} · {formatManila(event.starts_at)} – {formatManila(event.ends_at)} (Asia/Manila)
               </p>

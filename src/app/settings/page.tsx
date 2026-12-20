@@ -1,7 +1,7 @@
+import { shellIdentity } from "@/lib/account-identity";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/app-shell";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { getAuthState } from "@/lib/auth";
 
@@ -20,19 +20,14 @@ export default async function SettingsPage() {
       </section>
     </main>;
   }
-  return <AppShell userEmail={auth.email} activePath="/settings">
-    <div className="mx-auto max-w-3xl space-y-6">
-      <section>
-        <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">Settings</h2>
-        <p className="mt-2 text-sm text-dash-muted">Manage appearance for this browser.</p>
+  return <AppShell identity={await shellIdentity(auth.email)} userEmail={auth.email} activePath="/settings">
+    <div className="mx-auto max-w-[43rem] space-y-4">
+      <h1 className="dash-title">Settings</h1>
+      <section className="dash-panel space-y-3 p-4 sm:p-6">
+        <h2 className="text-lg font-bold">Appearance</h2>
+        <p className="text-sm text-dash-muted">Saved in this browser. System follows your device’s appearance. Sign-in and unavailable pages always use System.</p>
+        <ThemeToggle />
       </section>
-      <Card>
-        <CardHeader><CardTitle>Appearance</CardTitle><CardDescription>Choose System, Light or Dark for your authenticated workspace.</CardDescription></CardHeader>
-        <CardContent className="space-y-4">
-          <ThemeToggle />
-          <p className="max-w-lg text-sm leading-6 text-dash-muted">Your choice is stored on this browser, not in your HNU account. Sign-in and unavailable pages follow your system appearance.</p>
-        </CardContent>
-      </Card>
     </div>
   </AppShell>;
 }

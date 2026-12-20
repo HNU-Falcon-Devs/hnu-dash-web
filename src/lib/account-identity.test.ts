@@ -79,3 +79,10 @@ describe("A1a own identity projection", () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 });
+
+it("withholds the schedule and account when the session changes during discovery", async () => {
+  rpc.mockResolvedValueOnce({data: projection}).mockResolvedValue({data: []});
+  vi.mocked(sameVerifiedSession).mockResolvedValue(false);
+  expect(await loadHomeIdentity(true)).toEqual({status: "error"});
+  expect(rpc).toHaveBeenCalledTimes(3);
+});

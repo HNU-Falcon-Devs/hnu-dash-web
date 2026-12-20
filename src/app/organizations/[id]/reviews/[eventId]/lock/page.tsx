@@ -1,3 +1,4 @@
+import { shellIdentity } from "@/lib/account-identity";
 import Link from "next/link";
 import {notFound} from "next/navigation";
 import {AppShell} from "@/components/layout/app-shell";
@@ -16,7 +17,7 @@ export default async function LockPage({params}:{params:Promise<{id:string;event
   const token=await lockAuthority(c,org,event),lock=token?await readAdministrativeLock(c,event):null;
   if(!await sameActor(c))return <main role="alert" className="p-6">Administrative lock unavailable. Account scope changed.</main>;
   const choices:Choice[]=token&&lock?.status==="UNLOCKED"?[{label:"Permanently lock this event",draft:{kind:"lock",actor:c.session.actor,org,event,token}}]:[];
-  return <AppShell userEmail={c.session.email} activePath="/events"><div className="mx-auto max-w-3xl space-y-5">
+  return <AppShell org={org} identity={await shellIdentity(c.session, c.identity)} userEmail={c.session.email} activePath="/events"><div className="mx-auto max-w-3xl space-y-5">
     <Link className="underline" href={"/organizations/"+org+"/events"}>Back to organization events</Link>
     <h2 className="text-2xl font-bold">Administrative lock</h2><RecoveryLink/>
     {!lock?<p role="alert">Administrative lock unavailable for this account or event. No lock state is assumed.</p>:<>

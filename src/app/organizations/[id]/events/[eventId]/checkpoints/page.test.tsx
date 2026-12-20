@@ -5,6 +5,7 @@ import { getAuthState } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import EventCheckpointsPage from "./page";
 
+vi.mock("@/lib/account-identity", () => ({ shellIdentity: async () => null }));
 vi.mock("@/lib/auth", () => ({ getAuthState: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("next/navigation", () => ({

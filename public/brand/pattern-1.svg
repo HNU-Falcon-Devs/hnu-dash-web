@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 128" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+        <g stroke="#FFFFFF" stroke-width="1.2" fill="none">
+          <circle cx="315" cy="98" r="36"/>
+          <circle cx="315" cy="98" r="64"/>
+          <circle cx="315" cy="98" r="94"/>
+          <circle cx="315" cy="98" r="126"/>
+        </g>
+      </svg>

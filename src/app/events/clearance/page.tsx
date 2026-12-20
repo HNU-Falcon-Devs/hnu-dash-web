@@ -1,3 +1,4 @@
+import { displayAccount } from "@/lib/account-identity";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/app-shell";
 import { reviewAccess,sameActor } from "@/features/attendance-review/server";
@@ -18,7 +19,7 @@ export default async function ClearancePage(){
     }
   }catch{/* Verified role scope remains; names are presentation only. */}
   if(!await sameActor(c,!!c.identity.student))return <main role="alert" className="p-8">Account scope changed. Reload clearance and settlement.</main>;
-  return <AppShell userEmail={c.session.email} activePath="/events"><div className="mx-auto max-w-4xl space-y-5">
+  return <AppShell identity={displayAccount(c.identity, names)} userEmail={c.session.email} activePath="/events"><div className="mx-auto max-w-4xl space-y-5">
     <Link className="underline text-dash-secondary" href="/events">Back to events</Link>
     <h2 className="text-2xl font-bold">Clearance and external settlement</h2>
     <ClearanceDesk key={c.session.actor+":"+(c.identity.student?.student_id??"")} actor={c.session.actor} linked={c.identity.student?.student_id??null} admin={c.identity.platform_admin}

@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Providers } from "@/components/providers";
 import { loadHomeIdentity } from "@/lib/account-identity";
@@ -19,24 +19,23 @@ describe("protected home page", () => {
       identity: { actor: "00000000-0000-4000-8000-000000000001", student: { student_id: "00001", full_name: "Synthetic Student", program_code: "BSIT", year_level: 2 }, platformAdmin: false, affiliations: [] },
     });
     render(<Providers>{await Home()}</Providers>);
-    expect(screen.getByRole("heading", { level: 1, name: "HNU DASH" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "Attendance workspace" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Upcoming events" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/events");
+    expect(screen.getAllByText(/Closed alpha/)).toHaveLength(1);
+    const account = screen.getByRole("button", { name: "HNU DASH Account" });
+    account.focus();
+    fireEvent.click(account);
+    expect(screen.getByRole("button", {name:"Close modal"})).toHaveFocus();
     expect(screen.getByText("Synthetic Student")).toBeInTheDocument();
     expect(screen.getByText(/Student ID: 00001/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Recheck student identity" })).not.toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
-    expect(within(screen.getByRole("main")).getByText(/Closed alpha/)).toBeInTheDocument();
-    expect(screen.getAllByText(/Closed alpha/)).toHaveLength(1);
-    const events = screen.getByRole("link", { name: "Open events" });
-    const organizations = screen.getByRole("link", { name: "Open organizations" });
-    expect(events.compareDocumentPosition(organizations) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(events).toHaveClass("bg-dash-primary");
-    expect(organizations).not.toHaveClass("bg-dash-primary");
+    expect(screen.getByRole("button", { name: "Check pending Staff invitations" })).toBeVisible();
+    fireEvent.keyDown(window, {key:"Escape"});
+    expect(account).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Open navigation menu" }));
     expect(screen.getByRole("link", { name: "My attendance" })).toHaveAttribute("href", "/attendance");
-    expect(screen.getByRole("link", { name: "View my published attendance" })).toHaveAttribute("href", "/attendance");
-    expect(screen.getByRole("link", { name: "Open organizations" })).toHaveAttribute("href", "/organizations");
-    expect(screen.getByRole("link", { name: "Open events" })).toHaveAttribute("href", "/events");
+    expect(screen.getByRole("link", { name: "Organizations" })).toHaveAttribute("href", "/organizations");
   });
 
   it("keeps scoped routes available to an unlinked admin with independent affiliations", async () => {
@@ -47,16 +46,14 @@ describe("protected home page", () => {
           { organization_id: "00000000-0000-4000-8000-000000000003", role: "staff", name: "Synthetic Org B" },
         ] } });
     render(<Providers>{await Home()}</Providers>);
+    const main = within(screen.getByRole("main"));
+    expect(main.getByRole("link", {name:/Synthetic Org A Head/})).toHaveAttribute("href", "/organizations/00000000-0000-4000-8000-000000000002/schedule");
+    expect(main.getByRole("link", {name:/Synthetic Org B Staff/})).toHaveAttribute("href", "/organizations/00000000-0000-4000-8000-000000000003/schedule");
+    fireEvent.click(screen.getByRole("button", { name: "HNU DASH Account" }));
     expect(screen.getByText("Platform administrator")).toBeInTheDocument();
     expect(screen.getByText(/Student identity not linked/)).toBeInTheDocument();
     expect(screen.getByText(/Linking is checked automatically at sign-in/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Recheck student identity" })).toBeInTheDocument();
-    expect(screen.getByText(/Organization Head/)).toBeInTheDocument();
-    expect(screen.getByText(/Officer \(Staff\)/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Synthetic Org A" })).toHaveAttribute("href", "/organizations/00000000-0000-4000-8000-000000000002");
-    expect(screen.getByRole("link", { name: "Events for Synthetic Org A" })).toHaveAttribute("href", "/organizations/00000000-0000-4000-8000-000000000002/events");
-    expect(screen.getByRole("link", { name: "Events for Synthetic Org B" })).toHaveAttribute("href", "/organizations/00000000-0000-4000-8000-000000000003/events");
-    expect(screen.getByRole("link", { name: "Open events" })).toBeInTheDocument();
   });
 
   it("distinguishes unavailable projection from an unlinked identity", async () => {
