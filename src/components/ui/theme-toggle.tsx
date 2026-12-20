@@ -15,11 +15,31 @@ export function ThemeToggle({ className }: { className?: string }) {
 
   const options: { value: Theme; label: string; icon: React.ReactNode }[] = [
     {
+      value: 'system',
+      label: 'System',
+      icon: (
+        <svg
+          className="size-5"
+          fill="none"
+          viewBox="0 0 24 24"
+          strokeWidth="2"
+          stroke="currentColor"
+          aria-hidden="true"
+        >
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M9 17.25v1.007a3 3 0 01-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0115 18.257V17.25m6-12V15a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 15V5.25m18 0A2.25 2.25 0 0018.75 3H5.25A2.25 2.25 0 003 5.25m18 0H3"
+          />
+        </svg>
+      ),
+    },
+    {
       value: 'light',
       label: 'Light',
       icon: (
         <svg
-          className="h-3.5 w-3.5"
+          className="size-5"
           fill="none"
           viewBox="0 0 24 24"
           strokeWidth="2"
@@ -39,7 +59,7 @@ export function ThemeToggle({ className }: { className?: string }) {
       label: 'Dark',
       icon: (
         <svg
-          className="h-3.5 w-3.5"
+          className="size-5"
           fill="none"
           viewBox="0 0 24 24"
           strokeWidth="2"
@@ -50,26 +70,6 @@ export function ThemeToggle({ className }: { className?: string }) {
             strokeLinecap="round"
             strokeLinejoin="round"
             d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z"
-          />
-        </svg>
-      ),
-    },
-    {
-      value: 'system',
-      label: 'System',
-      icon: (
-        <svg
-          className="h-3.5 w-3.5"
-          fill="none"
-          viewBox="0 0 24 24"
-          strokeWidth="2"
-          stroke="currentColor"
-          aria-hidden="true"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M9 17.25v1.007a3 3 0 01-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0115 18.257V17.25m6-12V15a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 15V5.25m18 0A2.25 2.25 0 0018.75 3H5.25A2.25 2.25 0 003 5.25m18 0H3"
           />
         </svg>
       ),
@@ -109,7 +109,7 @@ export function ThemeToggle({ className }: { className?: string }) {
     <div className={cn('space-y-2', className)}>
     <div
       className={cn(
-        'inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-dash-control bg-dash-elevated p-1'
+        'grid grid-cols-3 gap-2 pt-2 sm:gap-3'
       )}
       role="radiogroup"
       aria-label="Theme selection"
@@ -127,10 +127,10 @@ export function ThemeToggle({ className }: { className?: string }) {
             onClick={() => choose(opt.value)}
             onKeyDown={(event) => handleKeyDown(event, index)}
             className={cn(
-              'dash-focus flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium motion-safe:transition-colors cursor-pointer',
+              'dash-focus flex min-h-22 flex-col items-center justify-center gap-2 rounded-xl px-1 text-sm font-medium motion-safe:transition-colors cursor-pointer',
               isActive
-                ? 'border border-dash-control bg-dash-surface text-foreground font-semibold'
-                : 'border border-transparent text-dash-muted hover:bg-dash-surface hover:text-foreground'
+                ? 'border border-dash-focus bg-dash-brand-soft text-dash-secondary font-semibold'
+                : 'border border-dash-border text-dash-muted hover:bg-dash-elevated hover:text-foreground'
             )}
             title={`Switch to ${opt.label} mode`}
           >

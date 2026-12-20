@@ -89,9 +89,9 @@ describe('ThemeToggle component', () => {
     expect(system).toHaveFocus();
     expect(system).toHaveAttribute('aria-checked', 'true');
 
-    fireEvent.keyDown(system, { key: 'Home' });
-    expect(light).toHaveFocus();
-    fireEvent.keyDown(light, { key: 'End' });
+    fireEvent.keyDown(system, { key: 'End' });
+    expect(dark).toHaveFocus();
+    fireEvent.keyDown(dark, { key: 'Home' });
     expect(system).toHaveFocus();
 
     fireEvent.keyDown(system, { key: 'ArrowUp' });

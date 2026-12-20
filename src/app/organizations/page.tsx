@@ -1,3 +1,4 @@
+import { shellIdentity } from "@/lib/account-identity";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
@@ -55,10 +56,10 @@ export default async function OrganizationsPage() {
   }
 
   return (
-    <AppShell userEmail={auth.email} activePath="/organizations">
+    <AppShell identity={await shellIdentity(auth.email)} userEmail={auth.email} activePath="/organizations">
       <div className="mx-auto max-w-6xl space-y-6">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">Organizations</h2>
+          <h2 className="dash-title">Organizations</h2>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
             Organizations visible to your account. Access is controlled by HNU DASH.
           </p>

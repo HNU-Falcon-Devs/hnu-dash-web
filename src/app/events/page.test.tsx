@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Providers } from "@/components/providers";
 import { getVerifiedSession, sameVerifiedSession } from "@/lib/auth";
@@ -41,12 +41,14 @@ describe("events organization picker", () => {
     expect(from).toHaveBeenCalledWith("organizations");
     expect(select).toHaveBeenCalledWith("id,name,slug");
     expect(order).toHaveBeenCalledWith("name", { ascending: true });
-    expect(rpc).toHaveBeenCalledExactlyOnceWith("my_account_identity");
+    expect(rpc).toHaveBeenCalledWith("my_account_identity");
+    expect(rpc).toHaveBeenCalledWith("list_organization_event_summaries_v1", {p_organization_id:org,p_limit:100,p_offset:0});
     expect(screen.getByRole("link", { name: "COECS" })).toHaveAttribute("href", "/organizations/"+org+"/events");
     expect(screen.getByRole("link", { name: "Other" })).toHaveAttribute("href", "/organizations/"+other+"/events");
     const rows=within(screen.getByRole("list",{name:"Event organizations"})).getAllByRole("listitem");
     expect(within(rows[0]).getByText("Organization Head")).toBeInTheDocument();
     expect(within(rows[1]).getByText("Officer (Staff)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open navigation menu" }));
     expect(screen.getByRole("navigation", { name: "Primary navigation" }).querySelector('[aria-current="page"]')).toHaveAttribute("href", "/events");
   });
 

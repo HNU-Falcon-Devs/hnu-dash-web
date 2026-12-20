@@ -133,7 +133,7 @@
   --color-hnu-green: var(--hnu-green);
   --color-hnu-gold: var(--hnu-gold);
   --color-hnu-blue: var(--hnu-blue);
-  --font-sans: system-ui, Arial, Helvetica, sans-serif;
+  --font-sans: "Roboto Variable", system-ui, Arial, Helvetica, sans-serif;
 }
 
 body {

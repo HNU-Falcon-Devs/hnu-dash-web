@@ -10,8 +10,8 @@ const statusText=(s:string)=>({PRESENT:"Present",ABSENT:"Absent",INCOMPLETE:"Inc
 const date=(v:string)=>formatManila(v)+" (Asia/Manila)";
 export function AccessNotice({unlinked}:{unlinked:boolean}){
   return <Card><CardHeader><CardTitle>{unlinked?"Student identity not linked":"Student attendance unavailable"}</CardTitle></CardHeader><CardContent className="space-y-3">
-    <p role={unlinked?"status":"alert"}>{unlinked?"Link your authoritative student identity from Your account on Home before viewing your own attendance. This does not mean you have no attendance records.":"We could not verify the current student attendance scope. No attendance result is assumed."}</p>
-    <Link className={link} href="/">Return to your account</Link>
+    <p role={unlinked?"status":"alert"}>{unlinked?"Open HNU DASH Account in the header and select Recheck student identity before viewing your attendance. This does not mean you have no attendance records.":"We could not verify the current student attendance scope. No attendance result is assumed."}</p>
+    <Link className={link} href="/">Return to Home</Link>
   </CardContent></Card>;
 }
 function Summary({item}:{item:Attendance}){

@@ -8,7 +8,6 @@ org=json.loads((pathlib.Path(os.environ['QA_PRIVATE'])/'sessions.json').read_tex
 assert re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',org)
 org_path='/organizations/'+org
 org_name='Synthetic Cloud QA Organization'
-events_name='Events for '+org_name
 app='http://127.0.0.1:3100'
 api=os.environ['NEXT_PUBLIC_SUPABASE_URL']
 report=[]
@@ -32,36 +31,34 @@ with sync_playwright() as p:
                 expect(page.get_by_role('heading',name='Sign in')).to_be_visible()
             else:
                 stage='authenticated workspace heading'
-                expect(page.get_by_role('heading',name='Attendance workspace')).to_be_visible()
+                expect(page.get_by_role('heading',name='Upcoming events')).to_be_visible()
                 stage='account heading'
-                expect(page.get_by_role('heading',name='Your account')).to_be_visible()
+                page.get_by_role('button',name='HNU DASH Account').click()
+                account=page.get_by_role('dialog',name='HNU DASH Account')
+                expect(account).to_be_visible()
                 stage='verified email'
                 expect(page.get_by_text(sessions[label]['email'],exact=True)).to_be_visible()
                 if label=='head':
-                    stage='head organization exact link'
-                    account=page.get_by_role('region',name='Your account',exact=True)
-                    organization=account.get_by_role('link',name=org_name,exact=True)
-                    expect(organization).to_have_count(1)
-                    expect(organization).to_be_visible()
-                    stage='head organization href'
-                    expect(organization).to_have_attribute('href',org_path)
-                    stage='head organization role'
-                    expect(page.get_by_text('Organization Head',exact=False)).to_be_visible()
-                    stage='head scoped Events exact link'
-                    events=account.get_by_role('link',name=events_name,exact=True)
-                    expect(events).to_have_count(1)
-                    expect(events).to_be_visible()
-                    stage='head scoped Events href'
-                    expect(events).to_have_attribute('href',org_path+'/events')
+                    expect(account.get_by_text(org_name,exact=True)).to_be_visible()
+                    expect(account.get_by_text('Head',exact=True)).to_be_visible()
                 else:
-                    stage='ordinary affiliation absence'
-                    expect(page.get_by_text('No active organization affiliations.')).to_be_visible()
-                    stage='ordinary organization link absence'
-                    expect(page.get_by_role('link',name=org_name,exact=True)).to_have_count(0)
-                    stage='ordinary scoped Events link absence'
-                    expect(page.get_by_role('link',name=events_name,exact=True)).to_have_count(0)
+                    expect(account.get_by_text('No active organization affiliations.')).to_be_visible()
+                page.keyboard.press('Escape')
+                organization=page.locator('.dash-grid').get_by_role('link',name=re.compile(org_name))
+                if label=='head':
+                    stage='head organization exact link'
+                    expect(organization).to_have_count(1)
+                    expect(organization).to_have_attribute('href',org_path+'/schedule')
+                    organization.click()
+                    expect(page).to_have_url(app+org_path+'/schedule')
+                    expect(page.get_by_role('link',name='People',exact=True)).to_have_attribute('href',org_path)
+                    expect(page.get_by_role('link',name='Manage events')).to_have_attribute('href',org_path+'/events')
+                else:
+                    expect(organization).to_have_count(0)
+                    expect(page.locator('a[href="'+org_path+'/events"]')).to_have_count(0)
                 stage='organization directory'
-                page.get_by_role('link',name='Open organizations').click()
+                page.get_by_role('button',name='Open navigation menu').click()
+                page.get_by_role('link',name='Organizations',exact=True).click()
                 stage='organization directory URL'
                 expect(page).to_have_url(app+'/organizations')
                 stage='organization directory heading'
@@ -77,8 +74,9 @@ with sync_playwright() as p:
                     stage='ordinary directory organization absence'
                     expect(page.get_by_role('link',name=org_name,exact=True)).to_have_count(0)
                     stage='ordinary directory scoped Events absence'
-                    expect(page.get_by_role('link',name=events_name,exact=True)).to_have_count(0)
+                    expect(page.locator('a[href="'+org_path+'/events"]')).to_have_count(0)
                 stage='settings and theme persistence'
+                page.get_by_role('button',name='Open navigation menu').click()
                 page.get_by_role('link',name='Settings',exact=True).click()
                 stage='settings heading'
                 expect(page.get_by_role('heading',name='Settings',exact=True)).to_be_visible()
@@ -90,6 +88,7 @@ with sync_playwright() as p:
                 expect(page.get_by_role('radio',name='Dark')).to_have_attribute('aria-checked','true')
                 expect(page.locator('html')).to_have_attribute('data-dash-theme','dark')
                 stage='sign-out and protected route denial'
+                page.get_by_role('button',name='HNU DASH Account').click()
                 page.get_by_role('button',name='Sign out').click()
                 expect(page).to_have_url(app+'/login')
                 expect(page.get_by_role('heading',name='Sign in')).to_be_visible()

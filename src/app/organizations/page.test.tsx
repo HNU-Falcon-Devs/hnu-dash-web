@@ -1,10 +1,11 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Providers } from "@/components/providers";
 import { getAuthState } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import OrganizationsPage from "./page";
 
+vi.mock("@/lib/account-identity", () => ({ shellIdentity: async () => null }));
 vi.mock("@/lib/auth", () => ({ getAuthState: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -54,6 +55,7 @@ describe("protected organizations directory", () => {
     expect(screen.queryByRole("form", { name: "Create organization" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Import student roster (admin only)" })).not.toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: "Open navigation menu" }));
     const nav = screen.getByRole("navigation", { name: "Primary navigation" });
     expect(within(nav).getByRole("link", { name: "Organizations" })).toHaveAttribute("href", "/organizations");
     expect(within(nav).getByRole("link", { name: "Organizations" })).toHaveAttribute("aria-current", "page");

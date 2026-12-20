@@ -8,7 +8,7 @@ import LoginPage from "../login/page";
 import SettingsPage from "./page";
 
 vi.mock("@/lib/auth", () => ({ getAuthState: vi.fn() }));
-vi.mock("@/lib/account-identity", () => ({ loadHomeIdentity: vi.fn() }));
+vi.mock("@/lib/account-identity", () => ({ loadHomeIdentity: vi.fn(), shellIdentity: async () => null }));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((to: string) => { throw new Error(`Redirect to ${to}`); }),
   useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }),
@@ -39,8 +39,10 @@ describe("authenticated appearance settings", () => {
     vi.mocked(loadHomeIdentity).mockResolvedValue({ ...verified, identity: null });
     view.rerender(<Providers>{await Home()}</Providers>);
     expect(document.documentElement).toHaveClass("dark");
+    fireEvent.click(screen.getByRole("button", { name: "Open navigation menu" }));
     expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    fireEvent.keyDown(window, {key:"Escape"});
     view.rerender(<Providers>{await SettingsPage()}</Providers>);
     expect(screen.getByRole("radio", { name: "Dark" })).toHaveAttribute("aria-checked", "true");
     fireEvent.click(screen.getByRole("radio", { name: "Light" }));

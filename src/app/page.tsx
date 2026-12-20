@@ -6,7 +6,7 @@ import { loadHomeIdentity } from "@/lib/account-identity";
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
-  const auth = await loadHomeIdentity();
+  const auth = await loadHomeIdentity(true);
   if (auth.status === "signed-out") redirect("/login");
   if (auth.status === "denied") redirect("/login?error=access_denied");
 
@@ -26,5 +26,5 @@ export default async function Home() {
     );
   }
 
-  return <AppShell userEmail={auth.email} identity={auth.identity} />;
+  return <AppShell userEmail={auth.email} identity={auth.identity} schedule={auth.schedule} />;
 }

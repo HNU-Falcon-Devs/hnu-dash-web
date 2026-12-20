@@ -1,3 +1,4 @@
+import { shellIdentity } from "@/lib/account-identity";
 import Link from "next/link";
 import {notFound} from "next/navigation";
 import {AppShell} from "@/components/layout/app-shell";
@@ -19,7 +20,7 @@ export default async function EventReviewPage({params,searchParams}:{params:Prom
   const lock=detail?await readAdministrativeLock(c,event,detail.item.attendance.original.dispute_deadline):null;
   const fence=detail&&detail.item.dispute.revision===2?await readEscalation(c,org,event,detail.item.dispute.dispute_id):null;
   if(!await sameActor(c,true))return <main role="alert" className="p-6">Dispute review unavailable. Account scope changed.</main>;
-  return <AppShell userEmail={c.session.email} activePath="/events"><div className="mx-auto max-w-5xl space-y-5">
+  return <AppShell org={org} identity={await shellIdentity(c.session, c.identity)} userEmail={c.session.email} activePath="/events"><div className="mx-auto max-w-5xl space-y-5">
     <nav className="flex flex-wrap gap-4"><Link className="underline" href={reviewRoot(org)}>Ordinary review events</Link><Link className="underline" href={"/organizations/"+org+"/events"}>Organization events</Link><RecoveryLink/></nav>
     <h2 className="text-2xl font-bold">{detail?.binding.title??list?.binding.title??"Attendance dispute review"}</h2>
     {q.case!==undefined?<><Link className="underline" href={reviewEventRoot(org,event)}>Back to visible disputes</Link>

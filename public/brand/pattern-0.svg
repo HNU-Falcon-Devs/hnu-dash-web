@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 128" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+        <g stroke="#FFFFFF" stroke-width="1" fill="none">
+          <path d="M180 0V128 M216 0V128 M252 0V128 M288 0V128 M324 0V128"/>
+          <path d="M150 24H360 M150 60H360 M150 96H360"/>
+          <rect x="252" y="24" width="36" height="36" fill="rgba(255,255,255,0.16)"/>
+          <rect x="288" y="60" width="36" height="36" fill="rgba(255,255,255,0.10)"/>
+          <rect x="216" y="60" width="36" height="36" fill="rgba(255,255,255,0.08)"/>
+        </g>
+      </svg>

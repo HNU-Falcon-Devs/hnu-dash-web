@@ -1,3 +1,4 @@
+import { readSchedule, type Schedule } from "./event-summaries";
 import { getVerifiedSession, sameVerifiedSession, type VerifiedSession } from "@/lib/auth";
 import { normalizedEmail } from "@/app/organizations/[id]/membership-contract";
 import { isMembershipRole, isUuid } from "@/app/organizations/[id]/validation";
@@ -42,17 +43,27 @@ export function parseIdentity(v: unknown, actor: string, email: string): Project
 
 type HomeIdentity =
   | Exclude<VerifiedSession, { status: "authenticated" }>
-  | { status: "authenticated"; email: string; identity: AccountIdentity | null };
+  | { status: "authenticated"; email: string; identity: AccountIdentity | null; schedule?: Schedule };
 
-export async function loadHomeIdentity(): Promise<HomeIdentity> {
-  const session = await getVerifiedSession();
-  if (session.status !== "authenticated") return session;
+type Session = Extract<VerifiedSession, {status: "authenticated"}>;
+
+export function displayAccount(projection: Projection, names: ReadonlyMap<string, string>): AccountIdentity {
+  return {
+    actor: projection.user_id, student: projection.student, platformAdmin: projection.platform_admin,
+    affiliations: projection.organization_roles.map(role => ({ ...role, name: names.get(role.organization_id) ?? null })),
+  };
+}
+
+export async function readAccount(session: Session, verified?: Projection) {
   const { client, actor, email } = session;
   let identity: AccountIdentity | null = null;
   try {
-    const result = await client.rpc("my_account_identity");
-    const projection = result.error ? null : parseIdentity(result.data, actor, email);
-    if (projection) {
+    let projection: Projection | null = verified ?? null;
+    if (!projection) {
+      const result = await client.rpc("my_account_identity");
+      projection = result.error ? null : parseIdentity(result.data, actor, email);
+    }
+    if (projection && projection.user_id === actor && projection.verified_email === email) {
       const names = new Map<string, string>();
       const ids = projection.organization_roles.map(role => role.organization_id);
       if (ids.length) {
@@ -66,10 +77,24 @@ export async function loadHomeIdentity(): Promise<HomeIdentity> {
           }
         } catch { /* Keep verified roles visible if their display names are unavailable. */ }
       }
-      identity = { actor, student: projection.student, platformAdmin: projection.platform_admin,
-        affiliations: projection.organization_roles.map(role => ({ ...role, name: names.get(role.organization_id) ?? null })) };
+      identity = displayAccount(projection, names);
     }
   } catch { /* Unavailable is distinct from an unlinked account. */ }
+  return identity;
+}
+
+export async function loadHomeIdentity(upcoming = false): Promise<HomeIdentity> {
+  const session = await getVerifiedSession();
+  if (session.status !== "authenticated") return session;
+  const identity = await readAccount(session);
+  const schedule = upcoming && identity ? await readSchedule(session.client, identity.affiliations, "upcoming") : undefined;
   if (!await sameVerifiedSession(session)) return { status: "error" };
-  return { status: "authenticated", email, identity };
+  return { status: "authenticated", email: session.email, identity, schedule };
+}
+
+export async function shellIdentity(scope: Session | string, verified?: Projection) {
+  const session = typeof scope === "string" ? await getVerifiedSession() : scope;
+  if (session.status !== "authenticated" || (typeof scope === "string" && session.email !== scope)) return null;
+  const identity = await readAccount(session, verified);
+  return identity && await sameVerifiedSession(session) ? identity : null;
 }

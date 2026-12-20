@@ -1,3 +1,4 @@
+import { shellIdentity } from "@/lib/account-identity";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
@@ -27,13 +28,13 @@ export default async function RosterImportPage() {
   }
 
   return (
-    <AppShell userEmail={auth.email} activePath="/organizations">
+    <AppShell identity={await shellIdentity(auth)} userEmail={auth.email} activePath="/organizations">
       <div className="mx-auto max-w-5xl space-y-6">
         <Link href="/organizations" className="text-sm font-medium text-emerald-700 underline dark:text-emerald-400">
           Back to organizations
         </Link>
         <div>
-          <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">Student roster import</h2>
+          <h2 className="dash-title">Student roster import</h2>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
             Platform administrator workflow for preparing student records.
           </p>

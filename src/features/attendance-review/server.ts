@@ -24,6 +24,20 @@ export async function sameActor(c:Context,linked=false){
     return !!value&&(!linked||!!c.identity.student&&value.student?.student_id===c.identity.student.student_id)&&await sameVerifiedSession(c.session);
   }catch{return false;}
 }
+/** A linked Staff membership alone says nothing about delegated review access. */
+export async function hasReviewTab(session: Session, org: string, role: "leader" | "staff", linked: boolean) {
+  if (!linked) return false;
+  if (role === "leader") return true;
+  try {
+    const result = await session.client.rpc("list_review_events_v1", {
+      p_organization_id: org, p_limit: 1, p_offset: 0,
+    });
+    return !result.error && reviewEvents(result.data, org)?.token.startsWith("delegate:") === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function readEvents(c:Context,org:string,offset:number){
   try{
     if(!uuid(org)||!c.identity.student||!Number.isSafeInteger(offset)||offset<0||offset>2147483647||offset%PAGE!==0)return null;

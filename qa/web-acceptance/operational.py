@@ -35,7 +35,8 @@ with sync_playwright() as p:
             page.on('pageerror',lambda e:errors.append('page exception'))
             stage='A2 draft creation UI'
             page.goto(root)
-            expect(page.get_by_role('heading',name='Synthetic Cloud QA Organization — Events')).to_be_visible()
+            expect(page.get_by_role('heading',name='Synthetic Cloud QA Organization',exact=True)).to_be_visible()
+            expect(page.get_by_role('heading',name='Event management and access')).to_be_visible()
             form=page.get_by_role('form',name='Create A2 draft event')
             expect(form.get_by_role('button',name='Create A2 draft event')).to_be_enabled()
             form.get_by_label('Event title').fill(title)

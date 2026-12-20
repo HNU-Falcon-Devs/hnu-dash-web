@@ -1,86 +1,68 @@
-import Link from 'next/link';
-import type { AccountIdentity } from '@/lib/account-identity';
-import { IdentityLinkForm } from './identity-link-form';
-import { StaffInvitationRefresh } from '@/features/officer-invitations/activation-refresh';
+import Link from "next/link";
+import type { AccountIdentity } from "@/lib/account-identity";
+import type { Summary, Schedule } from "@/lib/event-summaries";
+import { Icon } from "./icon";
+import { Banner } from "./organization";
 
-export function WorkspaceView({ identity }: { identity?: AccountIdentity | null }) {
-  return (
-    <div id="dashboard" className="mx-auto max-w-[55rem] space-y-6 lg:py-6">
-      <div>
-        <h2 className="text-[1.75rem] font-bold leading-tight tracking-tight text-foreground sm:text-[2rem]">Attendance workspace</h2>
-        <p className="mt-2 text-sm leading-6 text-dash-muted sm:text-base">View your own attendance or work within your organization&apos;s permitted scope.</p>
-      </div>
-      <p className="flex items-start gap-3 rounded-lg bg-dash-warning-bg p-4 text-sm leading-5 text-dash-warning-fg">
-        <svg className="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z M12 9v5 M12 17h.01" /></svg>
-        <span>Closed alpha. Simulated attendance only. Not approved for institutional attendance.</span>
-      </p>
-      {identity !== undefined && (
-        <section aria-labelledby="account-identity" className="space-y-3 rounded-lg border border-dash-border bg-dash-surface p-4 sm:p-6">
-          <h3 id="account-identity" className="text-lg font-semibold">Your account</h3>
-          {identity === null ? (
-            <p role="alert" className="text-sm text-dash-muted">Account details unavailable. <Link href="/" className="underline dash-focus">Retry</Link>. Existing scoped routes remain available.</p>
-          ) : (
-            <>
-              {identity.student ? (
-                <div className="space-y-1 break-words">
-                  <p className="font-medium">{identity.student.full_name}</p>
-                  <p className="text-sm text-dash-muted">Student ID: {identity.student.student_id} · {identity.student.program_code} · Year {identity.student.year_level}</p>
-                  <Link className="dash-focus inline-flex min-h-10 items-center text-sm font-semibold text-dash-secondary underline" href="/attendance">View my published attendance</Link>
-                </div>
-              ) : (
-                <div>
-                  <p className="text-sm text-dash-muted">Student identity not linked. Linking is checked automatically at sign-in. If your roster record was added later or the check could not complete, you can recheck here. Your verified HNU account and any separately assigned organization permissions remain available.</p>
-                  <IdentityLinkForm key={identity.actor} actor={identity.actor} />
-                </div>
-              )}
-              <StaffInvitationRefresh key={identity.actor} actor={identity.actor} />
-              {identity.platformAdmin && <p className="text-sm font-medium">Platform administrator</p>}
-              <h4 className="text-sm font-semibold">Organization affiliations</h4>
-              {identity.affiliations.length ? (
-                <ul className="space-y-2 text-sm">
-                  {identity.affiliations.map(affiliation => (
-                    <li key={affiliation.organization_id} className="flex flex-wrap items-baseline gap-x-2 break-words">
-                      {affiliation.name ? <Link className="dash-focus underline text-dash-secondary" href={`/organizations/${affiliation.organization_id}`}>{affiliation.name}</Link> : <span>Organization name unavailable</span>}
-                      <span className="text-dash-muted">— {affiliation.role === "leader" ? "Organization Head" : "Officer (Staff)"}</span>
-                      {affiliation.name&&<Link className="dash-focus underline text-dash-secondary" href={`/organizations/${affiliation.organization_id}/events`}>Events for {affiliation.name}</Link>}
-                    </li>
-                  ))}
-                </ul>
-              ) : <p className="text-sm text-dash-muted">No active organization affiliations.</p>}
-            </>
-          )}
-        </section>
-      )}
-      <div className="divide-y divide-dash-border rounded-[10px] border border-dash-border bg-dash-surface px-4 sm:px-6">
-        <section aria-labelledby="workspace-events" className="flex flex-col gap-4 py-6 min-[72rem]:flex-row min-[72rem]:items-center min-[72rem]:justify-between">
-          <div className="flex min-w-0 items-start gap-4">
-            <span className="hidden size-11 shrink-0 items-center justify-center rounded-lg bg-dash-brand-soft text-dash-brand-text sm:flex" aria-hidden="true">
-              <svg className="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="16" rx="3" /><path d="M3 10h18 M8 3v4 M16 3v4" /></svg>
-            </span>
-            <div className="min-w-0">
-              <h3 id="workspace-events" className="text-xl font-semibold leading-7">Events</h3>
-              <p className="mt-2 max-w-[46ch] text-sm leading-6 text-dash-muted">Choose an organization to view its events and available management actions.</p>
-            </div>
-          </div>
-          <Link href="/events" className="dash-focus inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-dash-control bg-dash-primary px-4 py-2 text-sm font-semibold text-dash-on-primary hover:underline underline-offset-4 min-[72rem]:self-center">
-            Open events <span aria-hidden="true">→</span>
-          </Link>
-        </section>
-        <section aria-labelledby="workspace-organizations" className="flex flex-col gap-4 py-6 min-[72rem]:flex-row min-[72rem]:items-center min-[72rem]:justify-between">
-          <div className="flex min-w-0 items-start gap-4">
-            <span className="hidden size-11 shrink-0 items-center justify-center rounded-lg bg-dash-elevated text-dash-muted sm:flex" aria-hidden="true">
-              <svg className="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 7h.01 M15 7h.01 M9 11h.01 M15 11h.01 M10 21v-5h4v5" /></svg>
-            </span>
-            <div className="min-w-0">
-              <h3 id="workspace-organizations" className="text-lg font-semibold leading-7">Organizations</h3>
-              <p className="mt-2 text-sm leading-6 text-dash-muted">Browse organizations visible to your account and available membership details.</p>
-            </div>
-          </div>
-          <Link href="/organizations" className="dash-focus inline-flex min-h-11 shrink-0 items-center gap-2 self-start rounded-lg py-2 text-sm font-semibold text-dash-secondary underline underline-offset-4 min-[72rem]:self-center">
-            Open organizations <span aria-hidden="true">→</span>
-          </Link>
-        </section>
-      </div>
+const timeZone = "Asia/Manila";
+const date = new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric", year: "numeric" });
+const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" });
+
+export function EventRows({ events, affiliations }: { events: Summary[]; affiliations?: AccountIdentity["affiliations"] }) {
+  const names = new Map(affiliations?.map(a => [a.organization_id, a.name]));
+  return <ul className="dash-rows">{events.map(e => {
+    const start = new Date(e.starts_at), end = new Date(e.ends_at);
+    const [month, day, year] = date.format(start).replace(",", "").split(" ");
+    const content = <>
+      <time className="dash-date" dateTime={e.starts_at}>{month}<b>{day}</b><span className="dash-year">{year}</span></time>
+      <span className="dash-event-name">{e.title}
+        {affiliations && <small>{names.get(e.organization_id) ?? "Organization name unavailable"}</small>}
+      </span>
+      <span className="dash-clock"><Icon name="clock" />{clock.format(start)} – {date.format(start) !== date.format(end) && date.format(end) + " "}{clock.format(end)} PHT</span>
+      <span className="dash-pill" data-state={e.state}>{e.state[0] + e.state.slice(1).toLowerCase()}</span>
+    </>;
+    return <li key={e.event_id} id={affiliations ? undefined : "event-" + e.event_id} tabIndex={affiliations ? undefined : -1}>
+      {affiliations ? <a href={`/organizations/${e.organization_id}/schedule#event-${e.event_id}`} className="dash-event">
+        {content}<Icon name="chevronRight" />
+      </a> : <div className="dash-event">{content}</div>}
+    </li>;
+  })}</ul>;
+}
+
+export function Upcoming({ identity, schedule, home = false }: {
+  identity: AccountIdentity; schedule?: Schedule; home?: boolean;
+}) {
+  const events = schedule?.events ?? [];
+  return <section className="dash-panel">
+    <div className="dash-heading">
+      {home ? <h1>Upcoming events</h1> : <h2>Upcoming events</h2>}
+      {home && <Link className="dash-link" href="/events">View all <Icon name="chevronRight" /></Link>}
     </div>
-  );
+    {(!schedule || schedule.unavailable.length > 0) && <p role="alert" className="px-5 pb-4">
+      Some schedules are unavailable. <a className="underline" href={home ? "/" : "/events"}>Retry</a>
+    </p>}
+    {events.length > 0 ? <EventRows events={home ? events.slice(0, 3) : events} affiliations={identity.affiliations} /> :
+      schedule?.unavailable.length === 0 && <p className="px-5 pb-5 text-dash-muted">No upcoming organization events.</p>}
+  </section>;
+}
+
+export function WorkspaceView({ identity, schedule }: { identity?: AccountIdentity | null; schedule?: Schedule }) {
+  if (!identity) return <p role="alert">Account details unavailable. <Link className="underline" href="/">Retry</Link></p>;
+  return <>
+    <Upcoming identity={identity} schedule={schedule} home />
+    <div className="dash-heading mt-8"><h2>Organizations</h2><span>{identity.affiliations.length} joined</span></div>
+    {identity.affiliations.length === 0 && <p>No active organization affiliations. Check pending Staff invitations in your account.</p>}
+    <div className="dash-grid">
+      {identity.affiliations.map(a => {
+        const count = schedule?.events.filter(e => e.organization_id === a.organization_id).length;
+        return <Link className="dash-panel" key={a.organization_id} href={`/organizations/${a.organization_id}/schedule`}>
+          <Banner affiliation={a} />
+          <span className="dash-footer"><Icon name="calendar" />
+            {count === undefined || schedule?.unavailable.includes(a.organization_id) ? "Schedule unavailable" :
+              count + " upcoming " + (count === 1 ? "event" : "events")}
+            <Icon name="chevronRight" /></span>
+        </Link>;
+      })}
+    </div>
+  </>;
 }

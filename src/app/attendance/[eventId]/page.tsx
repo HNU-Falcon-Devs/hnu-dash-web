@@ -1,3 +1,4 @@
+import { shellIdentity } from "@/lib/account-identity";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
@@ -29,5 +30,5 @@ export default async function MyAttendanceDetail({params,searchParams}:{params:P
       if(lock.status!=="scope-changed"&&settlement.status!=="scope-changed"&&corrections.status!=="scope-changed"&&await sameStudent(context))content=<><AttendanceDetail detail={read.value} lock={lock} settlement={settlement} actor={context.session.actor} student={context.student} before={before} readAt={new Date().toISOString()}/>{locked&&<Corrections history={corrections.status==="available"?corrections.value:null}/>}</>;
     }
   }
-  return <AppShell userEmail={access.email} activePath="/attendance"><div className="mx-auto max-w-4xl space-y-6">{content}</div></AppShell>;
+  return <AppShell identity={await shellIdentity(access.status === "linked" ? access.context.session : access.email)} userEmail={access.email} activePath="/attendance"><div className="mx-auto max-w-4xl space-y-6">{content}</div></AppShell>;
 }
