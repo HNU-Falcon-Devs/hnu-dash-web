@@ -14,7 +14,7 @@ export type CreateResult =
   | { status:"confirmed"; eventId:string; createdAt:string; replayed:boolean; publicationGraceDays?:number|null }
   | { status:"rejected"|"unconfirmed"|"conflict"; message:string };
 export type ConfirmedSetupRefresh={kind:"checkpoint";checkpointId:string}|{kind:"open";openedAt:string};
-export type SetupState = { status:"idle"|"success"|"error"; message:string; reloadRequired?:boolean; confirmedRefresh?:ConfirmedSetupRefresh };
+export type SetupState = { status:"idle"|"success"|"error"; message:string; reloadRequired?:boolean; confirmedRefresh?:ConfirmedSetupRefresh; confirmedPopulation?:Pair[] };
 export type SetupKind = "edit"|"create-checkpoint"|"update-checkpoint"|"delete-checkpoint"|"freeze"|"assign"|"revoke"|"open"|"publication-grace";
 const unavailable="Policy-2 scope or Backend capability is unavailable. Reload and verify your HNU account.";
 const unresolved="Backend outcome is unconfirmed. Reload authoritative state and reconcile before another explicit action.";
@@ -262,6 +262,6 @@ export async function savePopulation(org:string,actor:string,expected:Pair[],_pr
     if(!receipt||!latest||JSON.stringify(receipt)!==JSON.stringify(desired)||JSON.stringify(latest)!==JSON.stringify(desired)||
       stillAdmin.error||stillAdmin.data!==true||!await sameEntryIdentity(auth)) return bad(unresolved);
     revalidatePath("/organizations/"+org);refresh(org);
-    return {status:"success",message:"Backend confirmed population replacement. Reload before another change.",reloadRequired:true};
+    return {status:"success",message:"Academic population saved.",confirmedPopulation:latest};
   } catch {return bad(unresolved);}
 }

@@ -28,8 +28,8 @@ describe("admin-only roster page", () => {
     expect(rpc).toHaveBeenCalledWith("is_platform_admin");
     expect(screen.getByRole("heading", { name: "Student roster import" })).toBeInTheDocument();
     expect(screen.getByLabelText("Student roster CSV")).toBeInTheDocument();
-    expect(screen.getByText(/active BSIT students/)).toBeInTheDocument();
-    expect(screen.getByText(/No eligibility counts are inferred/)).toBeInTheDocument();
+    expect(screen.getByText(/Academic population/)).toBeInTheDocument();
+    expect(screen.getByText(/does not assign officer roles or change frozen rosters/)).toBeInTheDocument();
     expect(screen.queryByText("Import confirmed")).not.toBeInTheDocument();
   });
 

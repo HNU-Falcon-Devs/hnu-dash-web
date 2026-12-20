@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { importRoster } from "./actions";
 import { RosterImportForm } from "./roster-import-form";
 
 vi.mock("./actions", () => ({ importRoster: vi.fn() }));
@@ -26,6 +27,12 @@ describe("CSV import preview and confirmation UX", () => {
     expect(within(form).getByRole("checkbox", { name: /authorize importing or updating/ })).toBeRequired();
     expect(within(form).getByRole("button", { name: "Import 1 records" })).toBeInTheDocument();
     expect(within(form).getByText(/updates that student/)).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    vi.mocked(importRoster).mockResolvedValue({status:"success",message:"Imported",importedCount:1});
+    fireEvent.click(within(form).getByRole("checkbox"));
+    fireEvent.submit(form);
+    expect(await screen.findByRole("link",{name:"Choose an organization"})).toHaveAttribute("href","/organizations");
+    expect(screen.getByRole("button",{name:"Import confirmed"})).toBeDisabled();
   });
 
   it("blocks the submission form for malformed CSV and shows validation errors", async () => {

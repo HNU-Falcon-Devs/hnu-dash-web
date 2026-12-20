@@ -36,7 +36,7 @@ export default async function RosterImportPage() {
         <div>
           <h2 className="dash-title">Student roster import</h2>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-            Platform administrator workflow for preparing student records.
+            Import students once for all organizations. Upload another batch only to add or update records.
           </p>
         </div>
         {!authorized ? (
@@ -58,12 +58,10 @@ export default async function RosterImportPage() {
               <CardHeader><CardTitle>Roster readiness</CardTitle></CardHeader>
               <CardContent>
                 <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
-                  Imported student records provide the source for future event roster snapshots.
-                  When a roster is frozen, the Backend selects <strong>active BSIT students</strong> in the
-                  event&apos;s selected target year levels. Before that step, administrators must verify
-                  roster accuracy and completeness; event managers must finish the draft event schedule
-                  and configure at least one valid checkpoint. Freezing is not available in this workflow.
-                  No eligibility counts are inferred here.
+                  For A2 events, set programs and year levels under Academic population in each organization.
+                  Event managers choose an audience within those groups and review the event roster before freezing it.
+                  This import does not assign officer roles or change frozen rosters.
+                  Legacy BSIT events still use their selected year levels.
                 </p>
               </CardContent>
             </Card>
