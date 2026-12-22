@@ -209,4 +209,17 @@ describe("admin-only roster browse Server Action", () => {
     expect(nonAdmin.summary?.status).toBe("denied");
     expect(rpc).not.toHaveBeenCalledWith("list_institutional_students_v1", expect.anything());
   });
+
+  it("treats explicit 42501 from is_platform_admin as denied while keeping transport errors unavailable", async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "42501", message: "permission denied" } });
+    const roleDenied = await browseInstitutionalRoster(actor, { offset: 0, includeSummary: true });
+    expect(roleDenied.students.status).toBe("denied");
+    expect(roleDenied.summary?.status).toBe("denied");
+    expect(rpc).not.toHaveBeenCalledWith("list_institutional_students_v1", expect.anything());
+    expect(rpc).not.toHaveBeenCalledWith("get_student_population_summary_v1", expect.anything());
+
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "XX000", message: "network timeout" } });
+    const transportErr = await browseInstitutionalRoster(actor, { offset: 0, includeSummary: true });
+    expect(transportErr.students.status).toBe("unavailable");
+  });
 });

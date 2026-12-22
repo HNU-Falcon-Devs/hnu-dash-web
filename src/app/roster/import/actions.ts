@@ -39,7 +39,21 @@ export async function browseInstitutionalRoster(
       return { actor: expectedActor, students: denied, summary: denied };
     }
     const { data: isAdmin, error: roleError } = await auth.client.rpc("is_platform_admin");
-    if (roleError || !await sameVerifiedSession(auth)) {
+    if (!await sameVerifiedSession(auth)) {
+      const denied = {
+        status: "denied" as const,
+        message: "Your account session changed or could not be verified. Reload and sign in again.",
+      };
+      return { actor: expectedActor, students: denied, summary: denied };
+    }
+    if (roleError) {
+      if (roleError.code === "42501") {
+        const denied = {
+          status: "denied" as const,
+          message: "Only verified platform administrators can browse the institutional student roster.",
+        };
+        return { actor: auth.actor, students: denied, summary: denied };
+      }
       return {
         actor: auth.actor,
         students: { status: "unavailable", message: "Could not verify administrator permissions. Please retry." },

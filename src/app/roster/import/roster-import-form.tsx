@@ -6,29 +6,58 @@ import { Button } from "@/components/ui/button";
 import { importRoster, type ImportState } from "./actions";
 import { MAX_CSV_BYTES, parseRosterCsv, type StudentRow, type RosterPreview } from "./roster-csv";
 
+export type UnconfirmedImportRecord = {
+  actor: string;
+  batchSize: number;
+  fileName: string;
+  recordedAt: string;
+  message: string;
+};
+
 const initial: ImportState = { status: "idle", message: "" };
 
-function ImportSubmission({ rows, expectedActor, onImported, onVerifyRequested, onResetPreview }: {
+function ImportSubmission({
+  rows,
+  fileName,
+  expectedActor,
+  onImported,
+  onUnconfirmed,
+}: {
   rows: StudentRow[];
+  fileName: string;
   expectedActor: string;
   onImported?: (count: number) => void;
-  onVerifyRequested?: () => void;
-  onResetPreview?: () => void;
+  onUnconfirmed: (record: UnconfirmedImportRecord) => void;
 }) {
   const locked = useRef(false);
-  const [ackVerified, setAckVerified] = useState(false);
   const [state, action, pending] = useActionState<ImportState, FormData>(async (prior, formData) => {
     if (locked.current || prior.status === "success" || prior.status === "unconfirmed") {
       return prior;
     }
     locked.current = true;
     try {
-      return await importRoster(prior, formData);
+      const result = await importRoster(prior, formData);
+      if (result.status === "unconfirmed") {
+        onUnconfirmed({
+          actor: expectedActor,
+          batchSize: rows.length,
+          fileName: fileName.slice(0, 120),
+          recordedAt: new Date().toISOString(),
+          message: result.message,
+        });
+      }
+      return result;
     } catch {
-      return {
-        status: "unconfirmed",
-        message: "Import outcome unconfirmed. The response was interrupted before confirmation. Refresh and verify the institutional roster before retrying.",
-      };
+      const message =
+        "Import outcome unconfirmed. The response was interrupted before confirmation. Do not resubmit until an authorized administrator reconciles the batch.";
+      onUnconfirmed({
+        actor: expectedActor,
+        batchSize: rows.length,
+        fileName: fileName.slice(0, 120),
+        recordedAt: new Date().toISOString(),
+        message,
+      });
+      return { status: "unconfirmed", message };
     } finally {
       locked.current = false;
     }
@@ -70,35 +99,7 @@ function ImportSubmission({ rows, expectedActor, onImported, onVerifyRequested, 
         <Button type="submit" disabled={isSuccess || isUnconfirmed} isLoading={pending}>
           {isSuccess ? "Import confirmed" : isUnconfirmed ? "Import unconfirmed" : `Import ${rows.length} records`}
         </Button>
-        {isUnconfirmed && onVerifyRequested && (
-          <Button type="button" variant="outline" onClick={onVerifyRequested}>
-            Verify roster now
-          </Button>
-        )}
       </div>
-      {isUnconfirmed && (
-        <div className="space-y-3 rounded-lg border border-dash-warning-fg/25 bg-dash-warning-bg/50 p-3.5 text-sm text-foreground">
-          <p>
-            Do not automatically resubmit this CSV. Refresh and check the institutional student directory to confirm whether these records were already committed.
-          </p>
-          {onResetPreview && (
-            <>
-              <label className="flex items-start gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  checked={ackVerified}
-                  onChange={e => setAckVerified(e.target.checked)}
-                  className="mt-0.5 accent-dash-primary"
-                />
-                I checked the refreshed institutional roster and understand a new submission should only include records still needing import.
-              </label>
-              <Button type="button" variant="outline" size="sm" disabled={!ackVerified} onClick={onResetPreview}>
-                Start a new import review
-              </Button>
-            </>
-          )}
-        </div>
-      )}
       {isSuccess && (
         <p className="text-sm text-dash-muted">
           <Link href="/organizations" className="dash-focus font-semibold text-dash-brand-text underline underline-offset-2">Choose an organization</Link>
@@ -109,17 +110,47 @@ function ImportSubmission({ rows, expectedActor, onImported, onVerifyRequested, 
   );
 }
 
-export function RosterImportForm({ expectedActor, onImported, onVerifyRequested }: {
+export function RosterImportForm({
+  expectedActor,
+  onImported,
+  onVerifyRequested,
+  unconfirmedBatch: externalUnconfirmed = null,
+  onUnconfirmedChange,
+}: {
   expectedActor: string;
   onImported?: (count: number) => void;
   onVerifyRequested?: () => void;
+  unconfirmedBatch?: UnconfirmedImportRecord | null;
+  onUnconfirmedChange?: (record: UnconfirmedImportRecord | null) => void;
 }) {
   const [preview, setPreview] = useState<RosterPreview | null>(null);
   const [fileName, setFileName] = useState("");
   const [version, setVersion] = useState(0);
+  const [localUnconfirmed, setLocalUnconfirmed] = useState<UnconfirmedImportRecord | null>(null);
+  const [ackReconciled, setAckReconciled] = useState(false);
   const sequence = useRef(0);
 
+  const activeUnconfirmed = externalUnconfirmed ?? localUnconfirmed;
+
+  function recordUnconfirmed(record: UnconfirmedImportRecord) {
+    setAckReconciled(false);
+    setLocalUnconfirmed(record);
+    onUnconfirmedChange?.(record);
+  }
+
+  function clearUnconfirmedHold() {
+    if (!ackReconciled) return;
+    setAckReconciled(false);
+    setLocalUnconfirmed(null);
+    onUnconfirmedChange?.(null);
+    sequence.current += 1;
+    setVersion(sequence.current);
+    setPreview(null);
+    setFileName("");
+  }
+
   async function readFile(file?: File) {
+    if (activeUnconfirmed) return;
     const next = ++sequence.current;
     setVersion(next);
     setPreview(null);
@@ -138,6 +169,57 @@ export function RosterImportForm({ expectedActor, onImported, onVerifyRequested 
         setPreview({ rows: [], validCount: 0, errors: ["Could not read the selected CSV file."] });
       }
     }
+  }
+
+  if (activeUnconfirmed) {
+    return (
+      <div className="space-y-4" aria-label="Unconfirmed import recovery">
+        <div role="alert" className="space-y-2 rounded-xl border border-dash-warning-fg/30 bg-dash-warning-bg p-4 text-sm text-dash-warning-fg">
+          <p className="font-semibold">Previous import outcome is unconfirmed</p>
+          <p>{activeUnconfirmed.message}</p>
+          <p className="text-xs">
+            Pending batch: {activeUnconfirmed.batchSize} {activeUnconfirmed.batchSize === 1 ? "record" : "records"}
+            {activeUnconfirmed.fileName ? ` · ${activeUnconfirmed.fileName}` : ""} · Recorded {activeUnconfirmed.recordedAt}
+          </p>
+        </div>
+
+        <p className="text-sm leading-relaxed text-dash-muted">
+          Do <strong className="text-foreground">not</strong> automatically replay or upload another CSV while this outcome is unresolved.
+          The institutional directory omits raw institutional emails and cannot prove whether every row (including email updates) committed.
+          A directory refresh is read-only and does not complete reconciliation.
+        </p>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" disabled>
+            Import unconfirmed
+          </Button>
+          {onVerifyRequested && (
+            <Button type="button" variant="outline" onClick={onVerifyRequested}>
+              Refresh directory (read-only)
+            </Button>
+          )}
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-dash-border bg-dash-elevated/40 p-4 text-sm">
+          <p className="font-semibold text-foreground">Manual administrator resolution required</p>
+          <p className="text-xs leading-relaxed text-dash-muted">
+            Verify the actual committed state directly in the Backend with an authorized platform administrator before clearing this hold.
+          </p>
+          <label className="flex items-start gap-2.5 text-sm text-foreground">
+            <input
+              type="checkbox"
+              checked={ackReconciled}
+              onChange={e => setAckReconciled(e.target.checked)}
+              className="mt-1 accent-dash-primary"
+            />
+            I confirmed with an authorized administrator that the previous unconfirmed import batch has been reconciled in the Backend.
+          </label>
+          <Button type="button" variant="outline" size="sm" disabled={!ackReconciled} onClick={clearUnconfirmedHold}>
+            Clear unconfirmed hold
+          </Button>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -200,15 +282,10 @@ export function RosterImportForm({ expectedActor, onImported, onVerifyRequested 
             <ImportSubmission
               key={version}
               rows={preview.rows}
+              fileName={fileName}
               expectedActor={expectedActor}
               onImported={onImported}
-              onVerifyRequested={onVerifyRequested}
-              onResetPreview={() => {
-                sequence.current += 1;
-                setVersion(sequence.current);
-                setPreview(null);
-                setFileName("");
-              }}
+              onUnconfirmed={recordUnconfirmed}
             />
           )}
         </div>

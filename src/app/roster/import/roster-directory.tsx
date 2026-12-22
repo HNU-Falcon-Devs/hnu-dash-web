@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,69 @@ import {
   type RosterReadResult,
 } from "@/lib/institutional-roster";
 import { browseInstitutionalRoster } from "./actions";
-import { RosterImportForm } from "./roster-import-form";
+import { RosterImportForm, type UnconfirmedImportRecord } from "./roster-import-form";
+
+const UNCONFIRMED_EVENT = "dash-roster-import-unconfirmed";
+
+function subscribeUnconfirmed(listener: () => void) {
+  window.addEventListener("storage", listener);
+  window.addEventListener(UNCONFIRMED_EVENT, listener);
+  return () => {
+    window.removeEventListener("storage", listener);
+    window.removeEventListener(UNCONFIRMED_EVENT, listener);
+  };
+}
+
+function unconfirmedKey(actor: string) {
+  return `dash:roster:import:unconfirmed:${actor}`;
+}
+
+function readUnconfirmedRaw(actor: string): string | null {
+  try {
+    return window.sessionStorage.getItem(unconfirmedKey(actor));
+  } catch {
+    return null;
+  }
+}
+
+function parseUnconfirmedRecord(raw: string | null, expectedActor: string): UnconfirmedImportRecord | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<UnconfirmedImportRecord>;
+    if (
+      parsed &&
+      parsed.actor === expectedActor &&
+      typeof parsed.batchSize === "number" &&
+      Number.isInteger(parsed.batchSize) &&
+      parsed.batchSize > 0 &&
+      typeof parsed.fileName === "string" &&
+      typeof parsed.recordedAt === "string" &&
+      typeof parsed.message === "string"
+    ) {
+      return {
+        actor: parsed.actor,
+        batchSize: parsed.batchSize,
+        fileName: parsed.fileName,
+        recordedAt: parsed.recordedAt,
+        message: parsed.message,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeUnconfirmedRecord(actor: string, record: UnconfirmedImportRecord | null) {
+  try {
+    if (record === null) {
+      window.sessionStorage.removeItem(unconfirmedKey(actor));
+    } else {
+      window.sessionStorage.setItem(unconfirmedKey(actor), JSON.stringify(record));
+    }
+    window.dispatchEvent(new Event(UNCONFIRMED_EVENT));
+  } catch { /* storage unavailable; in-memory state still enforces the fence */ }
+}
 
 const fieldClass =
   "dash-focus w-full rounded-lg border border-dash-control bg-dash-surface px-3 py-2 text-sm text-foreground placeholder:text-dash-muted";
@@ -49,7 +111,18 @@ export function InstitutionalRosterWorkspace({
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [refreshNotice, setRefreshNotice] = useState("");
+  const [refreshNoticeTone, setRefreshNoticeTone] = useState<"success" | "warning">("success");
   const [searchError, setSearchError] = useState("");
+  const [localUnconfirmed, setLocalUnconfirmed] = useState<UnconfirmedImportRecord | null>(null);
+  const storedUnconfirmedRaw = useSyncExternalStore(
+    subscribeUnconfirmed,
+    () => readUnconfirmedRaw(expectedActor),
+    () => null,
+  );
+  const unconfirmedBatch = useMemo(
+    () => localUnconfirmed ?? parseUnconfirmedRecord(storedUnconfirmedRaw, expectedActor),
+    [localUnconfirmed, storedUnconfirmedRaw, expectedActor],
+  );
   const [accessDeniedMessage, setAccessDeniedMessage] = useState<string | null>(() =>
     initialStudents.status === "denied"
       ? initialStudents.message
@@ -65,6 +138,14 @@ export function InstitutionalRosterWorkspace({
     live.current = true;
     return () => { live.current = false; };
   }, []);
+
+  const handleUnconfirmedChange = useCallback((record: UnconfirmedImportRecord | null) => {
+    setLocalUnconfirmed(record);
+    writeUnconfirmedRecord(expectedActor, record);
+    if (record) {
+      setRefreshNotice("");
+    }
+  }, [expectedActor]);
 
   const clearPrivilegedState = useCallback((message: string) => {
     deniedRef.current = true;
@@ -94,7 +175,7 @@ export function InstitutionalRosterWorkspace({
   const fetchRoster = useCallback(async (
     nextFilters: FilterState,
     nextOffset: number,
-    options?: { includeSummary?: boolean; notice?: string },
+    options?: { includeSummary?: boolean; notice?: string; noticeTone?: "success" | "warning"; failureNotice?: string },
   ) => {
     if (deniedRef.current) return;
     const seq = ++requestSeq.current;
@@ -122,8 +203,12 @@ export function InstitutionalRosterWorkspace({
       setStudents(response.students);
       if (response.summary) setSummary(response.summary);
       setOffset(nextOffset);
-      if (options?.notice && response.students.status === "ok") {
+      if (response.students.status === "ok" && options?.notice) {
+        setRefreshNoticeTone(options.noticeTone ?? "success");
         setRefreshNotice(options.notice);
+      } else if (response.students.status !== "ok" && options?.failureNotice) {
+        setRefreshNoticeTone("warning");
+        setRefreshNotice(options.failureNotice);
       }
     } catch {
       if (!live.current || deniedRef.current || seq !== requestSeq.current) return;
@@ -131,6 +216,10 @@ export function InstitutionalRosterWorkspace({
         status: "unavailable",
         message: "Institutional student directory is currently unavailable. Please retry.",
       });
+      if (options?.failureNotice) {
+        setRefreshNoticeTone("warning");
+        setRefreshNotice(options.failureNotice);
+      }
     } finally {
       if (live.current && !deniedRef.current && seq === requestSeq.current) setLoading(false);
     }
@@ -169,6 +258,7 @@ export function InstitutionalRosterWorkspace({
     setFilters(defaultFilters);
     void fetchRoster(defaultFilters, 0, {
       includeSummary: true,
+      noticeTone: "success",
       notice: `Roster refreshed from the Backend after importing ${count} ${count === 1 ? "record" : "records"}.`,
     });
   }, [fetchRoster]);
@@ -177,7 +267,11 @@ export function InstitutionalRosterWorkspace({
     if (deniedRef.current) return;
     void fetchRoster(filters, 0, {
       includeSummary: true,
-      notice: "Authoritative roster readback completed. Review the directory before starting another import.",
+      noticeTone: "warning",
+      notice:
+        "Directory refreshed (read-only). This view excludes raw institutional emails and cannot prove whether the entire unconfirmed batch committed, including email updates.",
+      failureNotice:
+        "Directory refresh failed. The import outcome remains unconfirmed and the hold stays active.",
     });
   }, [filters, fetchRoster]);
 
@@ -356,7 +450,15 @@ export function InstitutionalRosterWorkspace({
           )}
 
           {refreshNotice && (
-            <p role="status" aria-live="polite" className="rounded-lg border border-dash-success-fg/25 bg-dash-success-bg px-3.5 py-2 text-sm text-dash-success-fg">
+            <p
+              role="status"
+              aria-live="polite"
+              className={
+                refreshNoticeTone === "warning"
+                  ? "rounded-lg border border-dash-warning-fg/30 bg-dash-warning-bg px-3.5 py-2 text-sm text-dash-warning-fg"
+                  : "rounded-lg border border-dash-success-fg/25 bg-dash-success-bg px-3.5 py-2 text-sm text-dash-success-fg"
+              }
+            >
               {refreshNotice}
             </p>
           )}
@@ -486,6 +588,8 @@ export function InstitutionalRosterWorkspace({
               expectedActor={expectedActor}
               onImported={handleImported}
               onVerifyRequested={handleVerifyRequested}
+              unconfirmedBatch={unconfirmedBatch}
+              onUnconfirmedChange={handleUnconfirmedChange}
             />
           </CardContent>
         </Card>

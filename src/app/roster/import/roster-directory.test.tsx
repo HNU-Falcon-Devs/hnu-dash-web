@@ -40,6 +40,7 @@ const initialSummary = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.sessionStorage.clear();
 });
 
 describe("InstitutionalRosterWorkspace", () => {
@@ -224,15 +225,77 @@ describe("InstitutionalRosterWorkspace", () => {
     expect(browseInstitutionalRoster).toHaveBeenCalledTimes(1);
   });
 
-  it("blocks blind resubmission on ambiguous import outcome until explicit readback", async () => {
-    vi.mocked(importRoster).mockResolvedValue({
-      status: "unconfirmed",
-      message: "Import outcome unconfirmed. Refresh and verify the institutional roster before retrying.",
+  it("fences unconfirmed import across failed readback, unrelated readback, file replacement, and remount until manual admin resolution", async () => {
+    vi.mocked(importRoster).mockRejectedValueOnce(new Error("response lost after commit"));
+    vi.mocked(browseInstitutionalRoster)
+      .mockResolvedValueOnce({
+        actor: ACTOR,
+        students: { status: "unavailable", message: "Readback failed." },
+      })
+      .mockResolvedValueOnce({
+        actor: ACTOR,
+        students: initialStudents,
+        summary: initialSummary,
+      });
+
+    const view = render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Student roster CSV"), {
+      target: { files: [csvFile(header + "\n2024-0003,Cara Lim,BSIT,3,cara@hnu.edu.ph")] },
     });
-    vi.mocked(browseInstitutionalRoster).mockResolvedValue({
-      actor: ACTOR,
-      students: initialStudents,
-      summary: initialSummary,
+    const form = await screen.findByRole("form", { name: "Confirm roster import" });
+    fireEvent.click(within(form).getByRole("checkbox"));
+    fireEvent.submit(form);
+
+    // File input and submission are immediately fenced
+    expect(await screen.findByText("Previous import outcome is unconfirmed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import unconfirmed" })).toBeDisabled();
+    expect(screen.queryByLabelText("Student roster CSV")).not.toBeInTheDocument();
+    expect(screen.getByText(/Manual administrator resolution required/)).toBeInTheDocument();
+    expect(browseInstitutionalRoster).not.toHaveBeenCalled();
+
+    // Failed readback keeps the hold locked and reports failure honestly
+    fireEvent.click(screen.getByRole("button", { name: "Refresh directory (read-only)" }));
+    expect(await screen.findByText(/Directory refresh failed\. The import outcome remains unconfirmed/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import unconfirmed" })).toBeDisabled();
+
+    // Readback returning unrelated records never claims reconciliation completed
+    fireEvent.click(screen.getByRole("button", { name: "Refresh directory (read-only)" }));
+    expect(await screen.findByText(/excludes raw institutional emails and cannot prove whether the entire unconfirmed batch committed/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import unconfirmed" })).toBeDisabled();
+
+    // Remounting (simulating ordinary UI navigation back to /roster/import) preserves the hold
+    view.unmount();
+    render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+    expect(screen.getByText("Previous import outcome is unconfirmed")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Student roster CSV")).not.toBeInTheDocument();
+
+    // Explicit manual administrator resolution clears the hold without auto-replaying
+    const clearBtn = screen.getByRole("button", { name: "Clear unconfirmed hold" });
+    expect(clearBtn).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/I confirmed with an authorized administrator/));
+    expect(clearBtn).toBeEnabled();
+    fireEvent.click(clearBtn);
+    expect(screen.getByLabelText("Student roster CSV")).toBeInTheDocument();
+    expect(importRoster).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows normal retry after definitive rejection without activating unconfirmed hold", async () => {
+    vi.mocked(importRoster).mockResolvedValueOnce({
+      status: "error",
+      message: "The Backend rejected the roster batch (invalid data or identity conflict). No partial import was committed.",
     });
 
     render(
@@ -250,17 +313,9 @@ describe("InstitutionalRosterWorkspace", () => {
     fireEvent.click(within(form).getByRole("checkbox"));
     fireEvent.submit(form);
 
-    expect(await screen.findByRole("button", { name: "Import unconfirmed" })).toBeDisabled();
-    expect(screen.getByText(/Do not automatically resubmit/)).toBeInTheDocument();
-    expect(browseInstitutionalRoster).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Verify roster now" }));
-    await waitFor(() => {
-      expect(browseInstitutionalRoster).toHaveBeenCalledWith(ACTOR, expect.objectContaining({
-        offset: 0,
-        includeSummary: true,
-      }));
-    });
-    expect(importRoster).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/No partial import was committed/)).toBeInTheDocument();
+    expect(screen.queryByText("Previous import outcome is unconfirmed")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Student roster CSV")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import 1 records" })).toBeEnabled();
   });
 });
