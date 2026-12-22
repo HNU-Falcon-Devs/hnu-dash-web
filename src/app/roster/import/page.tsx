@@ -28,13 +28,14 @@ export default async function RosterImportPage() {
   }
 
   return (
-    <AppShell identity={await shellIdentity(auth)} userEmail={auth.email} activePath="/organizations">
+    <AppShell identity={await shellIdentity(auth)} userEmail={auth.email} activePath="/roster/import">
       <div className="mx-auto max-w-5xl space-y-6">
         <Link href="/organizations" className="text-sm font-medium text-emerald-700 underline dark:text-emerald-400">
           Back to organizations
         </Link>
         <div>
           <h2 className="dash-title">Student roster import</h2>
+          <p className="mt-1 text-sm font-medium text-dash-muted">Institutional roster · Administration</p>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
             Import students once for all organizations. Upload another batch only to add or update records.
           </p>
@@ -51,11 +52,11 @@ export default async function RosterImportPage() {
         ) : (
           <>
             <Card>
-              <CardHeader><CardTitle>Upload, validate, and preview CSV</CardTitle></CardHeader>
+              <CardHeader><CardTitle>Import or update student records</CardTitle></CardHeader>
               <CardContent><RosterImportForm key={auth.actor} expectedActor={auth.actor} /></CardContent>
             </Card>
             <Card>
-              <CardHeader><CardTitle>Roster readiness</CardTitle></CardHeader>
+              <CardHeader><CardTitle>Continue to organization setup</CardTitle></CardHeader>
               <CardContent>
                 <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
                   For A2 events, set programs and year levels under Academic population in each organization.
@@ -63,6 +64,8 @@ export default async function RosterImportPage() {
                   This import does not assign officer roles or change frozen rosters.
                   Legacy BSIT events still use their selected year levels.
                 </p>
+                <Link href="/organizations" className="dash-focus mt-3 inline-flex min-h-11 items-center rounded-lg border border-dash-control px-4 text-sm font-semibold hover:bg-dash-elevated">Manage organization populations</Link>
+                <p className="mt-3 text-xs text-dash-muted">The current roster service confirms imports but does not provide a searchable institutional directory or population totals.</p>
               </CardContent>
             </Card>
           </>

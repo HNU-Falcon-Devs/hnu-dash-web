@@ -49,6 +49,22 @@ export function Upcoming({ identity, schedule, home = false }: {
 export function WorkspaceView({ identity, schedule }: { identity?: AccountIdentity | null; schedule?: Schedule }) {
   if (!identity) return <p role="alert">Account details unavailable. <Link className="underline" href="/">Retry</Link></p>;
   return <>
+    {identity.platformAdmin && <section aria-labelledby="admin-workspace" className="mb-8 space-y-4">
+      <div>
+        <h2 id="admin-workspace" className="dash-title">Administration</h2>
+        <p className="text-sm text-dash-muted">Manage the shared institutional roster and organization setup.</p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Link href="/roster/import" className="dash-panel dash-focus block p-5 hover:bg-dash-elevated">
+          <span className="flex items-center gap-2 font-semibold"><Icon name="people"/> Institutional roster <Icon name="chevronRight"/></span>
+          <p className="mt-2 text-sm text-dash-muted">Import or update student records once for all organizations.</p>
+        </Link>
+        <Link href="/organizations" className="dash-panel dash-focus block p-5 hover:bg-dash-elevated">
+          <span className="flex items-center gap-2 font-semibold"><Icon name="building"/> Manage organizations <Icon name="chevronRight"/></span>
+          <p className="mt-2 text-sm text-dash-muted">Create organizations, configure academic populations and appoint officers.</p>
+        </Link>
+      </div>
+    </section>}
     <Upcoming identity={identity} schedule={schedule} home />
     <div className="dash-heading mt-8"><h2>Organizations</h2><span>{identity.affiliations.length} joined</span></div>
     {identity.affiliations.length === 0 && <p>No active organization affiliations. Check pending Staff invitations in your account.</p>}

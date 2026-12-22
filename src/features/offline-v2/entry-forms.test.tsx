@@ -386,3 +386,115 @@ describe("opening readiness presentation",()=>{
     expect(mutateRegisteredEvent).not.toHaveBeenCalled();
   });
 });
+
+it("refreshes confirmed freeze once and keeps sibling setup locked until the exact frozen receipt appears",async()=>{
+  const unfrozen:ManagedEvent={...event,roster_frozen_at:null,roster_count:null};
+  const frozenAt="2026-12-31T23:00:00Z";
+  vi.mocked(mutateRegisteredEvent).mockResolvedValue({status:"success",message:"Backend confirmed freeze",reloadRequired:true,confirmedRefresh:{kind:"freeze",frozenAt,rosterCount:2}});
+  const scene=(value:ManagedEvent)=><RegisteredSetupBoundary event={value}>
+    <RegisteredSetupForm event={value} kind="freeze" label="Freeze test"/>
+    <button type="button">Sibling action</button>
+  </RegisteredSetupBoundary>;
+  const view=render(scene(unfrozen));
+  fireEvent.submit(screen.getByRole("form",{name:"Freeze test"}));
+  await screen.findByText(/Backend confirmed freeze/);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
+  view.rerender(scene({...unfrozen,roster_frozen_at:frozenAt,roster_count:1}));
+  expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
+  view.rerender(scene({...unfrozen,roster_frozen_at:frozenAt,roster_count:2}));
+  expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
+  expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1);
+  expect(refresh).toHaveBeenCalledTimes(1);
+});
+
+describe("confirmed-refresh paths, format independence, external updates, and scope fencing",()=>{
+  const a2Point={...context.checkpoints[0],regular_required:true,regular_rate_centavos:500,officer_required:false,officer_rate_centavos:0};
+  const a2Audience={regular:{mode:"selected" as const,pairs:[{program_code:"BSIT",year_level:1}]},officer:{mode:"disabled" as const,pairs:[]}};
+  const a2Draft={...context,obligation_version:2 as const,state:"DRAFT" as const,audience:a2Audience,roster_frozen_at:null,opened_at:null,sync_deadline:null,
+    checkpoints:[a2Point],roster_count:null,active_assignment_count:0,prepared_assignment_count:0,capabilities:{can_edit:true,can_freeze:true,can_assign:true,can_open:false}};
+
+  it("verifies draft update across reordered audience keys and does not re-lock on subsequent external prop changes",async()=>{
+    const reorderedAudience={officer:{pairs:[],mode:"disabled" as const},regular:{pairs:[{year_level:1,program_code:"BSIT"}],mode:"selected" as const}};
+    vi.mocked(mutateRegisteredEvent).mockResolvedValue({
+      status:"success",message:"Draft saved",reloadRequired:true,
+      confirmedRefresh:{kind:"draft",title:"Updated Title",startsAt:"2027-01-01T00:00:00Z",endsAt:"2027-01-01T05:00:00Z",audience:a2Audience},
+    });
+    const scene=(e:typeof a2Draft)=><RegisteredSetupBoundary event={e}>
+      <RegisteredSetupForm event={e} kind="edit" label="Save draft changes"/>
+      <button type="button">Sibling action</button>
+    </RegisteredSetupBoundary>;
+    const view=render(scene(a2Draft));
+    fireEvent.click(screen.getByLabelText(/I reviewed current setup/));
+    fireEvent.submit(screen.getByRole("form",{name:"Save draft changes"}));
+    await screen.findByText(/Draft saved/);
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
+    const updated={...a2Draft,title:"Updated Title",starts_at:"2027-01-01T00:00:00+00:00",ends_at:"2027-01-01T05:00:00+00:00",audience:reorderedAudience};
+    view.rerender(scene(updated));
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
+    expect(screen.getByText(/Authoritative event state refreshed/)).toBeVisible();
+    // Legitimate external change after refresh must NOT re-lock controls.
+    view.rerender(scene({...updated,title:"Later External Title"}));
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
+    expect(screen.queryByRole("button",{name:"Reload event"})).not.toBeInTheDocument();
+  });
+
+  it("verifies checkpoint update across equivalent timestamp formats and checkpoint deletion",async()=>{
+    vi.mocked(mutateRegisteredEvent).mockResolvedValueOnce({
+      status:"success",message:"Checkpoint updated",reloadRequired:true,
+      confirmedRefresh:{kind:"checkpoint-update",checkpointId:a2Point.checkpoint_id,label:"Gate B",direction:"IN",
+        opensAt:"2027-01-01T00:00:00Z",closesAt:"2027-01-01T02:00:00Z",sortOrder:1,
+        rules:{regular_required:true,regular_rate_centavos:500,officer_required:false,officer_rate_centavos:0}},
+    }).mockResolvedValueOnce({
+      status:"success",message:"Checkpoint deleted",reloadRequired:true,
+      confirmedRefresh:{kind:"checkpoint-delete",checkpointId:a2Point.checkpoint_id},
+    });
+    const scene=(e:typeof a2Draft)=><RegisteredSetupBoundary event={e}>
+      <RegisteredSetupForm event={e} kind="update-checkpoint" checkpointId={a2Point.checkpoint_id} label="Update cp"/>
+      <RegisteredSetupForm event={e} kind="delete-checkpoint" checkpointId={a2Point.checkpoint_id} label="Delete cp"/>
+      <button type="button">Sibling action</button>
+    </RegisteredSetupBoundary>;
+    const view=render(scene(a2Draft));
+    const updateForm=screen.getByRole("form",{name:"Update cp"});
+    fireEvent.click(within(updateForm).getByLabelText(/I reviewed current setup/));
+    fireEvent.submit(updateForm);
+    await screen.findByText(/Checkpoint updated/);
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
+    const updatedEvent={...a2Draft,checkpoints:[{...a2Point,label:"Gate B",opens_at:"2027-01-01T00:00:00.000+00:00",closes_at:"2027-01-01T02:00:00.000+00:00",sort_order:1}]};
+    view.rerender(scene(updatedEvent));
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
+
+    const deleteForm=screen.getByRole("form",{name:"Delete cp"});
+    fireEvent.click(within(deleteForm).getByLabelText(/I reviewed current setup/));
+    fireEvent.submit(deleteForm);
+    await screen.findByText(/Checkpoint deleted/);
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
+    view.rerender(scene({...updatedEvent,checkpoints:[]}));
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
+  });
+
+  it("verifies publication grace refresh without re-locking on later external grace changes and clears stale confirmation on account/org switch",async()=>{
+    vi.mocked(mutateRegisteredEvent).mockResolvedValue({
+      status:"success",message:"Grace saved",reloadRequired:true,
+      confirmedRefresh:{kind:"publication-grace",days:14,revision:"2"},
+    });
+    const scene=(e:typeof a2Draft,grace:{grace_days:number;revision:string}|null)=><RegisteredSetupBoundary event={e} publicationGrace={grace}>
+      <RegisteredSetupForm event={e} kind="publication-grace" label="Save grace"/>
+      <button type="button">Sibling action</button>
+    </RegisteredSetupBoundary>;
+    const view=render(scene(a2Draft,{grace_days:7,revision:"1"}));
+    fireEvent.click(screen.getByLabelText(/I reviewed current setup/));
+    fireEvent.submit(screen.getByRole("form",{name:"Save grace"}));
+    await screen.findByText(/Grace saved/);
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
+    view.rerender(scene(a2Draft,{grace_days:14,revision:"2"}));
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
+    // Later external grace update must not re-lock controls.
+    view.rerender(scene(a2Draft,{grace_days:21,revision:"3"}));
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
+    // Switching account or organization must clear stale confirmation state.
+    view.rerender(scene({...a2Draft,actor_id:OUT},{grace_days:7,revision:"1"}));
+    expect(screen.queryByText(/Grace saved/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
+  });
+});

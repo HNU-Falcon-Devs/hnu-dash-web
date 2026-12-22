@@ -126,7 +126,7 @@ export default async function OrganizationDetailsPage({
                 View organization events
               </Link>
             </div>}
-            {authority&&<Card><CardHeader><CardTitle>Academic population</CardTitle></CardHeader><CardContent><PopulationPanel key={authorityKey(id,authority)} org={id} actor={auth.actor} population={population} editable={authority.mode==="admin"&&organization.active}/></CardContent></Card>}
+            {authority&&<Card id="academic-population"><CardHeader><CardTitle>Academic population</CardTitle></CardHeader><CardContent><PopulationPanel key={authorityKey(id,authority)} org={id} actor={auth.actor} population={population} editable={authority.mode==="admin"&&organization.active}/></CardContent></Card>}
             <div className={authority ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(19rem,0.85fr)]" : "space-y-6"}>
               <Card>
                 <CardHeader><CardTitle>Members</CardTitle></CardHeader>

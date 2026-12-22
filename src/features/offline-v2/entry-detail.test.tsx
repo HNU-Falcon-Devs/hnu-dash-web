@@ -54,3 +54,14 @@ it("uses different roster titles and preserves frozen evidence failure",async()=
   expect(screen.getByText(/Frozen roster page unavailable/)).toBeVisible();
   expect(screen.queryByRole("button",{name:"Refresh obligation preview"})).not.toBeInTheDocument();
 });
+it("omits DRAFT editing next-step guidance when the viewer lacks editing capability",async()=>{
+  const readOnlyDraft:ObligationEvent={...draft,checkpoints:[],capabilities:{can_edit:false,can_freeze:false,can_assign:false,can_open:false}};
+  const first=await display(readOnlyDraft,"checkpoints");
+  expect(screen.queryByText("Next step")).not.toBeInTheDocument();
+  expect(screen.queryByRole("link",{name:"Configure the checkpoints"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("link",{name:"Review and prepare the event roster"})).not.toBeInTheDocument();
+  first.unmount();
+  await display({...readOnlyDraft,checkpoints:draft.checkpoints},"checkpoints");
+  expect(screen.queryByText("Next step")).not.toBeInTheDocument();
+  expect(screen.queryByRole("link",{name:"Review and prepare the event roster"})).not.toBeInTheDocument();
+});

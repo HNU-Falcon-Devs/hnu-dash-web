@@ -58,13 +58,19 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
             <Link href={href("roster")} className={section==="roster"?selectedSection:sectionAction} aria-current={section==="roster"?"page":undefined}>Manage roster</Link>
             <Link href={href("operations")} className={section==="operations"?selectedSection:sectionAction} aria-current={section==="operations"?"page":undefined}>Staff &amp; operations</Link>
           </nav>
+          {d.state==="DRAFT"&&(d.roster_frozen_at||d.capabilities.can_edit)&&<div className="rounded-lg border border-dash-control bg-dash-surface p-4 text-sm">
+            <p className="font-semibold">Next step</p>
+            {d.roster_frozen_at?<p>Roster frozen. <Link href={href("operations")} className="dash-focus underline">Review Staff and opening readiness</Link>.</p>:
+              d.checkpoints.length===0?<p><Link href={href("checkpoints")+"#create-checkpoint"} className="dash-focus underline">Configure the checkpoints</Link> before preparing the roster.</p>:
+              <p><Link href={href("roster")} className="dash-focus underline">Review and prepare the event roster</Link> after checking the audience and checkpoint rules. Freezing is irreversible.</p>}
+          </div>}
         </div>
-        <RegisteredSetupBoundary key={scope+":"+section} event={d} reloadHref={section==="operations"?href("operations"):undefined}>
+        <RegisteredSetupBoundary key={scope+":"+section} event={d} publicationGrace={publicationGrace?.status==="available"?publicationGrace.config:null} reloadHref={section==="operations"?href("operations"):undefined}>
         {section==="checkpoints"&&<>
           {d.capabilities.can_edit&&<Card><CardHeader><CardTitle>Edit draft</CardTitle></CardHeader><CardContent>
             {isObligationEvent(d)&&(!population||population.length===0)?<p role="alert">Organization population unavailable or empty. Configure it before editing the A2 audience.</p>:<RegisteredSetupForm event={d} kind="edit" label="Save draft changes">
-              <EventFields includeYears={!isObligationEvent(d)} event={{id:d.event_id,title:d.title,starts_at:d.starts_at,ends_at:d.ends_at,...(!isObligationEvent(d)?{target_year_levels:d.target_year_levels}:{})}}/>
-              {isObligationEvent(d)&&population&&<AudienceFields population={population} value={d.audience}/>}
+              <EventFields key={JSON.stringify([d.title,d.starts_at,d.ends_at,isObligationEvent(d)?d.audience:d.target_year_levels])} includeYears={!isObligationEvent(d)} event={{id:d.event_id,title:d.title,starts_at:d.starts_at,ends_at:d.ends_at,...(!isObligationEvent(d)?{target_year_levels:d.target_year_levels}:{})}}/>
+              {isObligationEvent(d)&&population&&<AudienceFields key={JSON.stringify([population,d.audience])} population={population} value={d.audience}/>}
             </RegisteredSetupForm>}
           </CardContent></Card>}
           {a2&&<Card><CardHeader><CardTitle>Publication grace</CardTitle></CardHeader><CardContent className="space-y-3">
@@ -72,7 +78,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
             {publicationGrace?.status==="available"?<>
               <p>Backend grace: {publicationGrace.config.grace_days} days · Revision {publicationGrace.config.revision}</p>
               {d.capabilities.can_edit&&d.state==="DRAFT"&&d.roster_frozen_at===null?<RegisteredSetupForm event={d} kind="publication-grace" label="Save publication grace">
-                <label className="block text-sm">Grace days (7–30)<input type="number" name="grace_days" min={7} max={30} step={1} required defaultValue={publicationGrace.config.grace_days} className="block rounded-lg border border-dash-control bg-dash-surface px-3 py-2"/></label>
+                <label className="block text-sm">Grace days (7–30)<input type="number" key={publicationGrace.config.revision} name="grace_days" min={7} max={30} step={1} required defaultValue={publicationGrace.config.grace_days} className="block rounded-lg border border-dash-control bg-dash-surface px-3 py-2"/></label>
                 <input type="hidden" name="grace_revision" value={publicationGrace.config.revision}/>
                 <p>Changing grace invalidates previously reviewed obligation preview tokens. Refresh and review before freezing.</p>
               </RegisteredSetupForm>:<p>Publication configuration is read-only in the current event state.</p>}
@@ -92,8 +98,8 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
                 {d.capabilities.can_edit&&<>
                   <details className="rounded-lg border border-dash-control p-3"><summary className="cursor-pointer min-h-11 py-3 text-sm font-semibold">Edit checkpoint {point.label}</summary>
                     <RegisteredSetupForm event={d} kind="update-checkpoint" checkpointId={point.checkpoint_id} label={"Save checkpoint "+point.label}>
-                      <CheckpointFields checkpoint={checkpoint} window={d} successor/>
-                      {a2&&<ObligationRuleFields value={rules(point)??undefined}/> }
+                      <CheckpointFields key={JSON.stringify(point)} checkpoint={checkpoint} window={d} successor/>
+                      {a2&&<ObligationRuleFields key={JSON.stringify(rules(point))} value={rules(point)??undefined}/> }
                     </RegisteredSetupForm>
                   </details>
                   <details className="rounded-lg border border-dash-control px-3">

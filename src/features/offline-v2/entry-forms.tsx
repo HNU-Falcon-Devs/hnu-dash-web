@@ -13,7 +13,7 @@ import { useAssignmentAvailability } from "./operations-evidence";
 import { staffLabel,type StaffCandidate,type PublicationEligibility } from "@/lib/pilot-scoped-reads";
 import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/checkpoints/validation";
 import { ENTRY_PAGE_SIZE, parseIntent } from "./entry-contract";
-import { draftObligation, parseObligationIntent, isObligationIntent, isObligationEvent, ruleForm, type EntryIntent, type EntryEvent, type Pair } from "./obligation-contract";
+import { draftObligation, formatPairs, parseObligationIntent, isObligationIntent, isObligationEvent, ruleForm, rules, type Audience, type EntryIntent, type EntryEvent, type Pair, type Rules } from "./obligation-contract";
 import { AudienceFields, AudienceSummary } from "./obligation-fields";
 
 const initial:SetupState={status:"idle",message:""};
@@ -58,7 +58,7 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
   const locked=useRef(false);
   const feedback=useRef<HTMLParagraphElement>(null);
   useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
-  const [state,action,pending]=useActionState(async (_prior:SetupState, form:FormData):Promise<SetupState>=>{
+  const [state,action,pending]=useActionState<SetupState & {createdEventId?:string},FormData>(async (_prior, form)=>{
     if(locked.current) return {status:"error",message:"Creation request already in flight."};
     locked.current=true;
     try {
@@ -95,7 +95,7 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
         return {status:"error",message:"Stored intent changed. Do not issue another request; reconcile with support."};
       if(result.status==="confirmed") {
         writeIntent(key,null);
-        return {status:"success",message:"Backend confirmed the original draft receipt and refreshed event. "+(result.replayed?"Exact replay. ":"")+"Event ID: "+result.eventId+(version===2?(typeof result.publicationGraceDays==="number"
+        return {status:"success",createdEventId:result.eventId,message:"Backend confirmed the original draft receipt and refreshed event. "+(result.replayed?"Exact replay. ":"")+"Event ID: "+result.eventId+(version===2?(typeof result.publicationGraceDays==="number"
           ?". Actual event publication enrollment verified: "+result.publicationGraceDays+" day grace period."
           :". Actual event publication enrollment could not be verified. Check this event's publication grace."):"")};
       }
@@ -136,41 +136,72 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
         </fieldset>}
       </form>)}
     {state.message&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite">{state.message}</p>}
+    {state.status==="success"&&state.createdEventId&&<Link className="dash-focus inline-flex min-h-11 items-center rounded-lg border border-dash-control px-4 text-sm font-semibold hover:bg-dash-elevated" href={`/organizations/${organizationId}/events/${state.createdEventId}/checkpoints?policy=2${version===2?"&obligation=2":""}`}>Continue to checkpoints</Link>}
   </section>;
 }
 
-function includesConfirmed(event:EntryEvent|undefined,expected:ConfirmedSetupRefresh):boolean {
-  return !!event&&(expected.kind==="checkpoint"?event.checkpoints.some(p=>p.checkpoint_id===expected.checkpointId):
-    event.state!=="DRAFT"&&sameTime(event.opened_at,expected.openedAt));
+type GraceProjection={grace_days:number;revision:string}|null|undefined;
+function sameAudience(a:Audience,b:Audience):boolean {
+  return a.regular.mode===b.regular.mode&&a.officer.mode===b.officer.mode&&
+    formatPairs(a.regular.pairs)===formatPairs(b.regular.pairs)&&
+    formatPairs(a.officer.pairs)===formatPairs(b.officer.pairs);
+}
+function sameRules(a:Rules|null,b:Rules|null):boolean {
+  if(a===null||b===null)return a===b;
+  return a.regular_required===b.regular_required&&a.regular_rate_centavos===b.regular_rate_centavos&&
+    a.officer_required===b.officer_required&&a.officer_rate_centavos===b.officer_rate_centavos;
+}
+function includesConfirmed(event:EntryEvent|undefined,expected:ConfirmedSetupRefresh,grace:GraceProjection):boolean {
+  if(!event)return false;
+  switch(expected.kind){
+    case "checkpoint":return event.checkpoints.some(p=>p.checkpoint_id===expected.checkpointId);
+    case "open":return event.state!=="DRAFT"&&sameTime(event.opened_at,expected.openedAt);
+    case "freeze":return sameTime(event.roster_frozen_at,expected.frozenAt)&&event.roster_count===expected.rosterCount;
+    case "draft":return isObligationEvent(event)&&event.title===expected.title&&sameTime(event.starts_at,expected.startsAt)&&sameTime(event.ends_at,expected.endsAt)&&sameAudience(event.audience,expected.audience);
+    case "checkpoint-update":return event.checkpoints.some(p=>p.checkpoint_id===expected.checkpointId&&p.label===expected.label&&p.direction===expected.direction&&sameTime(p.opens_at,expected.opensAt)&&sameTime(p.closes_at,expected.closesAt)&&p.sort_order===expected.sortOrder&&sameRules(rules(p),expected.rules));
+    case "checkpoint-delete":return !event.checkpoints.some(p=>p.checkpoint_id===expected.checkpointId);
+    case "publication-grace":return grace?.grace_days===expected.days&&grace.revision===expected.revision;
+  }
 }
 const SetupBoundary=createContext<{begin:()=>boolean;finish:(reload:boolean,confirmed?:SetupState)=>void;active:()=>boolean;reload:()=>void}|null>(null);
-export function RegisteredSetupBoundary({children,event,reloadHref}:{children:ReactNode;event?:EntryEvent;reloadHref?:string}) {
+export function RegisteredSetupBoundary({children,event,reloadHref,publicationGrace}:{children:ReactNode;event?:EntryEvent;reloadHref?:string;publicationGrace?:GraceProjection}) {
   const router=useRouter();
-  const lock=useRef(false),live=useRef(false),currentEvent=useRef(event);
+  const scopeKey=event?`${event.actor_id}:${event.organization_id}:${event.event_id}`:"";
+  const lock=useRef(false),live=useRef(false),currentEvent=useRef(event),currentGrace=useRef(publicationGrace),currentScope=useRef(scopeKey);
   const feedback=useRef<HTMLParagraphElement>(null);
-  const [busy,setBusy]=useState(false),[blocked,setBlocked]=useState(false);
-  const [confirmed,setConfirmed]=useState<SetupState|null>(null);
-  const refreshed=confirmed?.confirmedRefresh?includesConfirmed(event,confirmed.confirmedRefresh):false;
+  const [busy,setBusy]=useState(false),[blockedScope,setBlockedScope]=useState<string|null>(null);
+  const [confirmedEntry,setConfirmedEntry]=useState<{state:SetupState;scope:string}|null>(null);
+  const [settled,setSettled]=useState<SetupState|null>(null);
+  const blocked=blockedScope!==null&&blockedScope===scopeKey;
+  const confirmed=confirmedEntry&&confirmedEntry.scope===scopeKey?confirmedEntry.state:null;
+  const matchesConfirmed=confirmed?.confirmedRefresh?includesConfirmed(event,confirmed.confirmedRefresh,publicationGrace):false;
+  if(confirmed&&matchesConfirmed&&settled!==confirmed)setSettled(confirmed);
+  const refreshed=confirmed!==null&&(settled===confirmed||matchesConfirmed);
   const awaiting=confirmed!==null&&!refreshed;
   useLayoutEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
-  useLayoutEffect(()=>{currentEvent.current=event;lock.current=busy||blocked||awaiting;},[event,busy,blocked,awaiting]);
+  useLayoutEffect(()=>{
+    currentEvent.current=event;currentGrace.current=publicationGrace;currentScope.current=scopeKey;
+    lock.current=busy||blocked||awaiting;
+  },[event,publicationGrace,scopeKey,busy,blocked,awaiting]);
   useEffect(()=>{if(confirmed)feedback.current?.focus();},[confirmed]);
   const begin=()=>{
     if(lock.current||!live.current) return false;
     lock.current=true;
     // Action-state transitions may defer parent updates until the action
     // resolves. Lock the visible sibling controls before dispatch as well.
-    flushSync(()=>{setBusy(true);setConfirmed(null);});
+    flushSync(()=>{setBusy(true);setConfirmedEntry(null);setSettled(null);setBlockedScope(null);});
     return true;
   };
   const finish=(reload:boolean,result?:SetupState)=>{
     if(!live.current)return;
-    lock.current=reload||!!result;setBusy(false);setBlocked(reload&&!result);
+    lock.current=reload||!!result;setBusy(false);setBlockedScope(reload&&!result?currentScope.current:null);
     if(result?.confirmedRefresh){
-      setConfirmed(result);
+      const alreadyRefreshed=includesConfirmed(currentEvent.current,result.confirmedRefresh,currentGrace.current);
+      setConfirmedEntry({state:result,scope:currentScope.current});
+      if(alreadyRefreshed)setSettled(result);
       // A Server Action revalidation may already have delivered fresh props.
       // Otherwise request one read-only refresh; never unlock on dispatch alone.
-      if(!includesConfirmed(currentEvent.current,result.confirmedRefresh)){
+      else{
         try{router.refresh();}catch{/* keep confirmed feedback and reload fallback */}
       }
     }

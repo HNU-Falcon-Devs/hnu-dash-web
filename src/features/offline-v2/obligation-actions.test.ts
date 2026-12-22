@@ -125,7 +125,7 @@ describe("A2 scoped RPC actions",()=>{
     expect(rpc.mock.calls.filter(([n])=>n==="freeze_event_obligations_v2")).toEqual([["freeze_event_obligations_v2",{p_event_id:EVENT,p_expected_token:token}]]);
   });
   it("freezes exact current token and confirms authoritative receipt",async()=>{
-    expect((await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,freeze(),2,"head")).status).toBe("success");
+    expect(await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,freeze(),2,"head")).toMatchObject({status:"success",confirmedRefresh:{kind:"freeze",frozenAt:frozen.roster_frozen_at,rosterCount:1}});
     expect(rpc).toHaveBeenCalledWith("freeze_event_obligations_v2",{p_event_id:EVENT,p_expected_token:token});
     expect(rpc.mock.calls.some(([n])=>n==="freeze_event_roster_v2")).toBe(false);
   });

@@ -123,15 +123,19 @@ describe("A2 setup interaction",()=>{
     const saved=[{program_code:"BSIT",year_level:2}];
     vi.mocked(savePopulation).mockResolvedValue({status:"success",message:"Saved",confirmedPopulation:saved});
     const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
-    fireEvent.change(screen.getByRole("textbox"),{target:{value:"BSIT,2"}});
+    fireEvent.click(screen.getByRole("button",{name:"Remove BSN year 3"}));
+    fireEvent.change(screen.getByLabelText("Program code"),{target:{value:"bsit"}});
+    fireEvent.change(screen.getByLabelText("Year level"),{target:{value:"2"}});
+    fireEvent.click(screen.getByRole("button",{name:"Add group"}));
+    expect(new FormData(screen.getByRole("form") as HTMLFormElement).get("population")).toBe("BSIT,2");
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.submit(screen.getByRole("form"));
     await screen.findByText("Saved");
     expect(screen.getByRole("textbox")).toBeDisabled();
     expect(refresh).toHaveBeenCalledTimes(1);
     view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={saved} editable/>);
-    expect(screen.getByText("BSIT · Year 2")).toBeVisible();
-    expect(screen.getByRole("textbox")).toHaveValue("BSIT,2");
+    expect(within(screen.getByRole("list",{name:"Proposed academic population"})).getByText("BSIT · Year 2")).toBeVisible();
+    expect(screen.getByLabelText("Program code")).toHaveValue("");
     expect(screen.getByRole("textbox")).toBeEnabled();
     expect(screen.getByRole("checkbox")).not.toBeChecked();
     expect(screen.queryByText("Reload organization")).not.toBeInTheDocument();
@@ -150,14 +154,66 @@ describe("A2 setup interaction",()=>{
     expect(refresh).not.toHaveBeenCalled();
     expect(savePopulation).toHaveBeenCalledTimes(1);
   });
+  it("rejects duplicate and malformed group additions, and serializes an explicitly empty population",()=>{
+    render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
+    const program=screen.getByLabelText("Program code");
+    fireEvent.change(program,{target:{value:"BSN"}});
+    fireEvent.change(screen.getByLabelText("Year level"),{target:{value:"3"}});
+    expect(screen.getByRole("button",{name:"Add group"})).toBeDisabled();
+    fireEvent.change(program,{target:{value:"BAD CODE"}});
+    expect(screen.getByRole("button",{name:"Add group"})).toBeDisabled();
+    fireEvent.click(screen.getByRole("button",{name:"Remove BSN year 3"}));
+    expect(new FormData(screen.getByRole("form") as HTMLFormElement).get("population")).toBe("");
+    expect(savePopulation).not.toHaveBeenCalled();
+  });
   it("population read-only for Head, explicit replacement for Admin",()=>{
     const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable={false}/>);
     expect(screen.getByText("BSN · Year 3")).toBeInTheDocument();
     expect(screen.queryByRole("form",{name:"Replace organization population"})).not.toBeInTheDocument();
     view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
-    expect(screen.getByRole("textbox")).toHaveValue("BSN,3");
+    expect(new FormData(screen.getByRole("form") as HTMLFormElement).get("population")).toBe("BSN,3");
     expect(screen.getByLabelText(/I reviewed this replacement/)).toBeRequired();
     expect(savePopulation).not.toHaveBeenCalled();
+  });
+  it("prevents population replacement from silently discarding a pending un-added program entry while preserving explicit empty replacement",async()=>{
+    vi.mocked(savePopulation).mockResolvedValue({status:"success",message:"Cleared",confirmedPopulation:[]});
+    render(<PopulationPanel org={ORG} actor={ACTOR} population={[]} editable/>);
+    const input=screen.getByLabelText("Program code");
+    const submit=screen.getByRole("button",{name:"Replace population"});
+    fireEvent.change(input,{target:{value:"BSIT"}});
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(/Add or clear the pending program code before replacing/)).toBeVisible();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.submit(screen.getByRole("form"));
+    expect(savePopulation).not.toHaveBeenCalled();
+    fireEvent.change(input,{target:{value:""}});
+    expect(submit).toBeEnabled();
+    fireEvent.submit(screen.getByRole("form"));
+    await screen.findByText("Cleared");
+    expect(savePopulation).toHaveBeenCalledTimes(1);
+    expect(new FormData(screen.getByRole("form") as HTMLFormElement).get("population")).toBe("");
+  });
+  it("does not re-lock after legitimate external population changes or retain stale confirmation across account/org change",async()=>{
+    const saved=[{program_code:"BSIT",year_level:2}];
+    const external=[{program_code:"BSCS",year_level:4}];
+    vi.mocked(savePopulation).mockResolvedValue({status:"success",message:"Saved",confirmedPopulation:saved});
+    const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.submit(screen.getByRole("form"));
+    await screen.findByText("Saved");
+    view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={saved} editable/>);
+    expect(screen.getByRole("textbox")).toBeEnabled();
+    // Subsequent legitimate external prop update must not re-lock the panel.
+    view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={external} editable/>);
+    expect(screen.getByRole("textbox")).toBeEnabled();
+    expect(screen.queryByText(/Checking the latest population/)).not.toBeInTheDocument();
+    // Switching account or organization must not retain stale confirmation state.
+    view.rerender(<PopulationPanel org={ORG} actor={OUT} population={population} editable/>);
+    expect(screen.queryByText("Saved")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeEnabled();
+    view.rerender(<PopulationPanel org={IN} actor={ACTOR} population={population} editable/>);
+    expect(screen.queryByText("Saved")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeEnabled();
   });
 });
 
