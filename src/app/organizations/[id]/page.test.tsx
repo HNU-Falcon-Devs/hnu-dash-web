@@ -170,6 +170,35 @@ describe("delegated organization controls", () => {
     expect(screen.queryByText(USER)).not.toBeInTheDocument();
     expect(screen.queryByRole("form",{name:"Assign organization member"})).not.toBeInTheDocument();
   });
+  it("requests only organization-scoped population summary for Head and never institutional catalog", async () => {
+    vi.mocked(getVerifiedSession).mockResolvedValue({
+      status: "authenticated",
+      actor: ACTOR,
+      email: "staff@hnu.edu.ph",
+      client: {
+        from,
+        rpc,
+        auth: { getUser: async () => ({ data: { user: { id: ACTOR, email: "staff@hnu.edu.ph" } }, error: null }) },
+      },
+    } as unknown as VerifiedSession);
+    memberOrder.mockResolvedValue({ data: [own, staff], error: null });
+    rpc.mockImplementation(async (name: string, args?: Record<string, unknown>) => {
+      if (name === "is_platform_admin") return { data: false, error: null };
+      if (name === "hnu_verified_user") return { data: true, error: null };
+      if (name === "get_organization_population_v2") {
+        return { data: { obligation_version: 2, organization_id: ORG, pairs: [{ program_code: "BSIT", year_level: 1 }] }, error: null };
+      }
+      if (name === "get_student_population_summary_v1" && args?.p_organization_id === ORG) {
+        return { data: { organization_id: ORG, active_student_count: 14, total_pairs: 1, pairs: [{ program_code: "BSIT", year_level: 1, active_student_count: 14 }] }, error: null };
+      }
+      return { data: null, error: null };
+    });
+    await renderPage();
+    expect(rpc).toHaveBeenCalledWith("get_student_population_summary_v1", { p_organization_id: ORG, p_limit: 200, p_offset: 0 });
+    expect(rpc).not.toHaveBeenCalledWith("get_student_population_summary_v1", expect.objectContaining({ p_organization_id: null }));
+    expect(screen.getByText(/14 active students · 1 group/)).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Replace organization population" })).not.toBeInTheDocument();
+  });
 });
 
 it("preserves canonical UUID lookup for mixed-case organization URLs", async () => {

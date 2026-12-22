@@ -23,15 +23,18 @@ const equal=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 export function routeObligation(v:unknown):1|2|null { return v===undefined||v==="1"?1:v==="2"?2:null; }
 export function isObligationEvent(e:EntryEvent):e is ObligationEvent { return e.obligation_version===2; }
 export function isObligationIntent(i:EntryIntent):i is ObligationIntent { return "obligationVersion" in i && i.obligationVersion===2; }
+export const MAX_POPULATION_PAIRS = 384;
+export const MAX_POPULATION_PROGRAMS = 64;
+
 export function pairs(v:unknown,canonical=true):Pair[]|null {
-  if(!Array.isArray(v)||v.length>384) return null;
+  if(!Array.isArray(v)||v.length>MAX_POPULATION_PAIRS) return null;
   const out:Pair[]=[];
   for(const x of v) {
     const r=obj(x);
     if(!r||!exact(r,["program_code","year_level"])||!program(r.program_code)||!year(r.year_level)) return null;
     out.push({program_code:r.program_code,year_level:r.year_level});
   }
-  if(new Set(out.map(pairKey)).size!==out.length||new Set(out.map(x=>x.program_code)).size>64) return null;
+  if(new Set(out.map(pairKey)).size!==out.length||new Set(out.map(x=>x.program_code)).size>MAX_POPULATION_PROGRAMS) return null;
   const sorted=out.slice().sort((a,b)=>a.program_code<b.program_code?-1:a.program_code>b.program_code?1:a.year_level-b.year_level);
   return canonical&&!equal(out,sorted)?null:sorted;
 }

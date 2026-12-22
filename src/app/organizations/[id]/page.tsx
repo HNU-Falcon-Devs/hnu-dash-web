@@ -14,6 +14,7 @@ import { isRevision, authorityKey, type Authority } from "./membership-contract"
 import type { Pair } from "@/features/offline-v2/obligation-contract";
 import { scopedPopulation } from "@/features/offline-v2/entry-server";
 import { PopulationPanel } from "@/features/offline-v2/obligation-fields";
+import { readPopulationSummary, type PopulationSummary } from "@/lib/institutional-roster";
 
 export const dynamic = "force-dynamic";
 
@@ -52,7 +53,9 @@ export default async function OrganizationDetailsPage({
   let membershipError = false;
   let permissionError = false;
   let authority: Authority | null = null;
-  let population:Pair[]|null=null;
+  let population: Pair[] | null = null;
+  let orgSummary: PopulationSummary | null = null;
+  let institutionalSummary: PopulationSummary | null = null;
 
   try {
     const supabase = auth.client;
@@ -88,8 +91,15 @@ export default async function OrganizationDetailsPage({
     organizationError = true;
   }
 
-  if(authority&&!organizationError) {
-    population=await scopedPopulation({client:auth.client,actor:auth.actor,email:auth.email},id);
+  if (authority && !organizationError) {
+    const [popResult, orgSummaryResult, instSummaryResult] = await Promise.all([
+      scopedPopulation({ client: auth.client, actor: auth.actor, email: auth.email }, id),
+      readPopulationSummary(auth.client, id),
+      authority.mode === "admin" ? readPopulationSummary(auth.client, null) : Promise.resolve(null),
+    ]);
+    population = popResult;
+    orgSummary = orgSummaryResult.status === "ok" ? orgSummaryResult.data : null;
+    institutionalSummary = instSummaryResult && instSummaryResult.status === "ok" ? instSummaryResult.data : null;
   }
   const account = await readAccount(auth);
   const affiliation = account?.affiliations.find(a => a.organization_id === id);
@@ -126,7 +136,22 @@ export default async function OrganizationDetailsPage({
                 View organization events
               </Link>
             </div>}
-            {authority&&<Card id="academic-population"><CardHeader><CardTitle>Academic population</CardTitle></CardHeader><CardContent><PopulationPanel key={authorityKey(id,authority)} org={id} actor={auth.actor} population={population} editable={authority.mode==="admin"&&organization.active}/></CardContent></Card>}
+            {authority && (
+              <Card id="academic-population">
+                <CardHeader><CardTitle>Academic population</CardTitle></CardHeader>
+                <CardContent>
+                  <PopulationPanel
+                    key={authorityKey(id, authority)}
+                    org={id}
+                    actor={auth.actor}
+                    population={population}
+                    orgSummary={orgSummary}
+                    institutionalSummary={institutionalSummary}
+                    editable={authority.mode === "admin" && organization.active}
+                  />
+                </CardContent>
+              </Card>
+            )}
             <div className={authority ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(19rem,0.85fr)]" : "space-y-6"}>
               <Card>
                 <CardHeader><CardTitle>Members</CardTitle></CardHeader>

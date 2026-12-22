@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { importRoster, type ImportState } from "./actions";
+import { browseInstitutionalRoster, importRoster, type ImportState } from "./actions";
 import { getVerifiedSession, sameVerifiedSession, type VerifiedSession } from "@/lib/auth";
 
 vi.mock("@/lib/auth", () => ({ getVerifiedSession: vi.fn(), sameVerifiedSession: vi.fn() }));
@@ -101,20 +101,31 @@ describe("admin-only roster import Server Action", () => {
     }
   });
 
-  it("handles Backend permission denial, network failure and malformed counts safely", async () => {
+  it("handles Backend permission denial, ambiguous transport failure and malformed counts safely", async () => {
     rpc.mockImplementationOnce(async () => ({ data: true, error: null }));
     rpc.mockImplementationOnce(async () => ({ data: null, error: { code: "42501", message: "sensitive" } }));
     const denied = await importRoster(idle, fields());
+    expect(denied.status).toBe("error");
     expect(denied.message).toContain("Backend denied");
     expect(denied.message).not.toContain("sensitive");
 
     rpc.mockImplementationOnce(async () => ({ data: true, error: null }));
     rpc.mockImplementationOnce(async () => ({ data: null, error: { code: "XX000", message: "sensitive" } }));
-    expect((await importRoster(idle, fields())).message).toContain("Backend did not confirm");
+    const ambiguous = await importRoster(idle, fields());
+    expect(ambiguous.status).toBe("unconfirmed");
+    expect(ambiguous.message).toContain("unconfirmed");
 
     rpc.mockImplementationOnce(async () => ({ data: true, error: null }));
     rpc.mockImplementationOnce(async () => ({ data: 1, error: null }));
-    expect((await importRoster(idle, fields())).message).toContain("Unexpected Backend import count");
+    const mismatch = await importRoster(idle, fields());
+    expect(mismatch.status).toBe("unconfirmed");
+    expect(mismatch.message).toContain("unexpected Backend import count");
+
+    rpc.mockImplementationOnce(async () => ({ data: true, error: null }));
+    rpc.mockRejectedValueOnce(new Error("connection reset"));
+    const dropped = await importRoster(idle, fields());
+    expect(dropped.status).toBe("unconfirmed");
+    expect(dropped.message).toContain("unconfirmed");
   });
 
   it("rejects a stale actor and a changed session before dispatch", async () => {
@@ -130,7 +141,7 @@ describe("admin-only roster import Server Action", () => {
   it("does not publish success for a changed session after dispatch", async () => {
     vi.mocked(sameVerifiedSession).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     const result = await importRoster(idle, fields());
-    expect(result.status).toBe("error");
+    expect(result.status).toBe("unconfirmed");
     expect(result.message).toContain("unconfirmed");
     expect(rpc).toHaveBeenCalledWith("import_student_identities", { rows });
   });
@@ -138,5 +149,77 @@ describe("admin-only roster import Server Action", () => {
   it("never accesses the protected students table directly", async () => {
     await importRoster(idle, fields());
     expect(Object.keys(client)).toEqual(["rpc"]);
+  });
+});
+
+describe("admin-only roster browse Server Action", () => {
+  it("calls list_institutional_students_v1 and get_student_population_summary_v1 for verified platform admins", async () => {
+    rpc.mockImplementation(async (name: string) => {
+      if (name === "is_platform_admin") return { data: true, error: null };
+      if (name === "list_institutional_students_v1") {
+        return {
+          data: {
+            total: 1,
+            items: [{ student_id: "2024-0001", full_name: "Alice Reyes", program_code: "BSCS", year_level: 1, active: true, has_institutional_email: true }],
+          },
+          error: null,
+        };
+      }
+      if (name === "get_student_population_summary_v1") {
+        return {
+          data: {
+            organization_id: null,
+            active_student_count: 1,
+            total_pairs: 1,
+            pairs: [{ program_code: "BSCS", year_level: 1, active_student_count: 1 }],
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: null };
+    });
+
+    const res = await browseInstitutionalRoster(actor, { search: "Alice", programCode: "BSCS", yearLevel: 1, active: true, offset: 0, includeSummary: true });
+    expect(res.actor).toBe(actor);
+    expect(res.students.status).toBe("ok");
+    expect(res.summary?.status).toBe("ok");
+    expect(rpc).toHaveBeenCalledWith("list_institutional_students_v1", {
+      p_search: "Alice",
+      p_program_code: "BSCS",
+      p_year_level: 1,
+      p_active: true,
+      p_limit: 50,
+      p_offset: 0,
+    });
+    expect(rpc).toHaveBeenCalledWith("get_student_population_summary_v1", {
+      p_organization_id: null,
+      p_limit: 200,
+      p_offset: 0,
+    });
+  });
+
+  it("denies non-admin callers and stale actors without invoking roster read RPCs", async () => {
+    const stale = await browseInstitutionalRoster("different-actor", { offset: 0 });
+    expect(stale.students.status).toBe("denied");
+    expect(rpc).not.toHaveBeenCalled();
+
+    rpc.mockResolvedValueOnce({ data: false, error: null });
+    const nonAdmin = await browseInstitutionalRoster(actor, { offset: 0 });
+    expect(nonAdmin.students.status).toBe("denied");
+    expect(nonAdmin.summary?.status).toBe("denied");
+    expect(rpc).not.toHaveBeenCalledWith("list_institutional_students_v1", expect.anything());
+  });
+
+  it("treats explicit 42501 from is_platform_admin as denied while keeping transport errors unavailable", async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "42501", message: "permission denied" } });
+    const roleDenied = await browseInstitutionalRoster(actor, { offset: 0, includeSummary: true });
+    expect(roleDenied.students.status).toBe("denied");
+    expect(roleDenied.summary?.status).toBe("denied");
+    expect(rpc).not.toHaveBeenCalledWith("list_institutional_students_v1", expect.anything());
+    expect(rpc).not.toHaveBeenCalledWith("get_student_population_summary_v1", expect.anything());
+
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "XX000", message: "network timeout" } });
+    const transportErr = await browseInstitutionalRoster(actor, { offset: 0, includeSummary: true });
+    expect(transportErr.students.status).toBe("unavailable");
   });
 });

@@ -1,9 +1,16 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { importRoster } from "./actions";
 import { RosterImportForm } from "./roster-import-form";
+import { resetImportLifecycleForTests } from "./roster-import-lifecycle";
 
 vi.mock("./actions", () => ({ importRoster: vi.fn() }));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.sessionStorage.clear();
+  resetImportLifecycleForTests();
+});
 
 const header = "student_id,full_name,program_code,year_level,institutional_email";
 function csvFile(contents: string, fileName = "synthetic.csv") {

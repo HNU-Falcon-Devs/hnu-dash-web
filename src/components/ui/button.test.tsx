@@ -9,7 +9,8 @@ describe('Button component', () => {
 
     const button = screen.getByRole('button', { name: 'Click Me' });
     expect(button).toBeInTheDocument();
-    expect(button).toHaveClass('dash-focus', 'min-h-10', 'bg-dash-primary', 'text-dash-on-primary');
+    expect(button).toHaveClass('dash-focus', 'min-h-10', 'bg-dash-primary', 'text-dash-on-primary', 'no-underline');
+    expect(button.className).not.toContain('hover:underline');
 
     fireEvent.click(button);
     expect(handleClick).toHaveBeenCalledTimes(1);

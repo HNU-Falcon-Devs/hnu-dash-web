@@ -121,23 +121,29 @@ describe("A2 setup interaction",()=>{
   });
   it("waits for matching population props without resubmitting or reloading the page",async()=>{
     const saved=[{program_code:"BSIT",year_level:2}];
+    const instSummary={
+      organization_id:null,
+      active_student_count:45,
+      total_pairs:2,
+      pairs:[
+        {program_code:"BSIT",year_level:2,active_student_count:25},
+        {program_code:"BSN",year_level:3,active_student_count:20},
+      ],
+    };
     vi.mocked(savePopulation).mockResolvedValue({status:"success",message:"Saved",confirmedPopulation:saved});
-    const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
+    const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} institutionalSummary={instSummary} editable/>);
     fireEvent.click(screen.getByRole("button",{name:"Remove BSN year 3"}));
-    fireEvent.change(screen.getByLabelText("Program code"),{target:{value:"bsit"}});
-    fireEvent.change(screen.getByLabelText("Year level"),{target:{value:"2"}});
-    fireEvent.click(screen.getByRole("button",{name:"Add group"}));
-    expect(new FormData(screen.getByRole("form") as HTMLFormElement).get("population")).toBe("BSIT,2");
-    fireEvent.click(screen.getByRole("checkbox"));
-    fireEvent.submit(screen.getByRole("form"));
+    fireEvent.click(screen.getByRole("checkbox",{name:"BSIT Year 2"}));
+    expect(new FormData(screen.getByRole("form",{name:"Replace organization population"}) as HTMLFormElement).get("population")).toBe("BSIT,2");
+    fireEvent.click(screen.getByLabelText(/I reviewed this replacement/));
+    fireEvent.submit(screen.getByRole("form",{name:"Replace organization population"}));
     await screen.findByText("Saved");
-    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(screen.getByRole("searchbox",{name:"Search authoritative programs and year levels"})).toBeDisabled();
     expect(refresh).toHaveBeenCalledTimes(1);
-    view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={saved} editable/>);
-    expect(within(screen.getByRole("list",{name:"Proposed academic population"})).getByText("BSIT · Year 2")).toBeVisible();
-    expect(screen.getByLabelText("Program code")).toHaveValue("");
-    expect(screen.getByRole("textbox")).toBeEnabled();
-    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={saved} institutionalSummary={instSummary} editable/>);
+    expect(within(screen.getByRole("list",{name:"Proposed academic population"})).getByText(/BSIT · Year 2/)).toBeVisible();
+    expect(screen.getByRole("searchbox",{name:"Search authoritative programs and year levels"})).toBeEnabled();
+    expect(screen.getByLabelText(/I reviewed this replacement/)).not.toBeChecked();
     expect(screen.queryByText("Reload organization")).not.toBeInTheDocument();
     expect(screen.getByRole("link",{name:"Open events"})).toHaveAttribute("href",`/organizations/${ORG}/events`);
     expect(savePopulation).toHaveBeenCalledTimes(1);
@@ -146,74 +152,140 @@ describe("A2 setup interaction",()=>{
   it("keeps an unconfirmed replacement locked for reconciliation",async()=>{
     vi.mocked(savePopulation).mockResolvedValue({status:"error",message:"Unconfirmed",reloadRequired:true});
     render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
-    fireEvent.click(screen.getByRole("checkbox"));
-    fireEvent.submit(screen.getByRole("form"));
+    fireEvent.click(screen.getByLabelText(/I reviewed this replacement/));
+    fireEvent.submit(screen.getByRole("form",{name:"Replace organization population"}));
     await screen.findByText("Unconfirmed");
-    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(screen.getByRole("searchbox",{name:"Search authoritative programs and year levels"})).toBeDisabled();
     expect(screen.getByText("Reload organization")).toBeEnabled();
     expect(refresh).not.toHaveBeenCalled();
     expect(savePopulation).toHaveBeenCalledTimes(1);
   });
-  it("rejects duplicate and malformed group additions, and serializes an explicitly empty population",()=>{
-    render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
-    const program=screen.getByLabelText("Program code");
-    fireEvent.change(program,{target:{value:"BSN"}});
-    fireEvent.change(screen.getByLabelText("Year level"),{target:{value:"3"}});
-    expect(screen.getByRole("button",{name:"Add group"})).toBeDisabled();
-    fireEvent.change(program,{target:{value:"BAD CODE"}});
-    expect(screen.getByRole("button",{name:"Add group"})).toBeDisabled();
-    fireEvent.click(screen.getByRole("button",{name:"Remove BSN year 3"}));
-    expect(new FormData(screen.getByRole("form") as HTMLFormElement).get("population")).toBe("");
+  it("supports grouped search, scoped bulk selection, student counts, and preserves zero-active configured pairs",()=>{
+    const configured=[
+      {program_code:"BSCS",year_level:1},
+      {program_code:"LEGACY",year_level:4},
+    ];
+    const orgSummary={
+      organization_id:ORG,
+      active_student_count:30,
+      total_pairs:2,
+      pairs:[
+        {program_code:"BSCS",year_level:1,active_student_count:30},
+        {program_code:"LEGACY",year_level:4,active_student_count:0},
+      ],
+    };
+    const instSummary={
+      organization_id:null,
+      active_student_count:75,
+      total_pairs:3,
+      pairs:[
+        {program_code:"BSCS",year_level:1,active_student_count:30},
+        {program_code:"BSCS",year_level:2,active_student_count:20},
+        {program_code:"BSIT",year_level:1,active_student_count:25},
+      ],
+    };
+    render(<PopulationPanel org={ORG} actor={ACTOR} population={configured} orgSummary={orgSummary} institutionalSummary={instSummary} editable/>);
+    // Existing configured zero-active pair is preserved and selected by default
+    expect(screen.getByRole("checkbox",{name:"LEGACY Year 4"})).toBeChecked();
+    expect(screen.getByText("0 active")).toBeInTheDocument();
+    expect(screen.getByText(/Includes 1 configured group with 0 active students/)).toBeInTheDocument();
+    // Bulk select all in BSCS
+    fireEvent.click(screen.getByRole("button",{name:"Select all BSCS"}));
+    expect(screen.getByRole("checkbox",{name:"BSCS Year 2"})).toBeChecked();
+    expect(new FormData(screen.getByRole("form",{name:"Replace organization population"}) as HTMLFormElement).get("population")).toBe("BSCS,1\nBSCS,2\nLEGACY,4");
+    // Filter by BSIT and select matching
+    fireEvent.change(screen.getByRole("searchbox",{name:"Search authoritative programs and year levels"}),{target:{value:"BSIT"}});
+    fireEvent.click(screen.getByRole("button",{name:"Select matching (1)"}));
+    expect(new FormData(screen.getByRole("form",{name:"Replace organization population"}) as HTMLFormElement).get("population")).toBe("BSCS,1\nBSCS,2\nBSIT,1\nLEGACY,4");
+    // Explicit empty population works
+    fireEvent.change(screen.getByRole("searchbox",{name:"Search authoritative programs and year levels"}),{target:{value:""}});
+    fireEvent.click(screen.getByRole("button",{name:"Clear all"}));
+    expect(new FormData(screen.getByRole("form",{name:"Replace organization population"}) as HTMLFormElement).get("population")).toBe("");
     expect(savePopulation).not.toHaveBeenCalled();
   });
-  it("population read-only for Head, explicit replacement for Admin",()=>{
-    const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable={false}/>);
-    expect(screen.getByText("BSN · Year 3")).toBeInTheDocument();
+  it("enforces the 64-program limit with actionable feedback on bulk and single selection while preserving zero-active pairs",()=>{
+    const zeroPair={program_code:"ZERO00",year_level:4};
+    const manyPrograms=Array.from({length:65},(_,i)=>({
+      program_code:`PRG${String(i+1).padStart(2,"0")}`,
+      year_level:1,
+      active_student_count:5,
+    }));
+    const instSummary={
+      organization_id:null,
+      active_student_count:65*5,
+      total_pairs:65,
+      pairs:manyPrograms,
+    };
+    const initial63=manyPrograms.slice(0,63).map(({program_code,year_level})=>({program_code,year_level}));
+    const configured=[...initial63,zeroPair];
+    const orgSummary={
+      organization_id:ORG,
+      active_student_count:63*5,
+      total_pairs:64,
+      pairs:[
+        ...manyPrograms.slice(0,63),
+        {...zeroPair,active_student_count:0},
+      ],
+    };
+    render(<PopulationPanel org={ORG} actor={ACTOR} population={configured} orgSummary={orgSummary} institutionalSummary={instSummary} editable/>);
+    // Catalog status note indicates >64 programs exist and exact 64/64 boundary is reached
+    expect(screen.getByText(/Organizations support up to 64 distinct programs/)).toBeInTheDocument();
+    expect(screen.getByText(/64 \/ 64 programs/)).toBeInTheDocument();
+    // Bulk Select all (>64 programs) MUST NOT silently ignore; shows explicit feedback and keeps ZERO00
+    fireEvent.click(screen.getByRole("button",{name:/Select all \(66\)/}));
+    expect(screen.getByRole("alert")).toHaveTextContent(/Cannot select all 66 groups: that would require 66 distinct programs \(maximum is 64\)/);
+    expect(screen.getByRole("checkbox",{name:"ZERO00 Year 4"})).toBeChecked();
+    // Attempting a 65th distinct program via single checkbox shows explicit actionable alert and retains ZERO00
+    fireEvent.click(screen.getByRole("checkbox",{name:"PRG64 Year 1"}));
+    expect(screen.getByRole("alert")).toHaveTextContent(/Cannot add PRG64 Year 1: organizations support at most 64 distinct programs/);
+    expect(screen.getByRole("checkbox",{name:"PRG64 Year 1"})).not.toBeChecked();
+    expect(screen.getByRole("checkbox",{name:"ZERO00 Year 4"})).toBeChecked();
+    // Clearing one program brings total to 63/64 and allows selecting PRG64 cleanly
+    fireEvent.click(screen.getByRole("checkbox",{name:"PRG01 Year 1"}));
+    expect(screen.getByText(/63 \/ 64 programs/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox",{name:"PRG64 Year 1"}));
+    expect(screen.getByRole("checkbox",{name:"PRG64 Year 1"})).toBeChecked();
+    expect(screen.getByText(/64 \/ 64 programs/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox",{name:"ZERO00 Year 4"})).toBeChecked();
+  });
+  it("shows read-only aggregate summary for Head and explicit replacement for Admin",()=>{
+    const orgSummary={
+      organization_id:ORG,
+      active_student_count:18,
+      total_pairs:1,
+      pairs:[{program_code:"BSN",year_level:3,active_student_count:18}],
+    };
+    const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} orgSummary={orgSummary} editable={false}/>);
+    expect(screen.getByText("BSN:")).toBeInTheDocument();
+    expect(screen.getByText("Year 3 · 18 active")).toBeInTheDocument();
+    expect(screen.getByText(/18 active students · 1 group/)).toBeInTheDocument();
     expect(screen.queryByRole("form",{name:"Replace organization population"})).not.toBeInTheDocument();
-    view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
-    expect(new FormData(screen.getByRole("form") as HTMLFormElement).get("population")).toBe("BSN,3");
+    view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={population} orgSummary={orgSummary} editable/>);
+    expect(new FormData(screen.getByRole("form",{name:"Replace organization population"}) as HTMLFormElement).get("population")).toBe("BSN,3");
     expect(screen.getByLabelText(/I reviewed this replacement/)).toBeRequired();
     expect(savePopulation).not.toHaveBeenCalled();
-  });
-  it("prevents population replacement from silently discarding a pending un-added program entry while preserving explicit empty replacement",async()=>{
-    vi.mocked(savePopulation).mockResolvedValue({status:"success",message:"Cleared",confirmedPopulation:[]});
-    render(<PopulationPanel org={ORG} actor={ACTOR} population={[]} editable/>);
-    const input=screen.getByLabelText("Program code");
-    const submit=screen.getByRole("button",{name:"Replace population"});
-    fireEvent.change(input,{target:{value:"BSIT"}});
-    expect(submit).toBeDisabled();
-    expect(screen.getByText(/Add or clear the pending program code before replacing/)).toBeVisible();
-    fireEvent.click(screen.getByRole("checkbox"));
-    fireEvent.submit(screen.getByRole("form"));
-    expect(savePopulation).not.toHaveBeenCalled();
-    fireEvent.change(input,{target:{value:""}});
-    expect(submit).toBeEnabled();
-    fireEvent.submit(screen.getByRole("form"));
-    await screen.findByText("Cleared");
-    expect(savePopulation).toHaveBeenCalledTimes(1);
-    expect(new FormData(screen.getByRole("form") as HTMLFormElement).get("population")).toBe("");
   });
   it("does not re-lock after legitimate external population changes or retain stale confirmation across account/org change",async()=>{
     const saved=[{program_code:"BSIT",year_level:2}];
     const external=[{program_code:"BSCS",year_level:4}];
     vi.mocked(savePopulation).mockResolvedValue({status:"success",message:"Saved",confirmedPopulation:saved});
     const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
-    fireEvent.click(screen.getByRole("checkbox"));
-    fireEvent.submit(screen.getByRole("form"));
+    fireEvent.click(screen.getByLabelText(/I reviewed this replacement/));
+    fireEvent.submit(screen.getByRole("form",{name:"Replace organization population"}));
     await screen.findByText("Saved");
     view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={saved} editable/>);
-    expect(screen.getByRole("textbox")).toBeEnabled();
+    expect(screen.getByRole("searchbox",{name:"Search authoritative programs and year levels"})).toBeEnabled();
     // Subsequent legitimate external prop update must not re-lock the panel.
     view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={external} editable/>);
-    expect(screen.getByRole("textbox")).toBeEnabled();
+    expect(screen.getByRole("searchbox",{name:"Search authoritative programs and year levels"})).toBeEnabled();
     expect(screen.queryByText(/Checking the latest population/)).not.toBeInTheDocument();
     // Switching account or organization must not retain stale confirmation state.
     view.rerender(<PopulationPanel org={ORG} actor={OUT} population={population} editable/>);
     expect(screen.queryByText("Saved")).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox")).toBeEnabled();
+    expect(screen.getByRole("searchbox",{name:"Search authoritative programs and year levels"})).toBeEnabled();
     view.rerender(<PopulationPanel org={IN} actor={ACTOR} population={population} editable/>);
     expect(screen.queryByText("Saved")).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox")).toBeEnabled();
+    expect(screen.getByRole("searchbox",{name:"Search authoritative programs and year levels"})).toBeEnabled();
   });
 });
 

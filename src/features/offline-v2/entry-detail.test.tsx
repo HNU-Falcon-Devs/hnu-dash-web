@@ -65,3 +65,16 @@ it("omits DRAFT editing next-step guidance when the viewer lacks editing capabil
   expect(screen.queryByText("Next step")).not.toBeInTheDocument();
   expect(screen.queryByRole("link",{name:"Review and prepare the event roster"})).not.toBeInTheDocument();
 });
+
+it("exposes current and completed lifecycle steps programmatically and without relying solely on color",async()=>{
+  await display(frozen,"roster");
+  const stepper=screen.getByRole("list",{name:"Event lifecycle progress"});
+  const items=within(stepper).getAllByRole("listitem");
+  expect(items[0]).toHaveTextContent("(completed)");
+  expect(items[0]).not.toHaveAttribute("aria-current");
+  expect(items[1]).toHaveTextContent("(completed)");
+  expect(items[2]).toHaveAttribute("aria-current","step");
+  expect(items[2]).toHaveTextContent("(current step)");
+  expect(items[3]).toHaveTextContent("(upcoming)");
+  expect(items[4]).toHaveTextContent("(upcoming)");
+});
