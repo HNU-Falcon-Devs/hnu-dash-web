@@ -7,7 +7,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { PopulationSummary } from "@/lib/institutional-roster";
 import { savePopulation, type SetupState } from "./entry-actions";
-import { formatPairs, pairs, type Pair, type Audience, type Rules } from "./obligation-contract";
+import {
+  formatPairs,
+  MAX_POPULATION_PAIRS,
+  MAX_POPULATION_PROGRAMS,
+  pairs,
+  type Pair,
+  type Audience,
+  type Rules,
+} from "./obligation-contract";
 import { formatCentavos } from "./contract";
 
 const field = "dash-focus w-full rounded-lg border border-dash-control bg-dash-surface px-3 py-2 text-sm text-foreground placeholder:text-dash-muted";
@@ -100,8 +108,11 @@ function PopulationSelector({
   const catalogByKey = useMemo(() => new Map(catalog.map(c => [pairId(c), c])), [catalog]);
   const [selected, setSelected] = useState<Pair[]>(() => pairs(population, false) ?? population);
   const [search, setSearch] = useState("");
+  const [limitFeedback, setLimitFeedback] = useState("");
 
   const selectedKeys = useMemo(() => new Set(selected.map(pairId)), [selected]);
+  const selectedPrograms = useMemo(() => new Set(selected.map(p => p.program_code)), [selected]);
+  const catalogProgramsCount = useMemo(() => new Set(catalog.map(c => c.program_code)).size, [catalog]);
   const query = search.trim().toLowerCase();
 
   const filteredCatalog = useMemo(() => {
@@ -131,28 +142,77 @@ function PopulationSelector({
   );
 
   function togglePair(pair: Pair) {
-    setSelected(prev => {
-      const key = pairId(pair);
-      const exists = prev.some(x => pairId(x) === key);
-      const next = exists
-        ? prev.filter(x => pairId(x) !== key)
-        : [...prev, { program_code: pair.program_code, year_level: pair.year_level }];
-      return pairs(next, false) ?? prev;
-    });
+    const key = pairId(pair);
+    const exists = selected.some(x => pairId(x) === key);
+    if (!exists) {
+      const nextPrograms = new Set(selected.map(x => x.program_code));
+      nextPrograms.add(pair.program_code);
+      if (nextPrograms.size > MAX_POPULATION_PROGRAMS) {
+        setLimitFeedback(
+          `Cannot add ${pair.program_code} Year ${pair.year_level}: organizations support at most ${MAX_POPULATION_PROGRAMS} distinct programs (${selectedPrograms.size}/${MAX_POPULATION_PROGRAMS} selected). Clear another program first.`,
+        );
+        return;
+      }
+      if (selected.length + 1 > MAX_POPULATION_PAIRS) {
+        setLimitFeedback(
+          `Cannot add ${pair.program_code} Year ${pair.year_level}: organizations support at most ${MAX_POPULATION_PAIRS} program/year groups (${selected.length}/${MAX_POPULATION_PAIRS} selected). Clear a group first.`,
+        );
+        return;
+      }
+    }
+    const next = exists
+      ? selected.filter(x => pairId(x) !== key)
+      : [...selected, { program_code: pair.program_code, year_level: pair.year_level }];
+    const validated = pairs(next, false);
+    if (!validated) {
+      setLimitFeedback(
+        `Selection could not be updated because it exceeds the ${MAX_POPULATION_PROGRAMS}-program or ${MAX_POPULATION_PAIRS}-group limit.`,
+      );
+      return;
+    }
+    setLimitFeedback("");
+    setSelected(validated);
   }
 
   function selectMany(targets: Pair[]) {
-    setSelected(prev => {
-      const nextMap = new Map(prev.map(x => [pairId(x), x]));
-      for (const t of targets) {
-        nextMap.set(pairId(t), { program_code: t.program_code, year_level: t.year_level });
-      }
-      return pairs(Array.from(nextMap.values()), false) ?? prev;
-    });
+    const nextMap = new Map(selected.map(x => [pairId(x), x]));
+    for (const t of targets) {
+      nextMap.set(pairId(t), { program_code: t.program_code, year_level: t.year_level });
+    }
+    const candidate = Array.from(nextMap.values());
+    const nextPrograms = new Set(candidate.map(x => x.program_code));
+    if (nextPrograms.size > MAX_POPULATION_PROGRAMS) {
+      const remaining = Math.max(0, MAX_POPULATION_PROGRAMS - selectedPrograms.size);
+      setLimitFeedback(
+        `Cannot select all ${targets.length} groups: that would require ${nextPrograms.size} distinct programs (maximum is ${MAX_POPULATION_PROGRAMS}). Existing selections were kept. ${
+          remaining === 0
+            ? "Clear an existing program first"
+            : `Only ${remaining} more ${remaining === 1 ? "program" : "programs"} can be added`
+        }, or filter to a smaller subset.`,
+      );
+      return;
+    }
+    if (candidate.length > MAX_POPULATION_PAIRS) {
+      const remaining = Math.max(0, MAX_POPULATION_PAIRS - selected.length);
+      setLimitFeedback(
+        `Cannot select all ${targets.length} groups: that would require ${candidate.length} groups (maximum is ${MAX_POPULATION_PAIRS}). Existing selections were kept. Only ${remaining} more ${remaining === 1 ? "group" : "groups"} can be added.`,
+      );
+      return;
+    }
+    const validated = pairs(candidate, false);
+    if (!validated) {
+      setLimitFeedback(
+        `Bulk selection could not be applied because it exceeds the ${MAX_POPULATION_PROGRAMS}-program or ${MAX_POPULATION_PAIRS}-group limit. Existing selections were kept.`,
+      );
+      return;
+    }
+    setLimitFeedback("");
+    setSelected(validated);
   }
 
   function clearMany(targets: Pair[]) {
     const remove = new Set(targets.map(pairId));
+    setLimitFeedback("");
     setSelected(prev => prev.filter(x => !remove.has(pairId(x))));
   }
 
@@ -168,6 +228,9 @@ function PopulationSelector({
           <p className="text-xs font-semibold uppercase tracking-wide text-dash-muted">Selected groups</p>
           <p className="mt-0.5 text-lg font-bold tabular-nums text-foreground">
             {selected.length} {selected.length === 1 ? "group" : "groups"}
+          </p>
+          <p className="mt-0.5 text-xs tabular-nums text-dash-muted">
+            {selectedPrograms.size} / {MAX_POPULATION_PROGRAMS} programs · {selected.length} / {MAX_POPULATION_PAIRS} pairs max
           </p>
           {preservedZeroCount > 0 && (
             <p className="mt-0.5 text-xs text-dash-warning-fg">
@@ -229,6 +292,18 @@ function PopulationSelector({
               </Button>
             </div>
           </div>
+
+          {(catalogProgramsCount > MAX_POPULATION_PROGRAMS || catalog.length > MAX_POPULATION_PAIRS) && (
+            <p role="status" className="rounded-lg border border-dash-info-fg/25 bg-dash-info-bg px-3.5 py-2 text-xs text-dash-info-fg">
+              Catalog has {catalogProgramsCount} programs ({catalog.length} groups). Organizations support up to {MAX_POPULATION_PROGRAMS} distinct programs and {MAX_POPULATION_PAIRS} program/year pairs; filter or select programs individually within those limits.
+            </p>
+          )}
+
+          {limitFeedback && (
+            <div role="alert" className="rounded-lg border border-dash-warning-fg/30 bg-dash-warning-bg px-3.5 py-2.5 text-sm text-dash-warning-fg">
+              {limitFeedback}
+            </div>
+          )}
 
           {grouped.length === 0 ? (
             <p className="rounded-lg border border-dashed border-dash-border p-4 text-center text-sm text-dash-muted">

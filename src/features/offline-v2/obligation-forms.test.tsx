@@ -203,6 +203,51 @@ describe("A2 setup interaction",()=>{
     expect(new FormData(screen.getByRole("form",{name:"Replace organization population"}) as HTMLFormElement).get("population")).toBe("");
     expect(savePopulation).not.toHaveBeenCalled();
   });
+  it("enforces the 64-program limit with actionable feedback on bulk and single selection while preserving zero-active pairs",()=>{
+    const zeroPair={program_code:"ZERO00",year_level:4};
+    const manyPrograms=Array.from({length:65},(_,i)=>({
+      program_code:`PRG${String(i+1).padStart(2,"0")}`,
+      year_level:1,
+      active_student_count:5,
+    }));
+    const instSummary={
+      organization_id:null,
+      active_student_count:65*5,
+      total_pairs:65,
+      pairs:manyPrograms,
+    };
+    const initial63=manyPrograms.slice(0,63).map(({program_code,year_level})=>({program_code,year_level}));
+    const configured=[...initial63,zeroPair];
+    const orgSummary={
+      organization_id:ORG,
+      active_student_count:63*5,
+      total_pairs:64,
+      pairs:[
+        ...manyPrograms.slice(0,63),
+        {...zeroPair,active_student_count:0},
+      ],
+    };
+    render(<PopulationPanel org={ORG} actor={ACTOR} population={configured} orgSummary={orgSummary} institutionalSummary={instSummary} editable/>);
+    // Catalog status note indicates >64 programs exist and exact 64/64 boundary is reached
+    expect(screen.getByText(/Organizations support up to 64 distinct programs/)).toBeInTheDocument();
+    expect(screen.getByText(/64 \/ 64 programs/)).toBeInTheDocument();
+    // Bulk Select all (>64 programs) MUST NOT silently ignore; shows explicit feedback and keeps ZERO00
+    fireEvent.click(screen.getByRole("button",{name:/Select all \(66\)/}));
+    expect(screen.getByRole("alert")).toHaveTextContent(/Cannot select all 66 groups: that would require 66 distinct programs \(maximum is 64\)/);
+    expect(screen.getByRole("checkbox",{name:"ZERO00 Year 4"})).toBeChecked();
+    // Attempting a 65th distinct program via single checkbox shows explicit actionable alert and retains ZERO00
+    fireEvent.click(screen.getByRole("checkbox",{name:"PRG64 Year 1"}));
+    expect(screen.getByRole("alert")).toHaveTextContent(/Cannot add PRG64 Year 1: organizations support at most 64 distinct programs/);
+    expect(screen.getByRole("checkbox",{name:"PRG64 Year 1"})).not.toBeChecked();
+    expect(screen.getByRole("checkbox",{name:"ZERO00 Year 4"})).toBeChecked();
+    // Clearing one program brings total to 63/64 and allows selecting PRG64 cleanly
+    fireEvent.click(screen.getByRole("checkbox",{name:"PRG01 Year 1"}));
+    expect(screen.getByText(/63 \/ 64 programs/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox",{name:"PRG64 Year 1"}));
+    expect(screen.getByRole("checkbox",{name:"PRG64 Year 1"})).toBeChecked();
+    expect(screen.getByText(/64 \/ 64 programs/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox",{name:"ZERO00 Year 4"})).toBeChecked();
+  });
   it("shows read-only aggregate summary for Head and explicit replacement for Admin",()=>{
     const orgSummary={
       organization_id:ORG,

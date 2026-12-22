@@ -35,18 +35,33 @@ function LifecycleStepper({ state, hasCheckpoints, frozen }: { state: string; ha
       {steps.map((step, idx) => (
         <li
           key={step.label}
+          aria-current={step.current ? "step" : undefined}
           className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium ${
             step.current
-              ? "border-dash-focus bg-dash-brand-soft text-dash-brand-text"
+              ? "border-2 border-dash-focus bg-dash-brand-soft font-semibold text-dash-brand-text"
               : step.done
                 ? "border-dash-success-fg/25 bg-dash-success-bg/70 text-dash-success-fg"
-                : "border-dash-border bg-dash-surface text-dash-muted"
+                : "border-dashed border-dash-border bg-dash-surface text-dash-muted"
           }`}
         >
-          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-current text-[11px] font-semibold tabular-nums">
-            {idx + 1}
+          <span
+            aria-hidden="true"
+            className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold tabular-nums ${
+              step.current
+                ? "border-dash-focus bg-dash-primary text-dash-on-primary"
+                : step.done
+                  ? "border-dash-success-fg bg-dash-success-fg/15 text-dash-success-fg"
+                  : "border-current"
+            }`}
+          >
+            {step.done ? "✓" : idx + 1}
           </span>
-          <span className="truncate">{step.label}</span>
+          <span className="min-w-0 truncate">
+            {step.label}
+            <span className="sr-only">
+              {step.current ? " (current step)" : step.done ? " (completed)" : " (upcoming)"}
+            </span>
+          </span>
         </li>
       ))}
     </ol>
