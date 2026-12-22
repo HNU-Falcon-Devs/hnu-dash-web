@@ -14,7 +14,7 @@ import {
 import { MAX_CSV_BYTES, validateRosterRows } from "./roster-csv";
 
 export type ImportState = {
-  status: "idle" | "success" | "error";
+  status: "idle" | "success" | "error" | "unconfirmed";
   message: string;
   importedCount?: number;
 };
@@ -32,10 +32,11 @@ export async function browseInstitutionalRoster(
   try {
     const auth = await getVerifiedSession();
     if (auth.status !== "authenticated" || auth.actor !== expectedActor) {
-      return {
-        actor: expectedActor,
-        students: { status: "denied", message: "Your verified HNU session changed or is not authorized. Reload and sign in again." },
+      const denied = {
+        status: "denied" as const,
+        message: "Your verified HNU session changed or is not authorized. Reload and sign in again.",
       };
+      return { actor: expectedActor, students: denied, summary: denied };
     }
     const { data: isAdmin, error: roleError } = await auth.client.rpc("is_platform_admin");
     if (roleError || !await sameVerifiedSession(auth)) {
@@ -45,10 +46,11 @@ export async function browseInstitutionalRoster(
       };
     }
     if (isAdmin !== true) {
-      return {
-        actor: auth.actor,
-        students: { status: "denied", message: "Only verified platform administrators can browse the institutional student roster." },
+      const denied = {
+        status: "denied" as const,
+        message: "Only verified platform administrators can browse the institutional student roster.",
       };
+      return { actor: auth.actor, students: denied, summary: denied };
     }
 
     const limit = query.limit ?? ROSTER_PAGE_SIZE;
@@ -66,10 +68,18 @@ export async function browseInstitutionalRoster(
     ]);
 
     if (!await sameVerifiedSession(auth)) {
-      return {
-        actor: expectedActor,
-        students: { status: "denied", message: "Your account session changed while loading the roster. Reload before retrying." },
+      const denied = {
+        status: "denied" as const,
+        message: "Your account session changed while loading the roster. Reload before retrying.",
       };
+      return { actor: expectedActor, students: denied, summary: denied };
+    }
+
+    if (students.status === "denied" || summary?.status === "denied") {
+      const denied = students.status === "denied"
+        ? students
+        : (summary as Extract<RosterReadResult<PopulationSummary>, { status: "denied" }>);
+      return { actor: auth.actor, students: denied, summary: denied };
     }
 
     return { actor: auth.actor, students, summary };
@@ -84,6 +94,7 @@ export async function browseInstitutionalRoster(
 export async function importRoster(
   _previous: ImportState, formData: FormData,
 ): Promise<ImportState> {
+  let dispatched = false;
   try {
     // Recheck at submission time. The database RPC independently enforces admin access.
     const auth = await getVerifiedSession();
@@ -121,9 +132,13 @@ export async function importRoster(
     if (!await sameVerifiedSession(auth)) {
       return { status: "error", message: "Your session changed or could not be verified. Reload the import page." };
     }
+    dispatched = true;
     const { data, error } = await supabase.rpc("import_student_identities", { rows: validation.rows });
     if (!await sameVerifiedSession(auth)) {
-      return { status: "error", message: "Import outcome unconfirmed for this session. Reload and verify before retrying." };
+      return {
+        status: "unconfirmed",
+        message: "Import outcome unconfirmed for this session. Refresh and verify the institutional roster before retrying.",
+      };
     }
     if (error) {
       if (error.code === "42501") {
@@ -132,17 +147,29 @@ export async function importRoster(
       if (error.code === "22023" || error.code === "23505" || error.code === "23514") {
         return { status: "error", message: "The Backend rejected the roster batch (invalid data or identity conflict). No partial import was committed." };
       }
-      return { status: "error", message: "Import failed. The Backend did not confirm any imported records." };
+      return {
+        status: "unconfirmed",
+        message: "Import outcome unconfirmed. The Backend did not confirm whether this batch committed. Refresh and verify the institutional roster before retrying.",
+      };
     }
     if (typeof data !== "number" || !Number.isInteger(data) ||
         data !== validation.rows.length) {
-      return { status: "error", message: "Unexpected Backend import count. Verify the result with an administrator." };
+      return {
+        status: "unconfirmed",
+        message: "Import outcome unconfirmed (unexpected Backend import count). Refresh and verify the institutional roster before retrying.",
+      };
     }
 
     try { revalidatePath("/roster/import"); } catch { /* unit test environment without request store */ }
     return { status: "success", message: `Backend confirmed ${data} student records imported or updated.`,
       importedCount: data };
   } catch {
+    if (dispatched) {
+      return {
+        status: "unconfirmed",
+        message: "Import outcome unconfirmed due to a network or server interruption. Refresh and verify the institutional roster before retrying.",
+      };
+    }
     return { status: "error", message: "Import failed. Please try again." };
   }
 }

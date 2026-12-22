@@ -8,12 +8,31 @@ import { MAX_CSV_BYTES, parseRosterCsv, type StudentRow, type RosterPreview } fr
 
 const initial: ImportState = { status: "idle", message: "" };
 
-function ImportSubmission({ rows, expectedActor, onImported }: {
+function ImportSubmission({ rows, expectedActor, onImported, onVerifyRequested, onResetPreview }: {
   rows: StudentRow[];
   expectedActor: string;
   onImported?: (count: number) => void;
+  onVerifyRequested?: () => void;
+  onResetPreview?: () => void;
 }) {
-  const [state, action, pending] = useActionState(importRoster, initial);
+  const locked = useRef(false);
+  const [ackVerified, setAckVerified] = useState(false);
+  const [state, action, pending] = useActionState<ImportState, FormData>(async (prior, formData) => {
+    if (locked.current || prior.status === "success" || prior.status === "unconfirmed") {
+      return prior;
+    }
+    locked.current = true;
+    try {
+      return await importRoster(prior, formData);
+    } catch {
+      return {
+        status: "unconfirmed",
+        message: "Import outcome unconfirmed. The response was interrupted before confirmation. Refresh and verify the institutional roster before retrying.",
+      };
+    } finally {
+      locked.current = false;
+    }
+  }, initial);
   const notified = useRef<ImportState | null>(null);
   useEffect(() => {
     if (state.status === "success" && notified.current !== state) {
@@ -21,6 +40,8 @@ function ImportSubmission({ rows, expectedActor, onImported }: {
       onImported?.(state.importedCount ?? rows.length);
     }
   }, [state, onImported, rows.length]);
+  const isUnconfirmed = state.status === "unconfirmed";
+  const isSuccess = state.status === "success";
   return (
     <form action={action} aria-label="Confirm roster import" className="space-y-4">
       <input type="hidden" name="expected_actor" value={expectedActor} readOnly />
@@ -31,23 +52,54 @@ function ImportSubmission({ rows, expectedActor, onImported }: {
       </p>
       <label className="flex items-start gap-2.5 text-sm">
         <input type="checkbox" name="confirm_import" value="yes" required
+          disabled={isSuccess || isUnconfirmed}
           className="mt-1 accent-dash-primary" />
         I have reviewed the preview and authorize importing or updating these {rows.length} records.
       </label>
       {state.message && (
-        <p role={state.status === "success" ? "status" : "alert"} aria-live="polite"
-          className={state.status === "success"
+        <p role={isSuccess ? "status" : "alert"} aria-live="polite"
+          className={isSuccess
             ? "rounded-lg border border-dash-success-fg/25 bg-dash-success-bg px-3.5 py-2.5 text-sm text-dash-success-fg"
-            : "rounded-lg border border-dash-error-fg/25 bg-dash-error-bg px-3.5 py-2.5 text-sm text-dash-error-fg"}>
+            : isUnconfirmed
+              ? "rounded-lg border border-dash-warning-fg/30 bg-dash-warning-bg px-3.5 py-2.5 text-sm text-dash-warning-fg"
+              : "rounded-lg border border-dash-error-fg/25 bg-dash-error-bg px-3.5 py-2.5 text-sm text-dash-error-fg"}>
           {state.message}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" disabled={state.status === "success"} isLoading={pending}>
-          {state.status === "success" ? "Import confirmed" : `Import ${rows.length} records`}
+        <Button type="submit" disabled={isSuccess || isUnconfirmed} isLoading={pending}>
+          {isSuccess ? "Import confirmed" : isUnconfirmed ? "Import unconfirmed" : `Import ${rows.length} records`}
         </Button>
+        {isUnconfirmed && onVerifyRequested && (
+          <Button type="button" variant="outline" onClick={onVerifyRequested}>
+            Verify roster now
+          </Button>
+        )}
       </div>
-      {state.status === "success" && (
+      {isUnconfirmed && (
+        <div className="space-y-3 rounded-lg border border-dash-warning-fg/25 bg-dash-warning-bg/50 p-3.5 text-sm text-foreground">
+          <p>
+            Do not automatically resubmit this CSV. Refresh and check the institutional student directory to confirm whether these records were already committed.
+          </p>
+          {onResetPreview && (
+            <>
+              <label className="flex items-start gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={ackVerified}
+                  onChange={e => setAckVerified(e.target.checked)}
+                  className="mt-0.5 accent-dash-primary"
+                />
+                I checked the refreshed institutional roster and understand a new submission should only include records still needing import.
+              </label>
+              <Button type="button" variant="outline" size="sm" disabled={!ackVerified} onClick={onResetPreview}>
+                Start a new import review
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {isSuccess && (
         <p className="text-sm text-dash-muted">
           <Link href="/organizations" className="dash-focus font-semibold text-dash-brand-text underline underline-offset-2">Choose an organization</Link>
           {" "}to review its academic population. You can reuse this import across organizations.
@@ -57,9 +109,10 @@ function ImportSubmission({ rows, expectedActor, onImported }: {
   );
 }
 
-export function RosterImportForm({ expectedActor, onImported }: {
+export function RosterImportForm({ expectedActor, onImported, onVerifyRequested }: {
   expectedActor: string;
   onImported?: (count: number) => void;
+  onVerifyRequested?: () => void;
 }) {
   const [preview, setPreview] = useState<RosterPreview | null>(null);
   const [fileName, setFileName] = useState("");
@@ -144,7 +197,19 @@ export function RosterImportForm({ expectedActor, onImported }: {
             </div>
           )}
           {preview.errors.length === 0 && preview.rows.length > 0 && (
-            <ImportSubmission key={version} rows={preview.rows} expectedActor={expectedActor} onImported={onImported} />
+            <ImportSubmission
+              key={version}
+              rows={preview.rows}
+              expectedActor={expectedActor}
+              onImported={onImported}
+              onVerifyRequested={onVerifyRequested}
+              onResetPreview={() => {
+                sequence.current += 1;
+                setVersion(sequence.current);
+                setPreview(null);
+                setFileName("");
+              }}
+            />
           )}
         </div>
       )}

@@ -155,4 +155,112 @@ describe("InstitutionalRosterWorkspace", () => {
     expect(within(directoryTable).getByText("Cara Lim")).toBeInTheDocument();
     expect(screen.getByText(/Roster refreshed from the Backend/)).toBeInTheDocument();
   });
+
+  it("clears privileged totals, rows, and import workspace on denied refresh and ignores late responses", async () => {
+    let resolveLate!: (value: Awaited<ReturnType<typeof browseInstitutionalRoster>>) => void;
+    vi.mocked(browseInstitutionalRoster)
+      .mockImplementationOnce(() => new Promise(resolve => { resolveLate = resolve; }))
+      .mockResolvedValueOnce({
+        actor: ACTOR,
+        students: { status: "denied", message: "Administrator access revoked." },
+        summary: { status: "denied", message: "Administrator access revoked." },
+      });
+
+    render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+
+    // Trigger a slow request that will resolve after revocation
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    // Trigger another request that gets denied
+    fireEvent.change(screen.getByLabelText("Program"), { target: { value: "BSCS" } });
+
+    expect(await screen.findByText("Administrator access unavailable")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Institutional student roster" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Student roster CSV")).not.toBeInTheDocument();
+    expect(screen.queryByText("Active students")).not.toBeInTheDocument();
+    expect(screen.queryByText("Alice Reyes")).not.toBeInTheDocument();
+
+    // Late in-flight success response must NOT restore privileged data
+    resolveLate({ actor: ACTOR, students: initialStudents, summary: initialSummary });
+    await Promise.resolve();
+    expect(screen.getByText("Administrator access unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("Alice Reyes")).not.toBeInTheDocument();
+  });
+
+  it("accepts 160 supplementary Unicode characters and rejects 161 without truncating", async () => {
+    vi.mocked(browseInstitutionalRoster).mockResolvedValue({
+      actor: ACTOR,
+      students: { status: "ok", data: { total: 0, items: [] } },
+    });
+
+    render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+
+    const searchInput = screen.getByLabelText("Search student ID or name");
+    const emoji160 = "😀".repeat(160);
+    fireEvent.change(searchInput, { target: { value: emoji160 } });
+    fireEvent.submit(screen.getByRole("form", { name: "Filter institutional students" }));
+    await waitFor(() => {
+      expect(browseInstitutionalRoster).toHaveBeenCalledWith(ACTOR, expect.objectContaining({
+        search: emoji160,
+        offset: 0,
+      }));
+    });
+
+    const emoji161 = "😀".repeat(161);
+    fireEvent.change(searchInput, { target: { value: emoji161 } });
+    fireEvent.submit(screen.getByRole("form", { name: "Filter institutional students" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("160 characters or fewer");
+    expect(browseInstitutionalRoster).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks blind resubmission on ambiguous import outcome until explicit readback", async () => {
+    vi.mocked(importRoster).mockResolvedValue({
+      status: "unconfirmed",
+      message: "Import outcome unconfirmed. Refresh and verify the institutional roster before retrying.",
+    });
+    vi.mocked(browseInstitutionalRoster).mockResolvedValue({
+      actor: ACTOR,
+      students: initialStudents,
+      summary: initialSummary,
+    });
+
+    render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Student roster CSV"), {
+      target: { files: [csvFile(header + "\n2024-0003,Cara Lim,BSIT,3,cara@hnu.edu.ph")] },
+    });
+    const form = await screen.findByRole("form", { name: "Confirm roster import" });
+    fireEvent.click(within(form).getByRole("checkbox"));
+    fireEvent.submit(form);
+
+    expect(await screen.findByRole("button", { name: "Import unconfirmed" })).toBeDisabled();
+    expect(screen.getByText(/Do not automatically resubmit/)).toBeInTheDocument();
+    expect(browseInstitutionalRoster).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Verify roster now" }));
+    await waitFor(() => {
+      expect(browseInstitutionalRoster).toHaveBeenCalledWith(ACTOR, expect.objectContaining({
+        offset: 0,
+        includeSummary: true,
+      }));
+    });
+    expect(importRoster).toHaveBeenCalledTimes(1);
+  });
 });

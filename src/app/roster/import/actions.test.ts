@@ -101,20 +101,31 @@ describe("admin-only roster import Server Action", () => {
     }
   });
 
-  it("handles Backend permission denial, network failure and malformed counts safely", async () => {
+  it("handles Backend permission denial, ambiguous transport failure and malformed counts safely", async () => {
     rpc.mockImplementationOnce(async () => ({ data: true, error: null }));
     rpc.mockImplementationOnce(async () => ({ data: null, error: { code: "42501", message: "sensitive" } }));
     const denied = await importRoster(idle, fields());
+    expect(denied.status).toBe("error");
     expect(denied.message).toContain("Backend denied");
     expect(denied.message).not.toContain("sensitive");
 
     rpc.mockImplementationOnce(async () => ({ data: true, error: null }));
     rpc.mockImplementationOnce(async () => ({ data: null, error: { code: "XX000", message: "sensitive" } }));
-    expect((await importRoster(idle, fields())).message).toContain("Backend did not confirm");
+    const ambiguous = await importRoster(idle, fields());
+    expect(ambiguous.status).toBe("unconfirmed");
+    expect(ambiguous.message).toContain("unconfirmed");
 
     rpc.mockImplementationOnce(async () => ({ data: true, error: null }));
     rpc.mockImplementationOnce(async () => ({ data: 1, error: null }));
-    expect((await importRoster(idle, fields())).message).toContain("Unexpected Backend import count");
+    const mismatch = await importRoster(idle, fields());
+    expect(mismatch.status).toBe("unconfirmed");
+    expect(mismatch.message).toContain("unexpected Backend import count");
+
+    rpc.mockImplementationOnce(async () => ({ data: true, error: null }));
+    rpc.mockRejectedValueOnce(new Error("connection reset"));
+    const dropped = await importRoster(idle, fields());
+    expect(dropped.status).toBe("unconfirmed");
+    expect(dropped.message).toContain("unconfirmed");
   });
 
   it("rejects a stale actor and a changed session before dispatch", async () => {
@@ -130,7 +141,7 @@ describe("admin-only roster import Server Action", () => {
   it("does not publish success for a changed session after dispatch", async () => {
     vi.mocked(sameVerifiedSession).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     const result = await importRoster(idle, fields());
-    expect(result.status).toBe("error");
+    expect(result.status).toBe("unconfirmed");
     expect(result.message).toContain("unconfirmed");
     expect(rpc).toHaveBeenCalledWith("import_student_identities", { rows });
   });
@@ -195,6 +206,7 @@ describe("admin-only roster browse Server Action", () => {
     rpc.mockResolvedValueOnce({ data: false, error: null });
     const nonAdmin = await browseInstitutionalRoster(actor, { offset: 0 });
     expect(nonAdmin.students.status).toBe("denied");
+    expect(nonAdmin.summary?.status).toBe("denied");
     expect(rpc).not.toHaveBeenCalledWith("list_institutional_students_v1", expect.anything());
   });
 });

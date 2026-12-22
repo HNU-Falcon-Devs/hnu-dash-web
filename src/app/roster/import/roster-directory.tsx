@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Icon } from "@/components/layout/icon";
 import {
+  normalizeRosterSearch,
   ROSTER_PAGE_SIZE,
   type InstitutionalStudentPage,
   type PopulationSummary,
@@ -48,31 +49,58 @@ export function InstitutionalRosterWorkspace({
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [refreshNotice, setRefreshNotice] = useState("");
+  const [searchError, setSearchError] = useState("");
+  const [accessDeniedMessage, setAccessDeniedMessage] = useState<string | null>(() =>
+    initialStudents.status === "denied"
+      ? initialStudents.message
+      : initialSummary.status === "denied"
+        ? initialSummary.message
+        : null,
+  );
   const requestSeq = useRef(0);
   const live = useRef(true);
+  const deniedRef = useRef(accessDeniedMessage !== null);
 
   useEffect(() => {
     live.current = true;
     return () => { live.current = false; };
   }, []);
 
+  const clearPrivilegedState = useCallback((message: string) => {
+    deniedRef.current = true;
+    requestSeq.current += 1;
+    const denied = { status: "denied" as const, message };
+    setAccessDeniedMessage(message);
+    setStudents(denied);
+    setSummary(denied);
+    setDraftSearch("");
+    setFilters(defaultFilters);
+    setOffset(0);
+    setRefreshNotice("");
+    setSearchError("");
+    setLoading(false);
+  }, []);
+
   const programs = useMemo(() => {
+    if (accessDeniedMessage !== null) return [];
     const set = new Set<string>();
     if (summary.status === "ok") {
       for (const pair of summary.data.pairs) set.add(pair.program_code);
     }
     if (filters.programCode) set.add(filters.programCode);
     return Array.from(set).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  }, [summary, filters.programCode]);
+  }, [accessDeniedMessage, summary, filters.programCode]);
 
   const fetchRoster = useCallback(async (
     nextFilters: FilterState,
     nextOffset: number,
     options?: { includeSummary?: boolean; notice?: string },
   ) => {
+    if (deniedRef.current) return;
     const seq = ++requestSeq.current;
     setLoading(true);
     setRefreshNotice("");
+    setSearchError("");
     try {
       const response = await browseInstitutionalRoster(expectedActor, {
         search: nextFilters.search || null,
@@ -83,7 +111,14 @@ export function InstitutionalRosterWorkspace({
         offset: nextOffset,
         includeSummary: options?.includeSummary,
       });
-      if (!live.current || seq !== requestSeq.current || response.actor !== expectedActor) return;
+      if (!live.current || deniedRef.current || seq !== requestSeq.current || response.actor !== expectedActor) return;
+      if (response.students.status === "denied" || response.summary?.status === "denied") {
+        const message = response.students.status === "denied"
+          ? response.students.message
+          : (response.summary as Extract<RosterReadResult<PopulationSummary>, { status: "denied" }>).message;
+        clearPrivilegedState(message);
+        return;
+      }
       setStudents(response.students);
       if (response.summary) setSummary(response.summary);
       setOffset(nextOffset);
@@ -91,15 +126,15 @@ export function InstitutionalRosterWorkspace({
         setRefreshNotice(options.notice);
       }
     } catch {
-      if (!live.current || seq !== requestSeq.current) return;
+      if (!live.current || deniedRef.current || seq !== requestSeq.current) return;
       setStudents({
         status: "unavailable",
         message: "Institutional student directory is currently unavailable. Please retry.",
       });
     } finally {
-      if (live.current && seq === requestSeq.current) setLoading(false);
+      if (live.current && !deniedRef.current && seq === requestSeq.current) setLoading(false);
     }
-  }, [expectedActor]);
+  }, [expectedActor, clearPrivilegedState]);
 
   const handleFilterChange = useCallback((patch: Partial<FilterState>) => {
     const next = { ...filters, ...patch };
@@ -109,25 +144,66 @@ export function InstitutionalRosterWorkspace({
 
   const handleSearchSubmit = useCallback((event: React.FormEvent) => {
     event.preventDefault();
-    const next = { ...filters, search: draftSearch };
+    const normalized = normalizeRosterSearch(draftSearch);
+    if (!normalized.ok) {
+      setSearchError("Search must be 160 characters or fewer (and at most 1,024 UTF-8 bytes).");
+      return;
+    }
+    setSearchError("");
+    const next = { ...filters, search: normalized.value ?? "" };
     setFilters(next);
     void fetchRoster(next, 0);
   }, [draftSearch, filters, fetchRoster]);
 
   const handleResetFilters = useCallback(() => {
     setDraftSearch("");
+    setSearchError("");
     setFilters(defaultFilters);
     void fetchRoster(defaultFilters, 0);
   }, [fetchRoster]);
 
   const handleImported = useCallback((count: number) => {
+    if (deniedRef.current) return;
     setDraftSearch("");
+    setSearchError("");
     setFilters(defaultFilters);
     void fetchRoster(defaultFilters, 0, {
       includeSummary: true,
       notice: `Roster refreshed from the Backend after importing ${count} ${count === 1 ? "record" : "records"}.`,
     });
   }, [fetchRoster]);
+
+  const handleVerifyRequested = useCallback(() => {
+    if (deniedRef.current) return;
+    void fetchRoster(filters, 0, {
+      includeSummary: true,
+      notice: "Authoritative roster readback completed. Review the directory before starting another import.",
+    });
+  }, [filters, fetchRoster]);
+
+  if (accessDeniedMessage !== null) {
+    return (
+      <Card>
+        <CardContent className="space-y-4 pt-6">
+          <div role="alert" className="rounded-xl border border-dash-error-fg/25 bg-dash-error-bg p-4 text-sm text-dash-error-fg">
+            <p className="font-semibold">Administrator access unavailable</p>
+            <p className="mt-1">{accessDeniedMessage}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="button" variant="outline" size="sm" onClick={() => window.location.reload()}>
+              Reload page
+            </Button>
+            <Link
+              href="/organizations"
+              className="dash-focus inline-flex min-h-10 items-center justify-center rounded-lg border border-dash-control bg-dash-surface px-4 py-2 text-sm font-medium text-foreground no-underline hover:bg-dash-elevated"
+            >
+              Back to organizations
+            </Link>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
 
   const hasActiveFilters = Boolean(
     filters.search.trim() || filters.programCode || filters.yearLevel || filters.active !== "all",
@@ -203,9 +279,13 @@ export function InstitutionalRosterWorkspace({
               <input
                 id="roster-search"
                 type="search"
-                maxLength={160}
                 value={draftSearch}
-                onChange={e => setDraftSearch(e.target.value)}
+                onChange={e => {
+                  setDraftSearch(e.target.value);
+                  if (searchError) setSearchError("");
+                }}
+                aria-invalid={searchError ? "true" : undefined}
+                aria-describedby={searchError ? "roster-search-error" : undefined}
                 placeholder="e.g. 2024-0001 or Reyes"
                 className={fieldClass}
               />
@@ -268,6 +348,12 @@ export function InstitutionalRosterWorkspace({
               )}
             </div>
           </form>
+
+          {searchError && (
+            <p id="roster-search-error" role="alert" className="rounded-lg border border-dash-error-fg/25 bg-dash-error-bg px-3.5 py-2 text-sm text-dash-error-fg">
+              {searchError}
+            </p>
+          )}
 
           {refreshNotice && (
             <p role="status" aria-live="polite" className="rounded-lg border border-dash-success-fg/25 bg-dash-success-bg px-3.5 py-2 text-sm text-dash-success-fg">
@@ -395,7 +481,12 @@ export function InstitutionalRosterWorkspace({
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <RosterImportForm key={expectedActor} expectedActor={expectedActor} onImported={handleImported} />
+            <RosterImportForm
+              key={expectedActor}
+              expectedActor={expectedActor}
+              onImported={handleImported}
+              onVerifyRequested={handleVerifyRequested}
+            />
           </CardContent>
         </Card>
 

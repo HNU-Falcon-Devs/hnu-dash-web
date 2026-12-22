@@ -74,7 +74,8 @@ export function normalizeRosterSearch(raw: string | null | undefined): { ok: tru
   if (new TextEncoder().encode(raw).length > 1024) return { ok: false };
   const trimmed = raw.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
   if (trimmed.length === 0) return { ok: true, value: null };
-  if (trimmed.length > 160) return { ok: false };
+  // PostgreSQL length(text) counts Unicode code points, not UTF-16 code units.
+  if (Array.from(trimmed).length > 160) return { ok: false };
   return { ok: true, value: trimmed };
 }
 
@@ -237,6 +238,12 @@ export async function readInstitutionalStudents(
   }
 }
 
+function compareSummaryPairs(a: PopulationSummaryPair, b: PopulationSummaryPair): number {
+  if (a.program_code < b.program_code) return -1;
+  if (a.program_code > b.program_code) return 1;
+  return a.year_level - b.year_level;
+}
+
 export async function readPopulationSummary(
   client: Pick<SupabaseClient, "rpc">,
   organizationId: string | null,
@@ -248,8 +255,11 @@ export async function readPopulationSummary(
 
   try {
     const allPairs: PopulationSummaryPair[] = [];
+    const seenKeys = new Set<string>();
+    let lastPair: PopulationSummaryPair | null = null;
     let totalPairs = 0;
     let totalActiveStudents = 0;
+    let sumActiveStudents = 0;
 
     for (let pageIndex = 0; pageIndex < MAX_SUMMARY_PAGES; pageIndex++) {
       const offset = pageIndex * POPULATION_SUMMARY_PAGE_SIZE;
@@ -274,12 +284,29 @@ export async function readPopulationSummary(
       } else if (parsed.total_pairs !== totalPairs || parsed.active_student_count !== totalActiveStudents) {
         return { status: "unavailable", message: "Population summary changed while loading. Please retry." };
       }
-      allPairs.push(...parsed.pairs);
-      if (allPairs.length >= totalPairs || parsed.pairs.length === 0) break;
+      for (const pair of parsed.pairs) {
+        const key = `${pair.program_code}:${pair.year_level}`;
+        if ((lastPair !== null && compareSummaryPairs(lastPair, pair) >= 0) || seenKeys.has(key)) {
+          return { status: "unavailable", message: "Population summary changed or was inconsistent while loading. Please retry." };
+        }
+        seenKeys.add(key);
+        lastPair = pair;
+        sumActiveStudents += pair.active_student_count;
+        allPairs.push(pair);
+      }
+      if (allPairs.length >= totalPairs) break;
+      if (parsed.pairs.length === 0) {
+        return { status: "unavailable", message: "Population summary returned incomplete pages. Please retry." };
+      }
     }
 
-    if (allPairs.length !== totalPairs) {
-      return { status: "unavailable", message: "Population summary exceeded the client page limit." };
+    if (allPairs.length !== totalPairs || sumActiveStudents !== totalActiveStudents) {
+      return {
+        status: "unavailable",
+        message: allPairs.length !== totalPairs
+          ? "Population summary exceeded the client page limit or returned incomplete pages."
+          : "Population summary counts were inconsistent across pages. Please retry.",
+      };
     }
 
     return {
