@@ -150,7 +150,7 @@ describe("A2 scoped RPC actions",()=>{
     expect((await savePopulation(ORG,ACTOR,population,{status:"idle",message:""},f)).status).toBe("error");
     admin=true;
     expect((await savePopulation(ORG,ACTOR,[],{status:"idle",message:""},f)).status).toBe("error");
-    expect((await savePopulation(ORG,ACTOR,population,{status:"idle",message:""},f)).status).toBe("success");
+    expect(await savePopulation(ORG,ACTOR,population,{status:"idle",message:""},f)).toMatchObject({status:"success",confirmedPopulation:[]});
     expect(rpc.mock.calls.filter(([n])=>n==="set_organization_population_v2")).toEqual([["set_organization_population_v2",{p_organization_id:ORG,p_pairs:[]}]]);
   });
   it("blocks legacy coverage, finalization and results even for an authorized A2 manager",async()=>{

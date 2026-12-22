@@ -6,7 +6,8 @@ import { PopulationPanel,ObligationRuleFields,RuleSummary } from "./obligation-f
 import { createRegisteredEvent,loadObligationPreview,mutateRegisteredEvent,savePopulation } from "./entry-actions";
 import { context,ORG,EVENT,ACTOR,IN,OUT } from "./test-fixtures";
 import { reviewedObligationSetup, type Audience,type ObligationEvent,type ObligationIntent,type Preview } from "./obligation-contract";
-vi.mock("next/navigation",()=>({useRouter:()=>({refresh:vi.fn()})}));
+const refresh=vi.hoisted(()=>vi.fn());
+vi.mock("next/navigation",()=>({useRouter:()=>({refresh})}));
 vi.mock("./entry-actions",()=>({createRegisteredEvent:vi.fn(),loadObligationPreview:vi.fn(),mutateRegisteredEvent:vi.fn(),savePopulation:vi.fn()}));
 const population=[{program_code:"BSN",year_level:3}];
 const audience:Audience={regular:{mode:"selected",pairs:population},officer:{mode:"all_eligible",pairs:[]}};
@@ -117,6 +118,37 @@ describe("A2 setup interaction",()=>{
     const next=await screen.findByRole("form",{name:"Freeze obligations permanently"});
     expect(within(next).getByLabelText(/I reviewed this preview/)).not.toBeChecked();
     expect(loadObligationPreview).toHaveBeenLastCalledWith(ORG,EVENT,ACTOR,"head",0,0,null,reviewedObligationSetup(changed));
+  });
+  it("waits for matching population props without resubmitting or reloading the page",async()=>{
+    const saved=[{program_code:"BSIT",year_level:2}];
+    vi.mocked(savePopulation).mockResolvedValue({status:"success",message:"Saved",confirmedPopulation:saved});
+    const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
+    fireEvent.change(screen.getByRole("textbox"),{target:{value:"BSIT,2"}});
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.submit(screen.getByRole("form"));
+    await screen.findByText("Saved");
+    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={saved} editable/>);
+    expect(screen.getByText("BSIT · Year 2")).toBeVisible();
+    expect(screen.getByRole("textbox")).toHaveValue("BSIT,2");
+    expect(screen.getByRole("textbox")).toBeEnabled();
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(screen.queryByText("Reload organization")).not.toBeInTheDocument();
+    expect(screen.getByRole("link",{name:"Open events"})).toHaveAttribute("href",`/organizations/${ORG}/events`);
+    expect(savePopulation).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+  it("keeps an unconfirmed replacement locked for reconciliation",async()=>{
+    vi.mocked(savePopulation).mockResolvedValue({status:"error",message:"Unconfirmed",reloadRequired:true});
+    render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.submit(screen.getByRole("form"));
+    await screen.findByText("Unconfirmed");
+    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(screen.getByText("Reload organization")).toBeEnabled();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(savePopulation).toHaveBeenCalledTimes(1);
   });
   it("population read-only for Head, explicit replacement for Admin",()=>{
     const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable={false}/>);

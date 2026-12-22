@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useRef, useState } from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { importRoster, type ImportState } from "./actions";
 import { MAX_CSV_BYTES, parseRosterCsv, type StudentRow, type RosterPreview } from "./roster-csv";
@@ -31,6 +32,12 @@ function ImportSubmission({ rows, expectedActor }: { rows: StudentRow[]; expecte
       <Button type="submit" disabled={state.status === "success"} isLoading={pending}>
         {state.status === "success" ? "Import confirmed" : `Import ${rows.length} records`}
       </Button>
+      {state.status === "success" && (
+        <p className="text-sm">
+          <Link href="/organizations" className="dash-focus font-semibold underline">Choose an organization</Link>
+          {" "}to review its academic population. You can reuse this import across organizations.
+        </p>
+      )}
     </form>
   );
 }

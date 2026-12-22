@@ -66,9 +66,12 @@ export default async function OrganizationsPage() {
         </div>
 
         {isAdmin && (
-          <Link href="/roster/import" className="inline-block text-sm font-semibold text-emerald-700 underline dark:text-emerald-400">
-            Import student roster (admin only)
-          </Link>
+          <div className="space-y-1">
+            <p className="text-sm">One student roster serves all organizations. Open an organization to choose its programs and year levels under Academic population.</p>
+            <Link href="/roster/import" className="inline-block text-sm font-semibold text-emerald-700 underline dark:text-emerald-400">
+              Import student roster (admin only)
+            </Link>
+          </div>
         )}
         <div className={isAdmin ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(19rem,0.85fr)]" : "space-y-6"}>
           <Card>

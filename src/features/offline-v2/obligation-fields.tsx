@@ -1,6 +1,8 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { savePopulation, type SetupState } from "./entry-actions";
 import { formatPairs, type Pair, type Audience, type Rules } from "./obligation-contract";
@@ -10,11 +12,25 @@ const field="dash-focus w-full rounded-lg border border-dash-control bg-dash-sur
 const initial:SetupState={status:"idle",message:""};
 export function PopulationPanel({org,actor,population,editable}:{org:string;actor:string;population:Pair[]|null;editable:boolean}) {
   const [state,action,pending]=useActionState(savePopulation.bind(null,org,actor,population??[]),initial);
+  const router=useRouter();
+  const requested=useRef<SetupState | null>(null);
+  const confirmed=state.status==="success" ? state.confirmedPopulation : undefined;
+  const current=population!==null && confirmed!==undefined && formatPairs(population)===formatPairs(confirmed);
+  const awaiting=state.status==="success" && !current;
+  useEffect(()=>{
+    // Revalidation may already have delivered the new props. Never replay a write.
+    if(!awaiting || requested.current===state || !editable || population===null) return;
+    requested.current=state;
+    router.refresh();
+  },[awaiting,editable,population,router,state]);
   return <section className="space-y-3">
+    <p className="text-sm">These groups draw from the shared student roster. They do not grant officer roles.
+      {" "}<Link href={`/organizations/${org}/events`} className="dash-focus underline">Open events</Link>
+      {" "}to select an A2 audience, then choose Manage roster to preview it before freezing.</p>
     {population===null?<p role="status">Academic population unavailable. Reload before configuring A2 events.</p>:<>
       <p className="text-sm">{population.length?population.map(x=>x.program_code+" · Year "+x.year_level).join("; "):"No population configured. New A2 setup requires a nonempty population."}</p>
       {editable&&<form aria-label="Replace organization population" action={action} className="space-y-3">
-        <fieldset disabled={pending||state.reloadRequired} className="space-y-3">
+        <fieldset key={formatPairs(population)} disabled={pending||awaiting||state.reloadRequired} className="space-y-3">
           <label className="block text-sm">Program and year pairs (one PROGRAM,YEAR per line)
             <textarea name="population" rows={6} maxLength={16000} defaultValue={formatPairs(population)} className={field} />
           </label>
@@ -23,7 +39,8 @@ export function PopulationPanel({org,actor,population,editable}:{org:string;acto
           <Button type="submit" isLoading={pending}>Replace population</Button>
         </fieldset>
         {state.message&&<p role={state.status==="success"?"status":"alert"}>{state.message}</p>}
-        {state.reloadRequired&&<Button type="button" variant="outline" onClick={()=>window.location.reload()}>Reload organization</Button>}
+        {awaiting&&<p role="status">Checking the latest population. Review current groups before editing again.</p>}
+        {(state.reloadRequired||awaiting)&&<Button type="button" variant="outline" onClick={()=>window.location.reload()}>Reload organization</Button>}
       </form>}
     </>}
   </section>;
