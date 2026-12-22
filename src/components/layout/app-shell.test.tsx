@@ -1,11 +1,15 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { Providers } from '@/components/providers';
 import { AppShell } from './app-shell';
 import { Navigation } from './navigation';
 import { WorkspaceView } from './workspace-view';
 
-describe('workspace drawer', () => {
+describe('workspace navigation shell', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
   it('shows administrative entry points only for the verified administrator projection', () => {
     const identity = {actor:'00000000-0000-4000-8000-000000000001',student:null,platformAdmin:true,affiliations:[]};
     const scene=(admin:boolean)=><><WorkspaceView identity={{...identity,platformAdmin:admin}} schedule={{events:[],unavailable:[]}}/>
@@ -18,11 +22,9 @@ describe('workspace drawer', () => {
     view.rerender(scene(false));
     expect(screen.queryByRole('link',{name:/Institutional roster/})).toBeNull();
   });
-  it('offers only supported common routes with the current page marked', () => {
+
+  it('renders a persistent collapsible desktop sidebar with supported common routes', () => {
     render(<Providers><AppShell activePath="/events" /></Providers>);
-    expect(screen.queryByRole('navigation')).toBeNull();
-    expect(document.body).toHaveFocus();
-    fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
     const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
     expect(within(nav).getAllByRole('link').map(link => [link.textContent, link.getAttribute('href')])).toEqual([
       ['Home', '/'], ['Events', '/events'], ['My attendance', '/attendance'], ['Organizations', '/organizations'], ['Settings', '/settings'],
@@ -30,6 +32,13 @@ describe('workspace drawer', () => {
     expect(within(nav).getByRole('link', { name: 'Events' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: 'Skip to main content' })).toHaveAttribute('href', '#main-content');
     expect(screen.getByRole('main')).toHaveAttribute('id', 'main-content');
+
+    const toggle = screen.getByRole('button', { name: 'Collapse sidebar' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggle);
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute('aria-expanded', 'false');
+    expect(nav).toHaveAttribute('data-collapsed', 'true');
+    expect(window.localStorage.getItem('dash:sidebar-collapsed')).toBe('1');
   });
 
   it('retains the evaluation notice for non-Home content', () => {
@@ -37,7 +46,7 @@ describe('workspace drawer', () => {
     expect(screen.getByText(/Closed alpha/)).toBeInTheDocument();
   });
 
-  it('focuses the drawer, closes with Escape, and restores focus to the opener', () => {
+  it('focuses the mobile drawer, closes with Escape, and restores focus to the opener', () => {
     render(<Providers><AppShell /></Providers>);
     const opener = screen.getByRole('button', { name: 'Open navigation menu' });
     opener.focus();
@@ -46,6 +55,7 @@ describe('workspace drawer', () => {
     const drawer = screen.getByRole('dialog', { name: 'HNU DASH navigation' });
     expect(opener).toHaveAttribute('aria-expanded', 'true');
     expect(within(drawer).getByRole('button', { name: 'Close navigation menu' })).toHaveFocus();
+    expect(within(drawer).getByRole('navigation', { name: 'Primary navigation' })).toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'HNU DASH navigation' })).not.toBeInTheDocument();
@@ -53,7 +63,7 @@ describe('workspace drawer', () => {
     expect(opener).toHaveFocus();
   });
 
-  it('contains focus while open and restores it after closing with the drawer button', () => {
+  it('contains focus while mobile drawer is open and restores it after closing with the drawer button', () => {
     render(<Providers><AppShell /></Providers>);
     const opener = screen.getByRole('button', { name: 'Open navigation menu' });
     opener.focus();

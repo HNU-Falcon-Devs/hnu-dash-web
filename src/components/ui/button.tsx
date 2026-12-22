@@ -24,14 +24,14 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     ref
   ) => {
     const baseStyles =
-      'dash-focus inline-flex min-h-10 items-center justify-center rounded-lg font-medium disabled:pointer-events-none disabled:opacity-60 cursor-pointer select-none motion-safe:transition-colors';
+      'dash-focus inline-flex min-h-10 items-center justify-center rounded-lg font-medium no-underline disabled:pointer-events-none disabled:opacity-60 cursor-pointer select-none motion-safe:transition-[background-color,border-color,color,filter,transform]';
 
     const variants = {
-      primary: 'border border-dash-control bg-dash-primary text-dash-on-primary hover:underline underline-offset-4',
-      secondary: 'border border-dash-control bg-dash-secondary text-dash-on-secondary hover:underline underline-offset-4',
-      outline: 'border border-dash-control bg-dash-surface text-foreground hover:bg-dash-elevated',
+      primary: 'border border-transparent bg-dash-primary text-dash-on-primary shadow-xs hover:brightness-95 dark:hover:brightness-110 active:scale-[0.99]',
+      secondary: 'border border-transparent bg-dash-secondary text-dash-on-secondary shadow-xs hover:brightness-95 dark:hover:brightness-110 active:scale-[0.99]',
+      outline: 'border border-dash-control bg-dash-surface text-foreground hover:bg-dash-elevated active:scale-[0.99]',
       ghost: 'text-foreground hover:bg-dash-elevated',
-      danger: 'border border-dash-control bg-dash-error-bg text-dash-error-fg hover:underline underline-offset-4',
+      danger: 'border border-dash-error-fg/30 bg-dash-error-bg text-dash-error-fg hover:brightness-95 dark:hover:brightness-110 active:scale-[0.99]',
     };
 
     const sizes = {
