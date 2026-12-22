@@ -1,0 +1,158 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { InstitutionalRosterWorkspace } from "./roster-directory";
+import { browseInstitutionalRoster, importRoster } from "./actions";
+
+vi.mock("./actions", () => ({
+  browseInstitutionalRoster: vi.fn(),
+  importRoster: vi.fn(),
+}));
+
+const ACTOR = "00000000-0000-4000-8000-000000000001";
+const header = "student_id,full_name,program_code,year_level,institutional_email";
+
+function csvFile(contents: string, fileName = "synthetic.csv") {
+  const file = new File([contents], fileName, { type: "text/csv" });
+  Object.defineProperty(file, "text", { value: vi.fn().mockResolvedValue(contents) });
+  return file;
+}
+
+const initialStudents = {
+  status: "ok" as const,
+  data: {
+    total: 2,
+    items: [
+      { student_id: "2024-0001", full_name: "Alice Reyes", program_code: "BSCS", year_level: 1, active: true, has_institutional_email: true },
+      { student_id: "2024-0002", full_name: "Ben Cruz", program_code: "BSIT", year_level: 2, active: false, has_institutional_email: false },
+    ],
+  },
+};
+
+const initialSummary = {
+  status: "ok" as const,
+  data: {
+    organization_id: null,
+    active_student_count: 1,
+    total_pairs: 1,
+    pairs: [{ program_code: "BSCS", year_level: 1, active_student_count: 1 }],
+  },
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("InstitutionalRosterWorkspace", () => {
+  it("renders student rows without exposing raw institutional emails", () => {
+    render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+    const table = screen.getByRole("table", { name: "Institutional student roster" });
+    expect(within(table).getByText("2024-0001")).toBeInTheDocument();
+    expect(within(table).getByText("Alice Reyes")).toBeInTheDocument();
+    expect(within(table).getByText("Email on file")).toBeInTheDocument();
+    expect(within(table).getByText("No email")).toBeInTheDocument();
+    expect(table.textContent).not.toContain("@hnu.edu.ph");
+  });
+
+  it("filters by search, program, year, and status and handles empty filter results", async () => {
+    vi.mocked(browseInstitutionalRoster).mockResolvedValue({
+      actor: ACTOR,
+      students: { status: "ok", data: { total: 0, items: [] } },
+    });
+
+    render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Search student ID or name"), { target: { value: "Nobody" } });
+    fireEvent.submit(screen.getByRole("form", { name: "Filter institutional students" }));
+
+    await waitFor(() => {
+      expect(browseInstitutionalRoster).toHaveBeenCalledWith(ACTOR, expect.objectContaining({
+        search: "Nobody",
+        offset: 0,
+      }));
+    });
+    expect(screen.getByText("No students match your filters")).toBeInTheDocument();
+  });
+
+  it("never interprets a Backend error as an empty roster and offers Retry", () => {
+    render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={{ status: "unavailable", message: "Institutional student directory is currently unavailable. Please retry." }}
+        initialSummary={{ status: "unavailable", message: "Population summary is currently unavailable." }}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Student directory unavailable");
+    expect(screen.queryByText("No institutional students found")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("authoritatively refreshes the directory from offset 0 after a confirmed CSV import", async () => {
+    vi.mocked(importRoster).mockResolvedValue({
+      status: "success",
+      message: "Backend confirmed 1 student records imported or updated.",
+      importedCount: 1,
+    });
+    vi.mocked(browseInstitutionalRoster).mockResolvedValue({
+      actor: ACTOR,
+      students: {
+        status: "ok",
+        data: {
+          total: 3,
+          items: [
+            ...initialStudents.data.items,
+            { student_id: "2024-0003", full_name: "Cara Lim", program_code: "BSIT", year_level: 3, active: true, has_institutional_email: true },
+          ],
+        },
+      },
+      summary: {
+        status: "ok",
+        data: {
+          organization_id: null,
+          active_student_count: 2,
+          total_pairs: 2,
+          pairs: [
+            { program_code: "BSCS", year_level: 1, active_student_count: 1 },
+            { program_code: "BSIT", year_level: 3, active_student_count: 1 },
+          ],
+        },
+      },
+    });
+
+    render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Student roster CSV"), {
+      target: { files: [csvFile(header + "\n2024-0003,Cara Lim,BSIT,3,cara@hnu.edu.ph")] },
+    });
+    const form = await screen.findByRole("form", { name: "Confirm roster import" });
+    fireEvent.click(within(form).getByRole("checkbox"));
+    fireEvent.submit(form);
+
+    await waitFor(() => {
+      expect(browseInstitutionalRoster).toHaveBeenCalledWith(ACTOR, expect.objectContaining({
+        offset: 0,
+        includeSummary: true,
+      }));
+    });
+    const directoryTable = await screen.findByRole("table", { name: "Institutional student roster" });
+    expect(within(directoryTable).getByText("Cara Lim")).toBeInTheDocument();
+    expect(screen.getByText(/Roster refreshed from the Backend/)).toBeInTheDocument();
+  });
+});

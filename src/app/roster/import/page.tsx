@@ -2,9 +2,18 @@ import { shellIdentity } from "@/lib/account-identity";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Icon } from "@/components/layout/icon";
+import { Card, CardContent } from "@/components/ui/card";
 import { getVerifiedSession, sameVerifiedSession } from "@/lib/auth";
-import { RosterImportForm } from "./roster-import-form";
+import {
+  readInstitutionalStudents,
+  readPopulationSummary,
+  ROSTER_PAGE_SIZE,
+  type InstitutionalStudentPage,
+  type PopulationSummary,
+  type RosterReadResult,
+} from "@/lib/institutional-roster";
+import { InstitutionalRosterWorkspace } from "./roster-directory";
 
 export const dynamic = "force-dynamic";
 
@@ -18,57 +27,70 @@ export default async function RosterImportPage() {
 
   let authorized = false;
   let roleError = false;
+  let initialStudents: RosterReadResult<InstitutionalStudentPage> = {
+    status: "unavailable",
+    message: "Institutional student directory is currently unavailable. Please retry.",
+  };
+  let initialSummary: RosterReadResult<PopulationSummary> = {
+    status: "unavailable",
+    message: "Population summary is currently unavailable. Please retry.",
+  };
+
   try {
     const client = auth.client;
     const { data, error } = await client.rpc("is_platform_admin");
     roleError = Boolean(error) || !await sameVerifiedSession(auth);
     authorized = !roleError && data === true;
+
+    if (authorized) {
+      const [studentsRes, summaryRes] = await Promise.all([
+        readInstitutionalStudents(client, { limit: ROSTER_PAGE_SIZE, offset: 0 }),
+        readPopulationSummary(client, null),
+      ]);
+      if (await sameVerifiedSession(auth)) {
+        initialStudents = studentsRes;
+        initialSummary = summaryRes;
+      } else {
+        authorized = false;
+        roleError = true;
+      }
+    }
   } catch {
     roleError = true;
+    authorized = false;
   }
 
   return (
     <AppShell identity={await shellIdentity(auth)} userEmail={auth.email} activePath="/roster/import">
-      <div className="mx-auto max-w-5xl space-y-6">
-        <Link href="/organizations" className="text-sm font-medium text-emerald-700 underline dark:text-emerald-400">
-          Back to organizations
-        </Link>
-        <div>
-          <h2 className="dash-title">Student roster import</h2>
-          <p className="mt-1 text-sm font-medium text-dash-muted">Institutional roster · Administration</p>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-            Import students once for all organizations. Upload another batch only to add or update records.
-          </p>
+      <div className="space-y-6">
+        <div className="space-y-2">
+          <Link href="/organizations" className="dash-link -ml-2 text-sm">
+            <Icon name="back" />
+            Back to organizations
+          </Link>
+          <div>
+            <h1 className="dash-title">Student roster import</h1>
+            <p className="mt-1 text-sm text-dash-muted">
+              Institutional roster · Administration — Browse students and import or update records once for all organizations.
+            </p>
+          </div>
         </div>
         {!authorized ? (
           <Card>
             <CardContent className="pt-6">
-              <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
+              <p role="alert" className="text-sm text-dash-error-fg">
                 {roleError ? "Could not verify administrator access. Please retry." :
                   "Only platform administrators can import student records."}
               </p>
             </CardContent>
           </Card>
         ) : (
-          <>
-            <Card>
-              <CardHeader><CardTitle>Import or update student records</CardTitle></CardHeader>
-              <CardContent><RosterImportForm key={auth.actor} expectedActor={auth.actor} /></CardContent>
-            </Card>
-            <Card>
-              <CardHeader><CardTitle>Continue to organization setup</CardTitle></CardHeader>
-              <CardContent>
-                <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
-                  For A2 events, set programs and year levels under Academic population in each organization.
-                  Event managers choose an audience within those groups and review the event roster before freezing it.
-                  This import does not assign officer roles or change frozen rosters.
-                  Legacy BSIT events still use their selected year levels.
-                </p>
-                <Link href="/organizations" className="dash-focus mt-3 inline-flex min-h-11 items-center rounded-lg border border-dash-control px-4 text-sm font-semibold hover:bg-dash-elevated">Manage organization populations</Link>
-                <p className="mt-3 text-xs text-dash-muted">The current roster service confirms imports but does not provide a searchable institutional directory or population totals.</p>
-              </CardContent>
-            </Card>
-          </>
+          <InstitutionalRosterWorkspace
+            key={auth.actor}
+            expectedActor={auth.actor}
+            initialStudents={initialStudents}
+            initialSummary={initialSummary}
+          />
         )}
       </div>
     </AppShell>

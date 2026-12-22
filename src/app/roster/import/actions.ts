@@ -1,6 +1,16 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { getVerifiedSession, sameVerifiedSession } from "@/lib/auth";
+import {
+  readInstitutionalStudents,
+  readPopulationSummary,
+  ROSTER_PAGE_SIZE,
+  type InstitutionalStudentPage,
+  type InstitutionalStudentQuery,
+  type PopulationSummary,
+  type RosterReadResult,
+} from "@/lib/institutional-roster";
 import { MAX_CSV_BYTES, validateRosterRows } from "./roster-csv";
 
 export type ImportState = {
@@ -8,6 +18,68 @@ export type ImportState = {
   message: string;
   importedCount?: number;
 };
+
+export type RosterBrowseResponse = {
+  actor: string;
+  students: RosterReadResult<InstitutionalStudentPage>;
+  summary?: RosterReadResult<PopulationSummary>;
+};
+
+export async function browseInstitutionalRoster(
+  expectedActor: string,
+  query: InstitutionalStudentQuery & { includeSummary?: boolean },
+): Promise<RosterBrowseResponse> {
+  try {
+    const auth = await getVerifiedSession();
+    if (auth.status !== "authenticated" || auth.actor !== expectedActor) {
+      return {
+        actor: expectedActor,
+        students: { status: "denied", message: "Your verified HNU session changed or is not authorized. Reload and sign in again." },
+      };
+    }
+    const { data: isAdmin, error: roleError } = await auth.client.rpc("is_platform_admin");
+    if (roleError || !await sameVerifiedSession(auth)) {
+      return {
+        actor: auth.actor,
+        students: { status: "unavailable", message: "Could not verify administrator permissions. Please retry." },
+      };
+    }
+    if (isAdmin !== true) {
+      return {
+        actor: auth.actor,
+        students: { status: "denied", message: "Only verified platform administrators can browse the institutional student roster." },
+      };
+    }
+
+    const limit = query.limit ?? ROSTER_PAGE_SIZE;
+    const offset = query.offset ?? 0;
+    const [students, summary] = await Promise.all([
+      readInstitutionalStudents(auth.client, {
+        search: query.search ?? null,
+        programCode: query.programCode ?? null,
+        yearLevel: query.yearLevel ?? null,
+        active: query.active ?? null,
+        limit,
+        offset,
+      }),
+      query.includeSummary ? readPopulationSummary(auth.client, null) : Promise.resolve(undefined),
+    ]);
+
+    if (!await sameVerifiedSession(auth)) {
+      return {
+        actor: expectedActor,
+        students: { status: "denied", message: "Your account session changed while loading the roster. Reload before retrying." },
+      };
+    }
+
+    return { actor: auth.actor, students, summary };
+  } catch {
+    return {
+      actor: expectedActor,
+      students: { status: "unavailable", message: "Institutional student directory is currently unavailable. Please retry." },
+    };
+  }
+}
 
 export async function importRoster(
   _previous: ImportState, formData: FormData,
@@ -67,6 +139,7 @@ export async function importRoster(
       return { status: "error", message: "Unexpected Backend import count. Verify the result with an administrator." };
     }
 
+    try { revalidatePath("/roster/import"); } catch { /* unit test environment without request store */ }
     return { status: "success", message: `Backend confirmed ${data} student records imported or updated.`,
       importedCount: data };
   } catch {

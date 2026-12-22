@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { importRoster, type ImportState } from "./actions";
@@ -8,33 +8,48 @@ import { MAX_CSV_BYTES, parseRosterCsv, type StudentRow, type RosterPreview } fr
 
 const initial: ImportState = { status: "idle", message: "" };
 
-function ImportSubmission({ rows, expectedActor }: { rows: StudentRow[]; expectedActor: string }) {
+function ImportSubmission({ rows, expectedActor, onImported }: {
+  rows: StudentRow[];
+  expectedActor: string;
+  onImported?: (count: number) => void;
+}) {
   const [state, action, pending] = useActionState(importRoster, initial);
+  const notified = useRef<ImportState | null>(null);
+  useEffect(() => {
+    if (state.status === "success" && notified.current !== state) {
+      notified.current = state;
+      onImported?.(state.importedCount ?? rows.length);
+    }
+  }, [state, onImported, rows.length]);
   return (
     <form action={action} aria-label="Confirm roster import" className="space-y-4">
       <input type="hidden" name="expected_actor" value={expectedActor} readOnly />
       <input type="hidden" name="rows" value={JSON.stringify(rows)} readOnly />
-      <p className="text-sm text-slate-700 dark:text-slate-300">
-        Importing an existing student ID <strong>updates that student&apos;s name, program, and year level</strong>.
+      <p className="text-sm text-dash-muted leading-relaxed">
+        Importing an existing student ID <strong className="text-foreground">updates that student&apos;s name, program, and year level</strong>.
         The authoritative email may be added but cannot replace an existing different email. This does not bind accounts, activate students, or delete omitted records. Use synthetic data unless the owner has approved a closed-alpha import for consenting participants.
       </p>
-      <label className="flex items-start gap-2 text-sm">
+      <label className="flex items-start gap-2.5 text-sm">
         <input type="checkbox" name="confirm_import" value="yes" required
-          className="mt-1 accent-emerald-700" />
+          className="mt-1 accent-dash-primary" />
         I have reviewed the preview and authorize importing or updating these {rows.length} records.
       </label>
       {state.message && (
         <p role={state.status === "success" ? "status" : "alert"} aria-live="polite"
-          className={state.status === "success" ? "text-sm text-emerald-700 dark:text-emerald-300" : "text-sm text-rose-700 dark:text-rose-400"}>
+          className={state.status === "success"
+            ? "rounded-lg border border-dash-success-fg/25 bg-dash-success-bg px-3.5 py-2.5 text-sm text-dash-success-fg"
+            : "rounded-lg border border-dash-error-fg/25 bg-dash-error-bg px-3.5 py-2.5 text-sm text-dash-error-fg"}>
           {state.message}
         </p>
       )}
-      <Button type="submit" disabled={state.status === "success"} isLoading={pending}>
-        {state.status === "success" ? "Import confirmed" : `Import ${rows.length} records`}
-      </Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" disabled={state.status === "success"} isLoading={pending}>
+          {state.status === "success" ? "Import confirmed" : `Import ${rows.length} records`}
+        </Button>
+      </div>
       {state.status === "success" && (
-        <p className="text-sm">
-          <Link href="/organizations" className="dash-focus font-semibold underline">Choose an organization</Link>
+        <p className="text-sm text-dash-muted">
+          <Link href="/organizations" className="dash-focus font-semibold text-dash-brand-text underline underline-offset-2">Choose an organization</Link>
           {" "}to review its academic population. You can reuse this import across organizations.
         </p>
       )}
@@ -42,7 +57,10 @@ function ImportSubmission({ rows, expectedActor }: { rows: StudentRow[]; expecte
   );
 }
 
-export function RosterImportForm({ expectedActor }: { expectedActor: string }) {
+export function RosterImportForm({ expectedActor, onImported }: {
+  expectedActor: string;
+  onImported?: (count: number) => void;
+}) {
   const [preview, setPreview] = useState<RosterPreview | null>(null);
   const [fileName, setFileName] = useState("");
   const [version, setVersion] = useState(0);
@@ -72,24 +90,24 @@ export function RosterImportForm({ expectedActor }: { expectedActor: string }) {
   return (
     <div className="space-y-5">
       <div>
-        <label htmlFor="roster-csv" className="mb-1.5 block text-sm font-medium">Student roster CSV</label>
+        <label htmlFor="roster-csv" className="mb-1.5 block text-sm font-medium text-foreground">Student roster CSV</label>
         <input id="roster-csv" type="file" accept=".csv,text/csv"
           onChange={event => void readFile(event.currentTarget.files?.[0])}
-          className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-emerald-50 file:px-3 file:py-1 file:text-emerald-800 dark:border-slate-700 dark:bg-slate-900 dark:file:bg-emerald-950 dark:file:text-emerald-200" />
-        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+          className="dash-focus block w-full rounded-lg border border-dash-control bg-dash-surface px-3 py-2 text-sm text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-dash-brand-soft file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-dash-brand-text hover:file:brightness-95" />
+        <p className="mt-2 text-xs text-dash-muted">
           Columns in exact order: <code>student_id,full_name,program_code,year_level,institutional_email</code>.
           Up to 1,000 records. The CSV stays in this browser until you confirm import.
-          {" "}<a className="dash-focus underline font-semibold" href="/roster-template.csv" download>Download CSV template</a>.
+          {" "}<a className="dash-focus font-semibold text-dash-brand-text underline underline-offset-2" href="/roster-template.csv" download>Download CSV template</a>.
         </p>
       </div>
       {preview && (
         <div className="space-y-4">
-          <p role="status" className="text-sm font-medium">
+          <p role="status" className="text-sm font-medium text-foreground">
             {fileName}: {preview.validCount} valid records
             {preview.errors.length ? " — import blocked" : " — ready for review"}
           </p>
           {preview.errors.length > 0 && (
-            <div role="alert" className="rounded-lg border border-rose-200 p-4 text-sm text-rose-700 dark:border-rose-900 dark:text-rose-300">
+            <div role="alert" className="rounded-lg border border-dash-error-fg/25 bg-dash-error-bg p-4 text-sm text-dash-error-fg">
               <p className="font-semibold">Correct the CSV before importing:</p>
               <ul className="mt-2 list-disc space-y-1 pl-5">
                 {preview.errors.map((error, index) => <li key={index}>{error}</li>)}
@@ -99,18 +117,18 @@ export function RosterImportForm({ expectedActor }: { expectedActor: string }) {
           {preview.rows.length > 0 && (
             <div>
               <h3 className="mb-2 text-sm font-semibold">Record preview ({preview.rows.length} valid rows)</h3>
-              <div className="max-h-80 overflow-auto rounded-lg border border-slate-200 dark:border-slate-700">
+              <div className="max-h-80 overflow-auto rounded-lg border border-dash-border">
                 <table className="w-full min-w-[48rem] text-left text-xs sm:text-sm">
-                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800">
+                  <thead className="sticky top-0 bg-dash-elevated text-dash-muted">
                     <tr>
-                      <th scope="col" className="px-3 py-2">Student ID</th>
-                      <th scope="col" className="px-3 py-2">Full name</th>
-                      <th scope="col" className="px-3 py-2">Program</th>
-                      <th scope="col" className="px-3 py-2">Year</th>
-                      <th scope="col" className="px-3 py-2">Institutional email</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">Student ID</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">Full name</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">Program</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">Year</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">Institutional email</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  <tbody className="divide-y divide-dash-border bg-dash-surface">
                     {preview.rows.map(row => (
                       <tr key={row.student_id}>
                         <td className="px-3 py-2 font-mono">{row.student_id}</td>
@@ -126,7 +144,7 @@ export function RosterImportForm({ expectedActor }: { expectedActor: string }) {
             </div>
           )}
           {preview.errors.length === 0 && preview.rows.length > 0 && (
-            <ImportSubmission key={version} rows={preview.rows} expectedActor={expectedActor} />
+            <ImportSubmission key={version} rows={preview.rows} expectedActor={expectedActor} onImported={onImported} />
           )}
         </div>
       )}

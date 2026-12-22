@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { importRoster, type ImportState } from "./actions";
+import { browseInstitutionalRoster, importRoster, type ImportState } from "./actions";
 import { getVerifiedSession, sameVerifiedSession, type VerifiedSession } from "@/lib/auth";
 
 vi.mock("@/lib/auth", () => ({ getVerifiedSession: vi.fn(), sameVerifiedSession: vi.fn() }));
@@ -138,5 +138,63 @@ describe("admin-only roster import Server Action", () => {
   it("never accesses the protected students table directly", async () => {
     await importRoster(idle, fields());
     expect(Object.keys(client)).toEqual(["rpc"]);
+  });
+});
+
+describe("admin-only roster browse Server Action", () => {
+  it("calls list_institutional_students_v1 and get_student_population_summary_v1 for verified platform admins", async () => {
+    rpc.mockImplementation(async (name: string) => {
+      if (name === "is_platform_admin") return { data: true, error: null };
+      if (name === "list_institutional_students_v1") {
+        return {
+          data: {
+            total: 1,
+            items: [{ student_id: "2024-0001", full_name: "Alice Reyes", program_code: "BSCS", year_level: 1, active: true, has_institutional_email: true }],
+          },
+          error: null,
+        };
+      }
+      if (name === "get_student_population_summary_v1") {
+        return {
+          data: {
+            organization_id: null,
+            active_student_count: 1,
+            total_pairs: 1,
+            pairs: [{ program_code: "BSCS", year_level: 1, active_student_count: 1 }],
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: null };
+    });
+
+    const res = await browseInstitutionalRoster(actor, { search: "Alice", programCode: "BSCS", yearLevel: 1, active: true, offset: 0, includeSummary: true });
+    expect(res.actor).toBe(actor);
+    expect(res.students.status).toBe("ok");
+    expect(res.summary?.status).toBe("ok");
+    expect(rpc).toHaveBeenCalledWith("list_institutional_students_v1", {
+      p_search: "Alice",
+      p_program_code: "BSCS",
+      p_year_level: 1,
+      p_active: true,
+      p_limit: 50,
+      p_offset: 0,
+    });
+    expect(rpc).toHaveBeenCalledWith("get_student_population_summary_v1", {
+      p_organization_id: null,
+      p_limit: 200,
+      p_offset: 0,
+    });
+  });
+
+  it("denies non-admin callers and stale actors without invoking roster read RPCs", async () => {
+    const stale = await browseInstitutionalRoster("different-actor", { offset: 0 });
+    expect(stale.students.status).toBe("denied");
+    expect(rpc).not.toHaveBeenCalled();
+
+    rpc.mockResolvedValueOnce({ data: false, error: null });
+    const nonAdmin = await browseInstitutionalRoster(actor, { offset: 0 });
+    expect(nonAdmin.students.status).toBe("denied");
+    expect(rpc).not.toHaveBeenCalledWith("list_institutional_students_v1", expect.anything());
   });
 });
