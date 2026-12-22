@@ -42,21 +42,20 @@ function readUnconfirmedRaw(actor: string): string | null {
 function parseUnconfirmedRecord(raw: string | null, expectedActor: string): UnconfirmedImportRecord | null {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as Partial<UnconfirmedImportRecord>;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (
       parsed &&
       parsed.actor === expectedActor &&
       typeof parsed.batchSize === "number" &&
       Number.isInteger(parsed.batchSize) &&
       parsed.batchSize > 0 &&
-      typeof parsed.fileName === "string" &&
       typeof parsed.recordedAt === "string" &&
       typeof parsed.message === "string"
     ) {
+      // Intentionally ignore any legacy fileName field so user-supplied filenames are never retained or displayed.
       return {
         actor: parsed.actor,
         batchSize: parsed.batchSize,
-        fileName: parsed.fileName,
         recordedAt: parsed.recordedAt,
         message: parsed.message,
       };
@@ -72,7 +71,14 @@ function writeUnconfirmedRecord(actor: string, record: UnconfirmedImportRecord |
     if (record === null) {
       window.sessionStorage.removeItem(unconfirmedKey(actor));
     } else {
-      window.sessionStorage.setItem(unconfirmedKey(actor), JSON.stringify(record));
+      // Persist only minimal non-identifying recovery metadata (never filenames or student data).
+      const minimal: UnconfirmedImportRecord = {
+        actor: record.actor,
+        batchSize: record.batchSize,
+        recordedAt: record.recordedAt,
+        message: record.message,
+      };
+      window.sessionStorage.setItem(unconfirmedKey(actor), JSON.stringify(minimal));
     }
     window.dispatchEvent(new Event(UNCONFIRMED_EVENT));
   } catch { /* storage unavailable; in-memory state still enforces the fence */ }

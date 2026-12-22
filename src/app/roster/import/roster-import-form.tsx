@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { importRoster, type ImportState } from "./actions";
@@ -9,7 +10,6 @@ import { MAX_CSV_BYTES, parseRosterCsv, type StudentRow, type RosterPreview } fr
 export type UnconfirmedImportRecord = {
   actor: string;
   batchSize: number;
-  fileName: string;
   recordedAt: string;
   message: string;
 };
@@ -18,50 +18,20 @@ const initial: ImportState = { status: "idle", message: "" };
 
 function ImportSubmission({
   rows,
-  fileName,
   expectedActor,
+  isSubmitting,
+  isBlocked,
+  onSubmitBatch,
   onImported,
-  onUnconfirmed,
 }: {
   rows: StudentRow[];
-  fileName: string;
   expectedActor: string;
+  isSubmitting: boolean;
+  isBlocked: boolean;
+  onSubmitBatch: (prior: ImportState, formData: FormData) => Promise<ImportState>;
   onImported?: (count: number) => void;
-  onUnconfirmed: (record: UnconfirmedImportRecord) => void;
 }) {
-  const locked = useRef(false);
-  const [state, action, pending] = useActionState<ImportState, FormData>(async (prior, formData) => {
-    if (locked.current || prior.status === "success" || prior.status === "unconfirmed") {
-      return prior;
-    }
-    locked.current = true;
-    try {
-      const result = await importRoster(prior, formData);
-      if (result.status === "unconfirmed") {
-        onUnconfirmed({
-          actor: expectedActor,
-          batchSize: rows.length,
-          fileName: fileName.slice(0, 120),
-          recordedAt: new Date().toISOString(),
-          message: result.message,
-        });
-      }
-      return result;
-    } catch {
-      const message =
-        "Import outcome unconfirmed. The response was interrupted before confirmation. Do not resubmit until an authorized administrator reconciles the batch.";
-      onUnconfirmed({
-        actor: expectedActor,
-        batchSize: rows.length,
-        fileName: fileName.slice(0, 120),
-        recordedAt: new Date().toISOString(),
-        message,
-      });
-      return { status: "unconfirmed", message };
-    } finally {
-      locked.current = false;
-    }
-  }, initial);
+  const [state, action, pending] = useActionState<ImportState, FormData>(onSubmitBatch, initial);
   const notified = useRef<ImportState | null>(null);
   useEffect(() => {
     if (state.status === "success" && notified.current !== state) {
@@ -71,6 +41,8 @@ function ImportSubmission({
   }, [state, onImported, rows.length]);
   const isUnconfirmed = state.status === "unconfirmed";
   const isSuccess = state.status === "success";
+  const busy = pending || isSubmitting;
+  const disabled = isSuccess || isUnconfirmed || isBlocked || busy;
   return (
     <form action={action} aria-label="Confirm roster import" className="space-y-4">
       <input type="hidden" name="expected_actor" value={expectedActor} readOnly />
@@ -81,7 +53,7 @@ function ImportSubmission({
       </p>
       <label className="flex items-start gap-2.5 text-sm">
         <input type="checkbox" name="confirm_import" value="yes" required
-          disabled={isSuccess || isUnconfirmed}
+          disabled={disabled}
           className="mt-1 accent-dash-primary" />
         I have reviewed the preview and authorize importing or updating these {rows.length} records.
       </label>
@@ -96,7 +68,7 @@ function ImportSubmission({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" disabled={isSuccess || isUnconfirmed} isLoading={pending}>
+        <Button type="submit" disabled={isSuccess || isUnconfirmed || isBlocked} isLoading={busy}>
           {isSuccess ? "Import confirmed" : isUnconfirmed ? "Import unconfirmed" : `Import ${rows.length} records`}
         </Button>
       </div>
@@ -128,18 +100,40 @@ export function RosterImportForm({
   const [version, setVersion] = useState(0);
   const [localUnconfirmed, setLocalUnconfirmed] = useState<UnconfirmedImportRecord | null>(null);
   const [ackReconciled, setAckReconciled] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Stable parent-owned synchronous guard: survives any child remount or CSV change.
+  const inFlightRef = useRef(false);
+  const unconfirmedRef = useRef<UnconfirmedImportRecord | null>(externalUnconfirmed);
+  const liveRef = useRef(true);
+  const currentActorRef = useRef(expectedActor);
   const sequence = useRef(0);
 
   const activeUnconfirmed = externalUnconfirmed ?? localUnconfirmed;
 
+  useLayoutEffect(() => {
+    liveRef.current = true;
+    currentActorRef.current = expectedActor;
+    return () => {
+      liveRef.current = false;
+    };
+  }, [expectedActor]);
+
+  useLayoutEffect(() => {
+    unconfirmedRef.current = activeUnconfirmed;
+  }, [activeUnconfirmed]);
+
   function recordUnconfirmed(record: UnconfirmedImportRecord) {
+    // Synchronously fence before releasing inFlightRef so no second write window exists.
+    unconfirmedRef.current = record;
     setAckReconciled(false);
     setLocalUnconfirmed(record);
     onUnconfirmedChange?.(record);
   }
 
   function clearUnconfirmedHold() {
-    if (!ackReconciled) return;
+    if (!ackReconciled || inFlightRef.current) return;
+    unconfirmedRef.current = null;
     setAckReconciled(false);
     setLocalUnconfirmed(null);
     onUnconfirmedChange?.(null);
@@ -149,8 +143,69 @@ export function RosterImportForm({
     setFileName("");
   }
 
+  async function submitBatch(prior: ImportState, formData: FormData): Promise<ImportState> {
+    if (
+      inFlightRef.current ||
+      unconfirmedRef.current !== null ||
+      prior.status === "success" ||
+      prior.status === "unconfirmed" ||
+      !liveRef.current
+    ) {
+      return {
+        status: "error",
+        message: "An import request is already in flight or awaiting reconciliation.",
+      };
+    }
+
+    // Acquire the synchronous lock AND commit the disabled UI BEFORE dispatching the Server Action.
+    inFlightRef.current = true;
+    const submittedActor = expectedActor;
+    const batchSize = preview?.rows.length ?? 0;
+    flushSync(() => {
+      setIsSubmitting(true);
+    });
+
+    try {
+      const result = await importRoster(prior, formData);
+      if (!liveRef.current || currentActorRef.current !== submittedActor) {
+        return {
+          status: "error",
+          message: "Your account or view changed while the import was running. Reload and verify the roster.",
+        };
+      }
+      if (result.status === "unconfirmed") {
+        recordUnconfirmed({
+          actor: submittedActor,
+          batchSize,
+          recordedAt: new Date().toISOString(),
+          message: result.message,
+        });
+      }
+      return result;
+    } catch {
+      const message =
+        "Import outcome unconfirmed. The response was interrupted before confirmation. Do not resubmit until an authorized administrator reconciles the batch.";
+      if (liveRef.current && currentActorRef.current === submittedActor) {
+        recordUnconfirmed({
+          actor: submittedActor,
+          batchSize,
+          recordedAt: new Date().toISOString(),
+          message,
+        });
+      }
+      return { status: "unconfirmed", message };
+    } finally {
+      if (currentActorRef.current === submittedActor) {
+        inFlightRef.current = false;
+      }
+      if (liveRef.current) {
+        setIsSubmitting(false);
+      }
+    }
+  }
+
   async function readFile(file?: File) {
-    if (activeUnconfirmed) return;
+    if (inFlightRef.current || unconfirmedRef.current !== null) return;
     const next = ++sequence.current;
     setVersion(next);
     setPreview(null);
@@ -162,10 +217,10 @@ export function RosterImportForm({
     }
     try {
       const content = await file.text();
-      if (next !== sequence.current) return;
+      if (next !== sequence.current || inFlightRef.current || unconfirmedRef.current !== null) return;
       setPreview(parseRosterCsv(content));
     } catch {
-      if (next === sequence.current) {
+      if (next === sequence.current && !inFlightRef.current && unconfirmedRef.current === null) {
         setPreview({ rows: [], validCount: 0, errors: ["Could not read the selected CSV file."] });
       }
     }
@@ -178,8 +233,7 @@ export function RosterImportForm({
           <p className="font-semibold">Previous import outcome is unconfirmed</p>
           <p>{activeUnconfirmed.message}</p>
           <p className="text-xs">
-            Pending batch: {activeUnconfirmed.batchSize} {activeUnconfirmed.batchSize === 1 ? "record" : "records"}
-            {activeUnconfirmed.fileName ? ` · ${activeUnconfirmed.fileName}` : ""} · Recorded {activeUnconfirmed.recordedAt}
+            Pending batch: {activeUnconfirmed.batchSize} {activeUnconfirmed.batchSize === 1 ? "record" : "records"} · Recorded {activeUnconfirmed.recordedAt}
           </p>
         </div>
 
@@ -227,13 +281,19 @@ export function RosterImportForm({
       <div>
         <label htmlFor="roster-csv" className="mb-1.5 block text-sm font-medium text-foreground">Student roster CSV</label>
         <input id="roster-csv" type="file" accept=".csv,text/csv"
+          disabled={isSubmitting}
           onChange={event => void readFile(event.currentTarget.files?.[0])}
-          className="dash-focus block w-full rounded-lg border border-dash-control bg-dash-surface px-3 py-2 text-sm text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-dash-brand-soft file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-dash-brand-text hover:file:brightness-95" />
+          className="dash-focus block w-full rounded-lg border border-dash-control bg-dash-surface px-3 py-2 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-60 file:mr-3 file:rounded-md file:border-0 file:bg-dash-brand-soft file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-dash-brand-text hover:file:brightness-95" />
         <p className="mt-2 text-xs text-dash-muted">
           Columns in exact order: <code>student_id,full_name,program_code,year_level,institutional_email</code>.
           Up to 1,000 records. The CSV stays in this browser until you confirm import.
           {" "}<a className="dash-focus font-semibold text-dash-brand-text underline underline-offset-2" href="/roster-template.csv" download>Download CSV template</a>.
         </p>
+        {isSubmitting && (
+          <p role="status" aria-live="polite" className="mt-2 text-xs font-medium text-dash-muted">
+            Import request in flight. File replacement is locked until the Backend responds.
+          </p>
+        )}
       </div>
       {preview && (
         <div className="space-y-4">
@@ -282,10 +342,11 @@ export function RosterImportForm({
             <ImportSubmission
               key={version}
               rows={preview.rows}
-              fileName={fileName}
               expectedActor={expectedActor}
+              isSubmitting={isSubmitting}
+              isBlocked={activeUnconfirmed !== null}
+              onSubmitBatch={submitBatch}
               onImported={onImported}
-              onUnconfirmed={recordUnconfirmed}
             />
           )}
         </div>

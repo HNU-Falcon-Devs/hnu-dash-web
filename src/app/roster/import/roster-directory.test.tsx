@@ -318,4 +318,120 @@ describe("InstitutionalRosterWorkspace", () => {
     expect(screen.getByLabelText("Student roster CSV")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Import 1 records" })).toBeEnabled();
   });
+
+  it("prevents CSV replacement and concurrent second import while first request is pending, and never persists filenames", async () => {
+    let rejectFirst!: (reason?: unknown) => void;
+    vi.mocked(importRoster).mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectFirst = reject; }),
+    );
+
+    const sensitiveFileName = "2024-0003-cara-lim-roster.csv";
+    render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+
+    const fileInput = screen.getByLabelText("Student roster CSV");
+    fireEvent.change(fileInput, {
+      target: { files: [csvFile(header + "\n2024-0003,Cara Lim,BSIT,3,cara@hnu.edu.ph", sensitiveFileName)] },
+    });
+    const form = await screen.findByRole("form", { name: "Confirm roster import" });
+    fireEvent.click(within(form).getByRole("checkbox"));
+    fireEvent.submit(form);
+
+    // While first import is pending, file picker is disabled and CSV replacement cannot remount/unlock submission
+    await waitFor(() => expect(importRoster).toHaveBeenCalledTimes(1));
+    expect(fileInput).toBeDisabled();
+    expect(screen.getByText(/File replacement is locked/)).toBeInTheDocument();
+
+    fireEvent.change(fileInput, {
+      target: { files: [csvFile(header + "\n2024-0004,Dan Go,BSCS,2,dan@hnu.edu.ph", "second.csv")] },
+    });
+    fireEvent.submit(form);
+    expect(importRoster).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Dan Go")).not.toBeInTheDocument();
+
+    // First response is lost -> immediately transitions into recovery hold with zero identifying filename persisted
+    rejectFirst(new Error("connection dropped"));
+    expect(await screen.findByText("Previous import outcome is unconfirmed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import unconfirmed" })).toBeDisabled();
+
+    const storedRaw = window.sessionStorage.getItem(`dash:roster:import:unconfirmed:${ACTOR}`);
+    expect(storedRaw).not.toBeNull();
+    expect(storedRaw).not.toContain("fileName");
+    expect(storedRaw).not.toContain(sensitiveFileName);
+    expect(screen.queryByText(new RegExp(sensitiveFileName))).not.toBeInTheDocument();
+  });
+
+  it("reads legacy stored unconfirmed records compatibly without displaying filenames and isolates actors", () => {
+    const legacyFileName = "2024-0001-alice-secret.csv";
+    window.sessionStorage.setItem(
+      `dash:roster:import:unconfirmed:${ACTOR}`,
+      JSON.stringify({
+        actor: ACTOR,
+        batchSize: 5,
+        fileName: legacyFileName,
+        recordedAt: "2026-12-23T00:00:00.000Z",
+        message: "Outcome unconfirmed.",
+      }),
+    );
+
+    const view = render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+    expect(screen.getByText("Previous import outcome is unconfirmed")).toBeInTheDocument();
+    expect(screen.getByText(/Pending batch: 5 records/)).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(legacyFileName))).not.toBeInTheDocument();
+
+    // Different actor does not inherit the first actor's unconfirmed hold
+    view.unmount();
+    render(
+      <InstitutionalRosterWorkspace
+        expectedActor="00000000-0000-4000-8000-000000000099"
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+    expect(screen.queryByText("Previous import outcome is unconfirmed")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Student roster CSV")).toBeInTheDocument();
+  });
+
+  it("enforces the unconfirmed fence in memory even when sessionStorage is unavailable", async () => {
+    vi.mocked(importRoster).mockResolvedValueOnce({
+      status: "unconfirmed",
+      message: "Outcome unconfirmed.",
+    });
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+
+    try {
+      render(
+        <InstitutionalRosterWorkspace
+          expectedActor={ACTOR}
+          initialStudents={initialStudents}
+          initialSummary={initialSummary}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText("Student roster CSV"), {
+        target: { files: [csvFile(header + "\n2024-0003,Cara Lim,BSIT,3,cara@hnu.edu.ph")] },
+      });
+      const form = await screen.findByRole("form", { name: "Confirm roster import" });
+      fireEvent.click(within(form).getByRole("checkbox"));
+      fireEvent.submit(form);
+
+      expect(await screen.findByText("Previous import outcome is unconfirmed")).toBeInTheDocument();
+      expect(screen.queryByLabelText("Student roster CSV")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Import unconfirmed" })).toBeDisabled();
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
 });
