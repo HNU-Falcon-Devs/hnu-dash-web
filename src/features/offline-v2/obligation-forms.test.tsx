@@ -175,6 +175,46 @@ describe("A2 setup interaction",()=>{
     expect(screen.getByLabelText(/I reviewed this replacement/)).toBeRequired();
     expect(savePopulation).not.toHaveBeenCalled();
   });
+  it("prevents population replacement from silently discarding a pending un-added program entry while preserving explicit empty replacement",async()=>{
+    vi.mocked(savePopulation).mockResolvedValue({status:"success",message:"Cleared",confirmedPopulation:[]});
+    render(<PopulationPanel org={ORG} actor={ACTOR} population={[]} editable/>);
+    const input=screen.getByLabelText("Program code");
+    const submit=screen.getByRole("button",{name:"Replace population"});
+    fireEvent.change(input,{target:{value:"BSIT"}});
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(/Add or clear the pending program code before replacing/)).toBeVisible();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.submit(screen.getByRole("form"));
+    expect(savePopulation).not.toHaveBeenCalled();
+    fireEvent.change(input,{target:{value:""}});
+    expect(submit).toBeEnabled();
+    fireEvent.submit(screen.getByRole("form"));
+    await screen.findByText("Cleared");
+    expect(savePopulation).toHaveBeenCalledTimes(1);
+    expect(new FormData(screen.getByRole("form") as HTMLFormElement).get("population")).toBe("");
+  });
+  it("does not re-lock after legitimate external population changes or retain stale confirmation across account/org change",async()=>{
+    const saved=[{program_code:"BSIT",year_level:2}];
+    const external=[{program_code:"BSCS",year_level:4}];
+    vi.mocked(savePopulation).mockResolvedValue({status:"success",message:"Saved",confirmedPopulation:saved});
+    const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.submit(screen.getByRole("form"));
+    await screen.findByText("Saved");
+    view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={saved} editable/>);
+    expect(screen.getByRole("textbox")).toBeEnabled();
+    // Subsequent legitimate external prop update must not re-lock the panel.
+    view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={external} editable/>);
+    expect(screen.getByRole("textbox")).toBeEnabled();
+    expect(screen.queryByText(/Checking the latest population/)).not.toBeInTheDocument();
+    // Switching account or organization must not retain stale confirmation state.
+    view.rerender(<PopulationPanel org={ORG} actor={OUT} population={population} editable/>);
+    expect(screen.queryByText("Saved")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeEnabled();
+    view.rerender(<PopulationPanel org={IN} actor={ACTOR} population={population} editable/>);
+    expect(screen.queryByText("Saved")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeEnabled();
+  });
 });
 
 it("displays the exact reviewed publication grace and carries it with the freeze request",async()=>{

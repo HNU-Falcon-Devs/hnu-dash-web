@@ -58,7 +58,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
             <Link href={href("roster")} className={section==="roster"?selectedSection:sectionAction} aria-current={section==="roster"?"page":undefined}>Manage roster</Link>
             <Link href={href("operations")} className={section==="operations"?selectedSection:sectionAction} aria-current={section==="operations"?"page":undefined}>Staff &amp; operations</Link>
           </nav>
-          {d.state==="DRAFT"&&<div className="rounded-lg border border-dash-control bg-dash-surface p-4 text-sm">
+          {d.state==="DRAFT"&&(d.roster_frozen_at||d.capabilities.can_edit)&&<div className="rounded-lg border border-dash-control bg-dash-surface p-4 text-sm">
             <p className="font-semibold">Next step</p>
             {d.roster_frozen_at?<p>Roster frozen. <Link href={href("operations")} className="dash-focus underline">Review Staff and opening readiness</Link>.</p>:
               d.checkpoints.length===0?<p><Link href={href("checkpoints")+"#create-checkpoint"} className="dash-focus underline">Configure the checkpoints</Link> before preparing the roster.</p>:

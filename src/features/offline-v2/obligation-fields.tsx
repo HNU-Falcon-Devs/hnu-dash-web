@@ -12,12 +12,14 @@ const field="dash-focus w-full rounded-lg border border-dash-control bg-dash-sur
 const initial:SetupState={status:"idle",message:""};
 // Program codes are entered by the administrator; no institutional catalog is
 // exposed by the accepted Backend contract. Current configured pairs are authoritative.
-function PopulationFields({population}:{population:Pair[]}) {
+function PopulationFields({population,pending,onPendingChange}:{population:Pair[];pending:boolean;onPendingChange:(hasPending:boolean)=>void}) {
   const [selected,setSelected]=useState(population);
   const [program,setProgram]=useState("");
   const [year,setYear]=useState("1");
   const normalized=program.trim().toUpperCase();
+  const hasPending=normalized.length>0;
   const proposed=pairs([...selected,{program_code:normalized,year_level:Number(year)}],false);
+  useEffect(()=>{onPendingChange(hasPending);},[hasPending,onPendingChange]);
   return <div className="space-y-3">
     <input type="hidden" name="population" value={formatPairs(selected)}/>
     <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_auto] sm:items-end">
@@ -32,7 +34,8 @@ function PopulationFields({population}:{population:Pair[]}) {
       <Button type="button" variant="outline" disabled={!proposed} onClick={()=>{if(proposed){setSelected(proposed);setProgram("");}}}>Add group</Button>
     </div>
     <p className="text-xs text-dash-muted">Use the exact program code from the institutional CSV. Available program codes are not automatically listed by the Backend.</p>
-    {program.trim()&&!proposed&&<p role="status" className="text-sm">Enter a valid, unique program and year group within the population limit.</p>}
+    {hasPending&&!proposed&&<p role="status" className="text-sm">Enter a valid, unique program and year group within the population limit.</p>}
+    {hasPending&&proposed&&<p role="status" className="text-sm">Add or clear the pending program code before replacing the population.</p>}
     <ul aria-label="Proposed academic population" className="grid gap-2 sm:grid-cols-2">
       {selected.map(pair=><li key={formatPairs([pair])} className="flex items-center justify-between gap-2 rounded-lg border border-dash-control px-3 py-1">
         <span className="break-all text-sm font-medium">{pair.program_code} · Year {pair.year_level}</span>
@@ -41,14 +44,27 @@ function PopulationFields({population}:{population:Pair[]}) {
     </ul>
     {selected.length===0&&<p className="text-sm text-dash-muted">No groups selected.</p>}
     <p className="text-xs text-dash-muted">{selected.length} configured program/year groups proposed (not a student count).</p>
+    <p className="text-sm">Replace the entire organization population. Empty disables new A2 setup; frozen events are unchanged.</p>
+    <label className="flex gap-2"><input type="checkbox" required name="confirm_population" value="yes"/> I reviewed this replacement and reconciled any earlier unconfirmed change.</label>
+    <Button type="submit" disabled={hasPending} isLoading={pending}>Replace population</Button>
   </div>;
 }
+type ScopedPopulationState = SetupState & { scope?: string };
 export function PopulationPanel({org,actor,population,editable}:{org:string;actor:string;population:Pair[]|null;editable:boolean}) {
-  const [state,action,pending]=useActionState(savePopulation.bind(null,org,actor,population??[]),initial);
+  const scope=org+":"+actor;
+  const [rawState,action,pending]=useActionState<ScopedPopulationState,FormData>(async(prior,form)=>({
+    ...(await savePopulation(org,actor,population??[],prior,form)),
+    scope,
+  }),initial);
+  const state=rawState.scope===undefined||rawState.scope===scope?rawState:initial;
   const router=useRouter();
-  const requested=useRef<SetupState | null>(null);
+  const requested=useRef<ScopedPopulationState | null>(null);
+  const [settled,setSettled]=useState<ScopedPopulationState | null>(null);
+  const [hasPendingEntry,setHasPendingEntry]=useState(false);
   const confirmed=state.status==="success" ? state.confirmedPopulation : undefined;
-  const current=population!==null && confirmed!==undefined && formatPairs(population)===formatPairs(confirmed);
+  const matchesConfirmed=population!==null && confirmed!==undefined && formatPairs(population)===formatPairs(confirmed);
+  if(state.status==="success" && matchesConfirmed && settled!==state) setSettled(state);
+  const current=state.status==="success" && (settled===state || matchesConfirmed);
   const awaiting=state.status==="success" && !current;
   useEffect(()=>{
     // Revalidation may already have delivered the new props. Never replay a write.
@@ -62,12 +78,9 @@ export function PopulationPanel({org,actor,population,editable}:{org:string;acto
       {" "}to select an A2 audience, then choose Manage roster to preview it before freezing.</p>
     {population===null?<p role="status">Academic population unavailable. Reload before configuring A2 events.</p>:<>
       <p className="text-sm">{population.length?population.map(x=>x.program_code+" · Year "+x.year_level).join("; "):"No population configured. New A2 setup requires a nonempty population."}</p>
-      {editable&&<form aria-label="Replace organization population" action={action} className="space-y-3">
-        <fieldset key={formatPairs(population)} disabled={pending||awaiting||state.reloadRequired} className="space-y-3">
-          <PopulationFields population={population}/>
-          <p className="text-sm">Replace the entire organization population. Empty disables new A2 setup; frozen events are unchanged.</p>
-          <label className="flex gap-2"><input type="checkbox" required name="confirm_population" value="yes"/> I reviewed this replacement and reconciled any earlier unconfirmed change.</label>
-          <Button type="submit" isLoading={pending}>Replace population</Button>
+      {editable&&<form aria-label="Replace organization population" action={action} onSubmit={e=>{if(hasPendingEntry)e.preventDefault();}} className="space-y-3">
+        <fieldset key={scope+":"+formatPairs(population)} disabled={pending||awaiting||state.reloadRequired} className="space-y-3">
+          <PopulationFields population={population} pending={pending} onPendingChange={setHasPendingEntry}/>
         </fieldset>
         {state.message&&<p role={state.status==="success"?"status":"alert"}>{state.message}</p>}
         {awaiting&&<p role="status">Checking the latest population. Review current groups before editing again.</p>}

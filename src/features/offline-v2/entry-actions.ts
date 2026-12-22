@@ -6,7 +6,7 @@ import { creationReceipt, parseIntent, parseManagedList, ENTRY_PAGE_SIZE } from 
 import { entryIdentity, managedEntry, entryStaff, canFreeze, sameEntryIdentity, scopedPopulation, previewEntry, readPublicationGrace } from "./entry-server";
 import { parsePublicationGrace, publicationGraceInput } from "./publication-grace";
 import { audience, draftObligation, isObligationEvent, isObligationIntent, obligationReceipt, parseObligationIntent, parseObligationList,
-  parsePopulation, pairs, populationText, previewToken, reviewedObligationSetup, ruleForm, rules, type EntryIntent, type Pair } from "./obligation-contract";
+  parsePopulation, pairs, populationText, previewToken, reviewedObligationSetup, ruleForm, rules, type Audience, type EntryIntent, type Pair, type Rules } from "./obligation-contract";
 import { validateDraftEvent } from "@/app/organizations/[id]/events/validation";
 import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/checkpoints/validation";
 
@@ -17,8 +17,8 @@ export type ConfirmedSetupRefresh=
   | {kind:"checkpoint";checkpointId:string}
   | {kind:"open";openedAt:string}
   | {kind:"freeze";frozenAt:string;rosterCount:number}
-  | {kind:"draft";title:string;startsAt:string;endsAt:string;audience:string}
-  | {kind:"checkpoint-update";checkpointId:string;point:string}
+  | {kind:"draft";title:string;startsAt:string;endsAt:string;audience:Audience}
+  | {kind:"checkpoint-update";checkpointId:string;label:string;direction:"IN"|"OUT";opensAt:string;closesAt:string;sortOrder:number;rules:Rules|null}
   | {kind:"checkpoint-delete";checkpointId:string}
   | {kind:"publication-grace";days:number;revision:string};
 export type SetupState = { status:"idle"|"success"|"error"; message:string; reloadRequired?:boolean; confirmedRefresh?:ConfirmedSetupRefresh; confirmedPopulation?:Pair[] };
@@ -229,21 +229,22 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
       !sameTime(latest.detail.starts_at,args.p_starts_at)||!sameTime(latest.detail.ends_at,args.p_ends_at)||
       JSON.stringify(latest.detail.audience)!==JSON.stringify(args.p_audience)))return bad(unresolved);
     if((kind==="create-checkpoint"||a2&&kind==="update-checkpoint")&&!latest.detail.checkpoints.some(p=>verify(p)))return bad(unresolved);
-    if(a2&&kind==="delete-checkpoint"&&latest.detail.checkpoints.some(p=>p.checkpoint_id===checkpoint))return bad(unresolved);
+    const checkpointId=uuid(checkpoint)?checkpoint:null;
+    if(kind==="delete-checkpoint"&&(!checkpointId||latest.detail.checkpoints.some(p=>p.checkpoint_id===checkpointId)))return bad(unresolved);
     // Immutable lifecycle receipts must agree with the authoritative current event.
     if(kind==="freeze"&&(!sameTime(latest.detail.roster_frozen_at,receipt.roster_frozen_at)||latest.detail.roster_count!==receipt.roster_count)||
        kind==="open"&&(!sameTime(latest.detail.opened_at,receipt.opened_at)||latest.detail.state==="DRAFT")) return bad(unresolved);
     // The mutation receipt and scoped reread have both been verified. Keep
     // confirmation separate from whether the route refresh reaches the client.
     const {detail:confirmedDetail}=latest;
-    const point=confirmedDetail.checkpoints.find(p=>p.checkpoint_id===checkpoint);
+    const point=checkpointId?confirmedDetail.checkpoints.find(p=>p.checkpoint_id===checkpointId):undefined;
     const confirmedRefresh:ConfirmedSetupRefresh|null=
-      kind==="create-checkpoint"&&uuid(checkpoint)?{kind:"checkpoint",checkpointId:checkpoint}:
+      kind==="create-checkpoint"&&checkpointId?{kind:"checkpoint",checkpointId}:
       kind==="open"&&instant(receipt.opened_at)?{kind:"open",openedAt:receipt.opened_at}:
       kind==="freeze"&&instant(receipt.roster_frozen_at)&&count(receipt.roster_count)?{kind:"freeze",frozenAt:receipt.roster_frozen_at,rosterCount:receipt.roster_count}:
-      a2&&kind==="edit"&&isObligationEvent(confirmedDetail)?{kind:"draft",title:confirmedDetail.title,startsAt:confirmedDetail.starts_at,endsAt:confirmedDetail.ends_at,audience:JSON.stringify(confirmedDetail.audience)}:
-      a2&&kind==="update-checkpoint"&&point?{kind:"checkpoint-update",checkpointId:point.checkpoint_id,point:JSON.stringify(point)}:
-      a2&&kind==="delete-checkpoint"&&uuid(checkpoint)?{kind:"checkpoint-delete",checkpointId:checkpoint}:null;
+      a2&&kind==="edit"&&isObligationEvent(confirmedDetail)?{kind:"draft",title:confirmedDetail.title,startsAt:confirmedDetail.starts_at,endsAt:confirmedDetail.ends_at,audience:confirmedDetail.audience}:
+      a2&&kind==="update-checkpoint"&&point?{kind:"checkpoint-update",checkpointId:point.checkpoint_id,label:point.label,direction:point.direction,opensAt:point.opens_at,closesAt:point.closes_at,sortOrder:point.sort_order,rules:rules(point)}:
+      a2&&kind==="delete-checkpoint"&&checkpointId?{kind:"checkpoint-delete",checkpointId}:null;
     if(confirmedRefresh){
       try{refresh(org,event);}catch{/* client retains a read-only refresh fallback */}
       return {status:"success",message:"Backend confirmed the operation.",reloadRequired:true,confirmedRefresh};
