@@ -79,6 +79,7 @@ export function RosterImportForm({ expectedActor }: { expectedActor: string }) {
         <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
           Columns in exact order: <code>student_id,full_name,program_code,year_level,institutional_email</code>.
           Up to 1,000 records. The CSV stays in this browser until you confirm import.
+          {" "}<a className="dash-focus underline font-semibold" href="/roster-template.csv" download>Download CSV template</a>.
         </p>
       </div>
       {preview && (

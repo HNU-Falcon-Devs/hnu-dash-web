@@ -2,8 +2,22 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Providers } from '@/components/providers';
 import { AppShell } from './app-shell';
+import { Navigation } from './navigation';
+import { WorkspaceView } from './workspace-view';
 
 describe('workspace drawer', () => {
+  it('shows administrative entry points only for the verified administrator projection', () => {
+    const identity = {actor:'00000000-0000-4000-8000-000000000001',student:null,platformAdmin:true,affiliations:[]};
+    const scene=(admin:boolean)=><><WorkspaceView identity={{...identity,platformAdmin:admin}} schedule={{events:[],unavailable:[]}}/>
+      <Navigation identity={{...identity,platformAdmin:admin}} activePath="/roster/import" close={()=>{}}/></>;
+    const view=render(scene(true));
+    expect(screen.getByRole('heading',{name:'Administration',level:2})).toBeVisible();
+    const nav=screen.getByRole('navigation',{name:'Primary navigation'});
+    expect(within(nav).getByRole('link',{name:'Institutional roster'})).toHaveAttribute('aria-current','page');
+    expect(screen.getAllByRole('link',{name:/Institutional roster/})).toHaveLength(2);
+    view.rerender(scene(false));
+    expect(screen.queryByRole('link',{name:/Institutional roster/})).toBeNull();
+  });
   it('offers only supported common routes with the current page marked', () => {
     render(<Providers><AppShell activePath="/events" /></Providers>);
     expect(screen.queryByRole('navigation')).toBeNull();

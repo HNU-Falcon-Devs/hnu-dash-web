@@ -27,7 +27,7 @@ describe("CSV import preview and confirmation UX", () => {
     expect(within(form).getByRole("checkbox", { name: /authorize importing or updating/ })).toBeRequired();
     expect(within(form).getByRole("button", { name: "Import 1 records" })).toBeInTheDocument();
     expect(within(form).getByText(/updates that student/)).toBeInTheDocument();
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link",{name:"Choose an organization"})).not.toBeInTheDocument();
     vi.mocked(importRoster).mockResolvedValue({status:"success",message:"Imported",importedCount:1});
     fireEvent.click(within(form).getByRole("checkbox"));
     fireEvent.submit(form);

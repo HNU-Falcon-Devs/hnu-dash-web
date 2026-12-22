@@ -58,7 +58,7 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
   const locked=useRef(false);
   const feedback=useRef<HTMLParagraphElement>(null);
   useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
-  const [state,action,pending]=useActionState(async (_prior:SetupState, form:FormData):Promise<SetupState>=>{
+  const [state,action,pending]=useActionState<SetupState & {createdEventId?:string},FormData>(async (_prior, form)=>{
     if(locked.current) return {status:"error",message:"Creation request already in flight."};
     locked.current=true;
     try {
@@ -95,7 +95,7 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
         return {status:"error",message:"Stored intent changed. Do not issue another request; reconcile with support."};
       if(result.status==="confirmed") {
         writeIntent(key,null);
-        return {status:"success",message:"Backend confirmed the original draft receipt and refreshed event. "+(result.replayed?"Exact replay. ":"")+"Event ID: "+result.eventId+(version===2?(typeof result.publicationGraceDays==="number"
+        return {status:"success",createdEventId:result.eventId,message:"Backend confirmed the original draft receipt and refreshed event. "+(result.replayed?"Exact replay. ":"")+"Event ID: "+result.eventId+(version===2?(typeof result.publicationGraceDays==="number"
           ?". Actual event publication enrollment verified: "+result.publicationGraceDays+" day grace period."
           :". Actual event publication enrollment could not be verified. Check this event's publication grace."):"")};
       }
@@ -136,24 +136,34 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
         </fieldset>}
       </form>)}
     {state.message&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite">{state.message}</p>}
+    {state.status==="success"&&state.createdEventId&&<Link className="dash-focus inline-flex min-h-11 items-center rounded-lg border border-dash-control px-4 text-sm font-semibold hover:bg-dash-elevated" href={`/organizations/${organizationId}/events/${state.createdEventId}/checkpoints?policy=2${version===2?"&obligation=2":""}`}>Continue to checkpoints</Link>}
   </section>;
 }
 
-function includesConfirmed(event:EntryEvent|undefined,expected:ConfirmedSetupRefresh):boolean {
-  return !!event&&(expected.kind==="checkpoint"?event.checkpoints.some(p=>p.checkpoint_id===expected.checkpointId):
-    event.state!=="DRAFT"&&sameTime(event.opened_at,expected.openedAt));
+type GraceProjection={grace_days:number;revision:string}|null|undefined;
+function includesConfirmed(event:EntryEvent|undefined,expected:ConfirmedSetupRefresh,grace:GraceProjection):boolean {
+  if(!event)return false;
+  switch(expected.kind){
+    case "checkpoint":return event.checkpoints.some(p=>p.checkpoint_id===expected.checkpointId);
+    case "open":return event.state!=="DRAFT"&&sameTime(event.opened_at,expected.openedAt);
+    case "freeze":return sameTime(event.roster_frozen_at,expected.frozenAt)&&event.roster_count===expected.rosterCount;
+    case "draft":return isObligationEvent(event)&&event.title===expected.title&&sameTime(event.starts_at,expected.startsAt)&&sameTime(event.ends_at,expected.endsAt)&&JSON.stringify(event.audience)===expected.audience;
+    case "checkpoint-update":return event.checkpoints.some(p=>p.checkpoint_id===expected.checkpointId&&JSON.stringify(p)===expected.point);
+    case "checkpoint-delete":return !event.checkpoints.some(p=>p.checkpoint_id===expected.checkpointId);
+    case "publication-grace":return grace?.grace_days===expected.days&&grace.revision===expected.revision;
+  }
 }
 const SetupBoundary=createContext<{begin:()=>boolean;finish:(reload:boolean,confirmed?:SetupState)=>void;active:()=>boolean;reload:()=>void}|null>(null);
-export function RegisteredSetupBoundary({children,event,reloadHref}:{children:ReactNode;event?:EntryEvent;reloadHref?:string}) {
+export function RegisteredSetupBoundary({children,event,reloadHref,publicationGrace}:{children:ReactNode;event?:EntryEvent;reloadHref?:string;publicationGrace?:GraceProjection}) {
   const router=useRouter();
-  const lock=useRef(false),live=useRef(false),currentEvent=useRef(event);
+  const lock=useRef(false),live=useRef(false),currentEvent=useRef(event),currentGrace=useRef(publicationGrace);
   const feedback=useRef<HTMLParagraphElement>(null);
   const [busy,setBusy]=useState(false),[blocked,setBlocked]=useState(false);
   const [confirmed,setConfirmed]=useState<SetupState|null>(null);
-  const refreshed=confirmed?.confirmedRefresh?includesConfirmed(event,confirmed.confirmedRefresh):false;
+  const refreshed=confirmed?.confirmedRefresh?includesConfirmed(event,confirmed.confirmedRefresh,publicationGrace):false;
   const awaiting=confirmed!==null&&!refreshed;
   useLayoutEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
-  useLayoutEffect(()=>{currentEvent.current=event;lock.current=busy||blocked||awaiting;},[event,busy,blocked,awaiting]);
+  useLayoutEffect(()=>{currentEvent.current=event;currentGrace.current=publicationGrace;lock.current=busy||blocked||awaiting;},[event,publicationGrace,busy,blocked,awaiting]);
   useEffect(()=>{if(confirmed)feedback.current?.focus();},[confirmed]);
   const begin=()=>{
     if(lock.current||!live.current) return false;
@@ -170,7 +180,7 @@ export function RegisteredSetupBoundary({children,event,reloadHref}:{children:Re
       setConfirmed(result);
       // A Server Action revalidation may already have delivered fresh props.
       // Otherwise request one read-only refresh; never unlock on dispatch alone.
-      if(!includesConfirmed(currentEvent.current,result.confirmedRefresh)){
+      if(!includesConfirmed(currentEvent.current,result.confirmedRefresh,currentGrace.current)){
         try{router.refresh();}catch{/* keep confirmed feedback and reload fallback */}
       }
     }

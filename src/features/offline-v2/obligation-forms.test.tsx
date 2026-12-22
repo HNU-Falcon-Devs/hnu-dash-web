@@ -123,15 +123,19 @@ describe("A2 setup interaction",()=>{
     const saved=[{program_code:"BSIT",year_level:2}];
     vi.mocked(savePopulation).mockResolvedValue({status:"success",message:"Saved",confirmedPopulation:saved});
     const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
-    fireEvent.change(screen.getByRole("textbox"),{target:{value:"BSIT,2"}});
+    fireEvent.click(screen.getByRole("button",{name:"Remove BSN year 3"}));
+    fireEvent.change(screen.getByLabelText("Program code"),{target:{value:"bsit"}});
+    fireEvent.change(screen.getByLabelText("Year level"),{target:{value:"2"}});
+    fireEvent.click(screen.getByRole("button",{name:"Add group"}));
+    expect(new FormData(screen.getByRole("form") as HTMLFormElement).get("population")).toBe("BSIT,2");
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.submit(screen.getByRole("form"));
     await screen.findByText("Saved");
     expect(screen.getByRole("textbox")).toBeDisabled();
     expect(refresh).toHaveBeenCalledTimes(1);
     view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={saved} editable/>);
-    expect(screen.getByText("BSIT · Year 2")).toBeVisible();
-    expect(screen.getByRole("textbox")).toHaveValue("BSIT,2");
+    expect(within(screen.getByRole("list",{name:"Proposed academic population"})).getByText("BSIT · Year 2")).toBeVisible();
+    expect(screen.getByLabelText("Program code")).toHaveValue("");
     expect(screen.getByRole("textbox")).toBeEnabled();
     expect(screen.getByRole("checkbox")).not.toBeChecked();
     expect(screen.queryByText("Reload organization")).not.toBeInTheDocument();
@@ -150,12 +154,24 @@ describe("A2 setup interaction",()=>{
     expect(refresh).not.toHaveBeenCalled();
     expect(savePopulation).toHaveBeenCalledTimes(1);
   });
+  it("rejects duplicate and malformed group additions, and serializes an explicitly empty population",()=>{
+    render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
+    const program=screen.getByLabelText("Program code");
+    fireEvent.change(program,{target:{value:"BSN"}});
+    fireEvent.change(screen.getByLabelText("Year level"),{target:{value:"3"}});
+    expect(screen.getByRole("button",{name:"Add group"})).toBeDisabled();
+    fireEvent.change(program,{target:{value:"BAD CODE"}});
+    expect(screen.getByRole("button",{name:"Add group"})).toBeDisabled();
+    fireEvent.click(screen.getByRole("button",{name:"Remove BSN year 3"}));
+    expect(new FormData(screen.getByRole("form") as HTMLFormElement).get("population")).toBe("");
+    expect(savePopulation).not.toHaveBeenCalled();
+  });
   it("population read-only for Head, explicit replacement for Admin",()=>{
     const view=render(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable={false}/>);
     expect(screen.getByText("BSN · Year 3")).toBeInTheDocument();
     expect(screen.queryByRole("form",{name:"Replace organization population"})).not.toBeInTheDocument();
     view.rerender(<PopulationPanel org={ORG} actor={ACTOR} population={population} editable/>);
-    expect(screen.getByRole("textbox")).toHaveValue("BSN,3");
+    expect(new FormData(screen.getByRole("form") as HTMLFormElement).get("population")).toBe("BSN,3");
     expect(screen.getByLabelText(/I reviewed this replacement/)).toBeRequired();
     expect(savePopulation).not.toHaveBeenCalled();
   });

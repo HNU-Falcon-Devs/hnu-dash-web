@@ -386,3 +386,24 @@ describe("opening readiness presentation",()=>{
     expect(mutateRegisteredEvent).not.toHaveBeenCalled();
   });
 });
+
+it("refreshes confirmed freeze once and keeps sibling setup locked until the exact frozen receipt appears",async()=>{
+  const unfrozen:ManagedEvent={...event,roster_frozen_at:null,roster_count:null};
+  const frozenAt="2026-12-31T23:00:00Z";
+  vi.mocked(mutateRegisteredEvent).mockResolvedValue({status:"success",message:"Backend confirmed freeze",reloadRequired:true,confirmedRefresh:{kind:"freeze",frozenAt,rosterCount:2}});
+  const scene=(value:ManagedEvent)=><RegisteredSetupBoundary event={value}>
+    <RegisteredSetupForm event={value} kind="freeze" label="Freeze test"/>
+    <button type="button">Sibling action</button>
+  </RegisteredSetupBoundary>;
+  const view=render(scene(unfrozen));
+  fireEvent.submit(screen.getByRole("form",{name:"Freeze test"}));
+  await screen.findByText(/Backend confirmed freeze/);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
+  view.rerender(scene({...unfrozen,roster_frozen_at:frozenAt,roster_count:1}));
+  expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
+  view.rerender(scene({...unfrozen,roster_frozen_at:frozenAt,roster_count:2}));
+  expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
+  expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1);
+  expect(refresh).toHaveBeenCalledTimes(1);
+});

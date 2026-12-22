@@ -13,7 +13,14 @@ import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/ch
 export type CreateResult =
   | { status:"confirmed"; eventId:string; createdAt:string; replayed:boolean; publicationGraceDays?:number|null }
   | { status:"rejected"|"unconfirmed"|"conflict"; message:string };
-export type ConfirmedSetupRefresh={kind:"checkpoint";checkpointId:string}|{kind:"open";openedAt:string};
+export type ConfirmedSetupRefresh=
+  | {kind:"checkpoint";checkpointId:string}
+  | {kind:"open";openedAt:string}
+  | {kind:"freeze";frozenAt:string;rosterCount:number}
+  | {kind:"draft";title:string;startsAt:string;endsAt:string;audience:string}
+  | {kind:"checkpoint-update";checkpointId:string;point:string}
+  | {kind:"checkpoint-delete";checkpointId:string}
+  | {kind:"publication-grace";days:number;revision:string};
 export type SetupState = { status:"idle"|"success"|"error"; message:string; reloadRequired?:boolean; confirmedRefresh?:ConfirmedSetupRefresh; confirmedPopulation?:Pair[] };
 export type SetupKind = "edit"|"create-checkpoint"|"update-checkpoint"|"delete-checkpoint"|"freeze"|"assign"|"revoke"|"open"|"publication-grace";
 const unavailable="Policy-2 scope or Backend capability is unavailable. Reload and verify your HNU account.";
@@ -112,8 +119,8 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
         const confirmed=await readPublicationGrace(latest);
         if(confirmed.status!=="available"||JSON.stringify(confirmed.config)!==JSON.stringify(receipt))return bad(unresolved);
         const root="/organizations/"+org+"/events/"+event;
-        revalidatePath(root+"/checkpoints");revalidatePath(root+"/roster");
-        return {status:"success",message:"Backend confirmed publication grace. Reload and refresh the obligation preview before freezing.",reloadRequired:true};
+        try{revalidatePath(root+"/checkpoints");revalidatePath(root+"/roster");}catch{/* client retains confirmed fallback */}
+        return {status:"success",message:"Backend confirmed publication grace. Refresh and review the obligation preview before freezing.",reloadRequired:true,confirmedRefresh:{kind:"publication-grace",days:receipt.grace_days,revision:receipt.revision}};
       }
       case "edit": {
         if(!caps.can_edit) return bad("Invalid or no longer editable draft. Reload to check the current setup.");
@@ -228,9 +235,15 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
        kind==="open"&&(!sameTime(latest.detail.opened_at,receipt.opened_at)||latest.detail.state==="DRAFT")) return bad(unresolved);
     // The mutation receipt and scoped reread have both been verified. Keep
     // confirmation separate from whether the route refresh reaches the client.
-    const confirmedRefresh:ConfirmedSetupRefresh|null=kind==="create-checkpoint"&&uuid(checkpoint)
-      ?{kind:"checkpoint",checkpointId:checkpoint}:kind==="open"&&instant(receipt.opened_at)
-        ?{kind:"open",openedAt:receipt.opened_at}:null;
+    const {detail:confirmedDetail}=latest;
+    const point=confirmedDetail.checkpoints.find(p=>p.checkpoint_id===checkpoint);
+    const confirmedRefresh:ConfirmedSetupRefresh|null=
+      kind==="create-checkpoint"&&uuid(checkpoint)?{kind:"checkpoint",checkpointId:checkpoint}:
+      kind==="open"&&instant(receipt.opened_at)?{kind:"open",openedAt:receipt.opened_at}:
+      kind==="freeze"&&instant(receipt.roster_frozen_at)&&count(receipt.roster_count)?{kind:"freeze",frozenAt:receipt.roster_frozen_at,rosterCount:receipt.roster_count}:
+      a2&&kind==="edit"&&isObligationEvent(confirmedDetail)?{kind:"draft",title:confirmedDetail.title,startsAt:confirmedDetail.starts_at,endsAt:confirmedDetail.ends_at,audience:JSON.stringify(confirmedDetail.audience)}:
+      a2&&kind==="update-checkpoint"&&point?{kind:"checkpoint-update",checkpointId:point.checkpoint_id,point:JSON.stringify(point)}:
+      a2&&kind==="delete-checkpoint"&&uuid(checkpoint)?{kind:"checkpoint-delete",checkpointId:checkpoint}:null;
     if(confirmedRefresh){
       try{refresh(org,event);}catch{/* client retains a read-only refresh fallback */}
       return {status:"success",message:"Backend confirmed the operation.",reloadRequired:true,confirmedRefresh};

@@ -5,11 +5,44 @@ import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { savePopulation, type SetupState } from "./entry-actions";
-import { formatPairs, type Pair, type Audience, type Rules } from "./obligation-contract";
+import { formatPairs, pairs, type Pair, type Audience, type Rules } from "./obligation-contract";
 import { formatCentavos } from "./contract";
 
 const field="dash-focus w-full rounded-lg border border-dash-control bg-dash-surface px-3 py-2 text-sm text-foreground";
 const initial:SetupState={status:"idle",message:""};
+// Program codes are entered by the administrator; no institutional catalog is
+// exposed by the accepted Backend contract. Current configured pairs are authoritative.
+function PopulationFields({population}:{population:Pair[]}) {
+  const [selected,setSelected]=useState(population);
+  const [program,setProgram]=useState("");
+  const [year,setYear]=useState("1");
+  const normalized=program.trim().toUpperCase();
+  const proposed=pairs([...selected,{program_code:normalized,year_level:Number(year)}],false);
+  return <div className="space-y-3">
+    <input type="hidden" name="population" value={formatPairs(selected)}/>
+    <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_auto] sm:items-end">
+      <label className="block text-sm">Program code
+        <input className={field} value={program} maxLength={32} onChange={e=>setProgram(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(proposed){setSelected(proposed);setProgram("");}}}} placeholder="e.g. BSIT" autoCapitalize="characters" spellCheck={false}/>
+      </label>
+      <label className="block text-sm">Year level
+        <select className={field} value={year} onChange={e=>setYear(e.target.value)}>
+          {[1,2,3,4,5,6].map(n=><option key={n} value={n}>Year {n}</option>)}
+        </select>
+      </label>
+      <Button type="button" variant="outline" disabled={!proposed} onClick={()=>{if(proposed){setSelected(proposed);setProgram("");}}}>Add group</Button>
+    </div>
+    <p className="text-xs text-dash-muted">Use the exact program code from the institutional CSV. Available program codes are not automatically listed by the Backend.</p>
+    {program.trim()&&!proposed&&<p role="status" className="text-sm">Enter a valid, unique program and year group within the population limit.</p>}
+    <ul aria-label="Proposed academic population" className="grid gap-2 sm:grid-cols-2">
+      {selected.map(pair=><li key={formatPairs([pair])} className="flex items-center justify-between gap-2 rounded-lg border border-dash-control px-3 py-1">
+        <span className="break-all text-sm font-medium">{pair.program_code} · Year {pair.year_level}</span>
+        <Button type="button" variant="ghost" size="sm" aria-label={`Remove ${pair.program_code} year ${pair.year_level}`} onClick={()=>setSelected(old=>old.filter(x=>formatPairs([x])!==formatPairs([pair])))}>Remove</Button>
+      </li>)}
+    </ul>
+    {selected.length===0&&<p className="text-sm text-dash-muted">No groups selected.</p>}
+    <p className="text-xs text-dash-muted">{selected.length} configured program/year groups proposed (not a student count).</p>
+  </div>;
+}
 export function PopulationPanel({org,actor,population,editable}:{org:string;actor:string;population:Pair[]|null;editable:boolean}) {
   const [state,action,pending]=useActionState(savePopulation.bind(null,org,actor,population??[]),initial);
   const router=useRouter();
@@ -21,7 +54,7 @@ export function PopulationPanel({org,actor,population,editable}:{org:string;acto
     // Revalidation may already have delivered the new props. Never replay a write.
     if(!awaiting || requested.current===state || !editable || population===null) return;
     requested.current=state;
-    router.refresh();
+    try{router.refresh();}catch{/* retain explicit recovery and confirmed feedback */}
   },[awaiting,editable,population,router,state]);
   return <section className="space-y-3">
     <p className="text-sm">These groups draw from the shared student roster. They do not grant officer roles.
@@ -31,9 +64,7 @@ export function PopulationPanel({org,actor,population,editable}:{org:string;acto
       <p className="text-sm">{population.length?population.map(x=>x.program_code+" · Year "+x.year_level).join("; "):"No population configured. New A2 setup requires a nonempty population."}</p>
       {editable&&<form aria-label="Replace organization population" action={action} className="space-y-3">
         <fieldset key={formatPairs(population)} disabled={pending||awaiting||state.reloadRequired} className="space-y-3">
-          <label className="block text-sm">Program and year pairs (one PROGRAM,YEAR per line)
-            <textarea name="population" rows={6} maxLength={16000} defaultValue={formatPairs(population)} className={field} />
-          </label>
+          <PopulationFields population={population}/>
           <p className="text-sm">Replace the entire organization population. Empty disables new A2 setup; frozen events are unchanged.</p>
           <label className="flex gap-2"><input type="checkbox" required name="confirm_population" value="yes"/> I reviewed this replacement and reconciled any earlier unconfirmed change.</label>
           <Button type="submit" isLoading={pending}>Replace population</Button>

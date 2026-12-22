@@ -9,7 +9,7 @@ const routes = [
   ["/organizations", "Organizations", "building"],
   ["/settings", "Settings", "settings"],
 ] as const;
-export type Path = typeof routes[number][0];
+export type Path = typeof routes[number][0] | "/roster/import";
 
 export function Navigation({ identity, activePath, org, close }: {
   identity?: AccountIdentity | null; activePath: Path; org?: string; close: () => void;
@@ -20,6 +20,12 @@ export function Navigation({ identity, activePath, org, close }: {
       <Link key={href} href={href} aria-current={!org && activePath === href ? "page" : undefined} onClick={close}>
         <Icon name={icon} />{label}
       </Link>)}
+    {identity?.platformAdmin === true && <>
+      <h3 className="dash-label">Administration</h3>
+      <Link href="/roster/import" aria-current={activePath === "/roster/import" ? "page" : undefined} onClick={close}>
+        <Icon name="people" />Institutional roster
+      </Link>
+    </>}
     {shortcuts.length > 0 && <>
       <h3 className="dash-label">Your organizations</h3>
       {shortcuts.map(a => <Link key={a.organization_id} href={`/organizations/${a.organization_id}/schedule`}

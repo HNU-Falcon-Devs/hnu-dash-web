@@ -95,6 +95,7 @@ export default async function OrganizationsPage() {
                           {organization.name}
                         </Link>
                         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400 break-all">{organization.slug}</p>
+                        {isAdmin && organization.active && <Link className="dash-focus mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-dash-secondary underline" href={`/organizations/${organization.id}#academic-population`}>Configure academic population</Link>}
                       </div>
                       <Badge variant={organization.active ? "success" : "default"}>
                         {organization.active ? "Active" : "Inactive"}
