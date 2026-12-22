@@ -15,8 +15,24 @@ import { EntryPager, RegisteredCreateForm } from "@/features/offline-v2/entry-fo
 
 export const dynamic = "force-dynamic";
 
-const eventAction="dash-focus inline-flex min-h-11 items-center justify-center rounded-lg border border-dash-control px-3 py-2 text-sm font-medium hover:bg-dash-elevated";
-const primaryAction="dash-focus inline-flex min-h-11 items-center justify-center rounded-lg border border-dash-control bg-dash-primary px-3 py-2 text-sm font-medium text-dash-on-primary hover:underline";
+const eventAction = "dash-focus inline-flex min-h-11 items-center justify-center rounded-lg border border-dash-control bg-dash-surface px-3.5 py-2 text-sm font-medium text-foreground no-underline hover:bg-dash-elevated";
+const primaryAction = "dash-focus inline-flex min-h-11 items-center justify-center rounded-lg bg-dash-primary px-3.5 py-2 text-sm font-medium text-dash-on-primary no-underline shadow-xs hover:brightness-95 dark:hover:brightness-110";
+
+function stateBadgeVariant(state: string): "warning" | "success" | "info" | "default" {
+  if (state === "DRAFT") return "warning";
+  if (state === "OPEN") return "success";
+  if (state === "SYNCING") return "info";
+  return "default";
+}
+
+function eventNextStep(state: string, frozen: boolean): string {
+  if (state === "DRAFT" && !frozen) return "Next: Configure checkpoints, then preview & freeze the roster.";
+  if (state === "DRAFT" && frozen) return "Next: Assign Staff and open collection in Staff & operations.";
+  if (state === "OPEN") return "Collection is open. Close collection when scanning ends.";
+  if (state === "SYNCING") return "Syncing window active. Seal, reconcile, and finalize when ready.";
+  if (state === "FINALIZED") return "Finalized. Review disputes or administrative lock if needed.";
+  return "";
+}
 
 type Org = { id: string; name: string; slug: string };
 type Event = {
@@ -122,20 +138,30 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                     <Link href="#create-a2" className={primaryAction}>{scopedA2.creation_enabled&&!!scopedA2.population?.length?"Create or recover A2 draft":"Creation status and recovery"}</Link>
                   </div>}
                   {!scopedA2?<p role="status">A2 event discovery unavailable. No fallback creation is offered.</p>:<>
-                    {scopedA2.items.length===0?<p>No A2 events on this page.</p>:<ul aria-label="A2 obligation events" className="divide-y divide-dash-control">
-                      {[...scopedA2.items.filter(event=>event.state!=="FINALIZED"),...scopedA2.items.filter(event=>event.state==="FINALIZED")].map(event=><li key={event.event_id} className="space-y-2 py-4">
-                        <h3 className="font-semibold">{event.title} <Badge variant="outline">{event.state}</Badge></h3>
-                        <p>{formatManila(event.starts_at)} – {formatManila(event.ends_at)} · Policy 2 / obligation 2</p>
+                    {scopedA2.items.length===0?<p className="text-sm text-dash-muted">No A2 events on this page.</p>:<ul aria-label="A2 obligation events" className="divide-y divide-dash-border">
+                      {[...scopedA2.items.filter(event=>event.state!=="FINALIZED"),...scopedA2.items.filter(event=>event.state==="FINALIZED")].map(event=>{
+                        const frozen = event.roster_frozen_at !== null;
+                        const hint = eventNextStep(event.state, frozen);
+                        return <li key={event.event_id} className="space-y-3 py-4 first:pt-0 last:pb-0">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="font-semibold text-foreground">{event.title}</h3>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant={stateBadgeVariant(event.state)} dot>{event.state}</Badge>
+                            <Badge variant={frozen ? "success" : "outline"}>{frozen ? "Roster frozen" : "Draft roster"}</Badge>
+                          </div>
+                        </div>
+                        <p className="text-sm text-dash-muted">{formatManila(event.starts_at)} – {formatManila(event.ends_at)} · Policy 2 / obligation 2</p>
+                        {hint && <p className="text-xs font-medium text-dash-muted">{hint}</p>}
                         <nav aria-label={event.title+" management"} className="grid gap-2 sm:flex sm:flex-wrap text-sm">
-                          <Link className={event.state==="DRAFT"&&event.roster_frozen_at===null?primaryAction:eventAction} href={root+"/"+event.event_id+"/checkpoints?policy=2&obligation=2"}>{event.state==="DRAFT"&&event.roster_frozen_at===null?"View checkpoints and edit draft":"View checkpoints"}</Link>
-                          <Link className={eventAction} href={root+"/"+event.event_id+"/roster?policy=2&obligation=2"}>{event.roster_frozen_at?"View frozen roster":"Manage roster"}</Link>
-                          <Link className={event.state==="OPEN"||event.state==="SYNCING"||event.state==="DRAFT"&&event.roster_frozen_at!==null?primaryAction:eventAction} href={root+"/"+event.event_id+"/operations?policy=2&obligation=2"}>Manage Staff &amp; operations</Link>
+                          <Link className={event.state==="DRAFT"&&!frozen?primaryAction:eventAction} href={root+"/"+event.event_id+"/checkpoints?policy=2&obligation=2"}>{event.state==="DRAFT"&&!frozen?"View checkpoints and edit draft":"View checkpoints"}</Link>
+                          <Link className={eventAction} href={root+"/"+event.event_id+"/roster?policy=2&obligation=2"}>{frozen?"View frozen roster":"Manage roster"}</Link>
+                          <Link className={event.state==="OPEN"||event.state==="SYNCING"||event.state==="DRAFT"&&frozen?primaryAction:eventAction} href={root+"/"+event.event_id+"/operations?policy=2&obligation=2"}>Manage Staff &amp; operations</Link>
                         </nav>
-                        {event.state==="FINALIZED"&&<nav aria-label={event.title+" administrative actions"} className="grid gap-2 border-t border-dash-control pt-2 sm:flex sm:flex-wrap">
+                        {event.state==="FINALIZED"&&<nav aria-label={event.title+" administrative actions"} className="grid gap-2 border-t border-dash-border pt-2.5 sm:flex sm:flex-wrap">
                           <Link className={eventAction} href={`/organizations/${id}/reviews/${event.event_id}`}>Review disputes</Link>
                           <Link className={eventAction} href={`/organizations/${id}/reviews/${event.event_id}/lock`}>Administrative lock</Link>
                         </nav>}
-                      </li>)}
+                      </li>;})}
                     </ul>}
                     <EntryPager root={obligationHref} offset={obligationOffset} hasNext={obligationOffset+ENTRY_PAGE_SIZE<scopedA2.total} name="A2 events"/>
                     <div id="create-a2" className="scroll-mt-4 border-t border-dash-control pt-4 space-y-3">

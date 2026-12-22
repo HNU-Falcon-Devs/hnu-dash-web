@@ -37,12 +37,12 @@ function ReviewedPreview({event,reviewedSetup}:{event:ObligationEvent;reviewedSe
     <Button type="button" variant="outline" isLoading={busy} onClick={()=>void load(0,0,null)}>Refresh obligation preview</Button>
     {error&&<p role="alert">{error}</p>}
     {page&&p&&<fieldset disabled={busy} className="space-y-4">
-      <p role="status">{p.total} eligible participants · {p.regular_count} regular · {p.officer_count} officers · {p.unresolved_officer_count} unresolved officers.</p>
-      <p>{page.publicationGrace?`Publication grace: ${page.publicationGrace.grace_days} elapsed days · Revision ${page.publicationGrace.revision}`:"Publication configuration unavailable for this event or account. Finalization does not by itself establish publication."}</p>
-      <div className="overflow-x-auto"><table className="w-full text-left text-sm">
-        <caption className="text-left font-medium">Advisory participant preview</caption>
-        <thead><tr>{["Student ID","Name","Program","Year","Category"].map(x=><th key={x} scope="col">{x}</th>)}</tr></thead>
-        <tbody>{p.items.map(row=><tr key={row.student_id}><td>{row.student_id}</td><td>{row.student_name}</td><td>{row.program_code}</td><td>{row.year_level}</td><td>{row.category}</td></tr>)}</tbody>
+      <p role="status" className="rounded-lg border border-dash-border bg-dash-elevated/50 px-3.5 py-2.5 text-sm font-medium text-foreground tabular-nums">{p.total} eligible participants · {p.regular_count} regular · {p.officer_count} officers · {p.unresolved_officer_count} unresolved officers.</p>
+      <p className="text-sm text-dash-muted">{page.publicationGrace?`Publication grace: ${page.publicationGrace.grace_days} elapsed days · Revision ${page.publicationGrace.revision}`:"Publication configuration unavailable for this event or account. Finalization does not by itself establish publication."}</p>
+      <div className="overflow-x-auto rounded-lg border border-dash-border"><table className="w-full min-w-[36rem] text-left text-sm">
+        <caption className="bg-dash-elevated/40 px-3.5 py-2 text-left text-xs font-semibold uppercase tracking-wide text-dash-muted">Advisory participant preview</caption>
+        <thead className="bg-dash-elevated text-xs uppercase tracking-wide text-dash-muted"><tr>{["Student ID","Name","Program","Year","Category"].map(x=><th key={x} scope="col" className="px-3.5 py-2.5 font-semibold">{x}</th>)}</tr></thead>
+        <tbody className="divide-y divide-dash-border bg-dash-surface">{p.items.map(row=><tr key={row.student_id}><td className="px-3.5 py-2.5 font-mono text-xs tabular-nums sm:text-sm">{row.student_id}</td><td className="px-3.5 py-2.5 font-medium">{row.student_name}</td><td className="px-3.5 py-2.5">{row.program_code}</td><td className="px-3.5 py-2.5 tabular-nums">{row.year_level}</td><td className="px-3.5 py-2.5 capitalize">{row.category}</td></tr>)}</tbody>
       </table></div>
       <nav aria-label="Preview participant pages" className="flex flex-wrap gap-2 items-center">
         <span>Page {page.offset/ENTRY_PAGE_SIZE+1}</span>
