@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,75 +14,7 @@ import {
   type RosterReadResult,
 } from "@/lib/institutional-roster";
 import { browseInstitutionalRoster } from "./actions";
-import { RosterImportForm, type UnconfirmedImportRecord } from "./roster-import-form";
-
-const UNCONFIRMED_EVENT = "dash-roster-import-unconfirmed";
-
-function subscribeUnconfirmed(listener: () => void) {
-  window.addEventListener("storage", listener);
-  window.addEventListener(UNCONFIRMED_EVENT, listener);
-  return () => {
-    window.removeEventListener("storage", listener);
-    window.removeEventListener(UNCONFIRMED_EVENT, listener);
-  };
-}
-
-function unconfirmedKey(actor: string) {
-  return `dash:roster:import:unconfirmed:${actor}`;
-}
-
-function readUnconfirmedRaw(actor: string): string | null {
-  try {
-    return window.sessionStorage.getItem(unconfirmedKey(actor));
-  } catch {
-    return null;
-  }
-}
-
-function parseUnconfirmedRecord(raw: string | null, expectedActor: string): UnconfirmedImportRecord | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (
-      parsed &&
-      parsed.actor === expectedActor &&
-      typeof parsed.batchSize === "number" &&
-      Number.isInteger(parsed.batchSize) &&
-      parsed.batchSize > 0 &&
-      typeof parsed.recordedAt === "string" &&
-      typeof parsed.message === "string"
-    ) {
-      // Intentionally ignore any legacy fileName field so user-supplied filenames are never retained or displayed.
-      return {
-        actor: parsed.actor,
-        batchSize: parsed.batchSize,
-        recordedAt: parsed.recordedAt,
-        message: parsed.message,
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function writeUnconfirmedRecord(actor: string, record: UnconfirmedImportRecord | null) {
-  try {
-    if (record === null) {
-      window.sessionStorage.removeItem(unconfirmedKey(actor));
-    } else {
-      // Persist only minimal non-identifying recovery metadata (never filenames or student data).
-      const minimal: UnconfirmedImportRecord = {
-        actor: record.actor,
-        batchSize: record.batchSize,
-        recordedAt: record.recordedAt,
-        message: record.message,
-      };
-      window.sessionStorage.setItem(unconfirmedKey(actor), JSON.stringify(minimal));
-    }
-    window.dispatchEvent(new Event(UNCONFIRMED_EVENT));
-  } catch { /* storage unavailable; in-memory state still enforces the fence */ }
-}
+import { RosterImportForm } from "./roster-import-form";
 
 const fieldClass =
   "dash-focus w-full rounded-lg border border-dash-control bg-dash-surface px-3 py-2 text-sm text-foreground placeholder:text-dash-muted";
@@ -119,16 +51,6 @@ export function InstitutionalRosterWorkspace({
   const [refreshNotice, setRefreshNotice] = useState("");
   const [refreshNoticeTone, setRefreshNoticeTone] = useState<"success" | "warning">("success");
   const [searchError, setSearchError] = useState("");
-  const [localUnconfirmed, setLocalUnconfirmed] = useState<UnconfirmedImportRecord | null>(null);
-  const storedUnconfirmedRaw = useSyncExternalStore(
-    subscribeUnconfirmed,
-    () => readUnconfirmedRaw(expectedActor),
-    () => null,
-  );
-  const unconfirmedBatch = useMemo(
-    () => localUnconfirmed ?? parseUnconfirmedRecord(storedUnconfirmedRaw, expectedActor),
-    [localUnconfirmed, storedUnconfirmedRaw, expectedActor],
-  );
   const [accessDeniedMessage, setAccessDeniedMessage] = useState<string | null>(() =>
     initialStudents.status === "denied"
       ? initialStudents.message
@@ -144,14 +66,6 @@ export function InstitutionalRosterWorkspace({
     live.current = true;
     return () => { live.current = false; };
   }, []);
-
-  const handleUnconfirmedChange = useCallback((record: UnconfirmedImportRecord | null) => {
-    setLocalUnconfirmed(record);
-    writeUnconfirmedRecord(expectedActor, record);
-    if (record) {
-      setRefreshNotice("");
-    }
-  }, [expectedActor]);
 
   const clearPrivilegedState = useCallback((message: string) => {
     deniedRef.current = true;
@@ -594,8 +508,6 @@ export function InstitutionalRosterWorkspace({
               expectedActor={expectedActor}
               onImported={handleImported}
               onVerifyRequested={handleVerifyRequested}
-              unconfirmedBatch={unconfirmedBatch}
-              onUnconfirmedChange={handleUnconfirmedChange}
             />
           </CardContent>
         </Card>

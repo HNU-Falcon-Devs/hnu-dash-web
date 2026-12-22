@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InstitutionalRosterWorkspace } from "./roster-directory";
 import { browseInstitutionalRoster, importRoster } from "./actions";
+import { resetImportLifecycleForTests } from "./roster-import-lifecycle";
 
 vi.mock("./actions", () => ({
   browseInstitutionalRoster: vi.fn(),
@@ -41,6 +42,7 @@ const initialSummary = {
 beforeEach(() => {
   vi.clearAllMocks();
   window.sessionStorage.clear();
+  resetImportLifecycleForTests();
 });
 
 describe("InstitutionalRosterWorkspace", () => {
@@ -319,14 +321,14 @@ describe("InstitutionalRosterWorkspace", () => {
     expect(screen.getByRole("button", { name: "Import 1 records" })).toBeEnabled();
   });
 
-  it("prevents CSV replacement and concurrent second import while first request is pending, and never persists filenames", async () => {
+  it("blocks second write across same-tab navigation while pending AND after response drops while unmounted, without persisting filenames", async () => {
     let rejectFirst!: (reason?: unknown) => void;
     vi.mocked(importRoster).mockImplementationOnce(
       () => new Promise((_resolve, reject) => { rejectFirst = reject; }),
     );
 
     const sensitiveFileName = "2024-0003-cara-lim-roster.csv";
-    render(
+    const view1 = render(
       <InstitutionalRosterWorkspace
         expectedActor={ACTOR}
         initialStudents={initialStudents}
@@ -342,22 +344,44 @@ describe("InstitutionalRosterWorkspace", () => {
     fireEvent.click(within(form).getByRole("checkbox"));
     fireEvent.submit(form);
 
-    // While first import is pending, file picker is disabled and CSV replacement cannot remount/unlock submission
+    // Pending fence activates synchronously: CSV picker is gone and import is in flight
     await waitFor(() => expect(importRoster).toHaveBeenCalledTimes(1));
-    expect(fileInput).toBeDisabled();
-    expect(screen.getByText(/File replacement is locked/)).toBeInTheDocument();
+    expect(screen.getByText("Import request in flight")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Student roster CSV")).not.toBeInTheDocument();
 
-    fireEvent.change(fileInput, {
-      target: { files: [csvFile(header + "\n2024-0004,Dan Go,BSCS,2,dan@hnu.edu.ph", "second.csv")] },
-    });
-    fireEvent.submit(form);
+    // Simulate same-tab navigation away and back while the first write is still pending
+    view1.unmount();
+    const view2 = render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+    expect(screen.getByText("Import request in flight")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Student roster CSV")).not.toBeInTheDocument();
     expect(importRoster).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText("Dan Go")).not.toBeInTheDocument();
 
-    // First response is lost -> immediately transitions into recovery hold with zero identifying filename persisted
-    rejectFirst(new Error("connection dropped"));
-    expect(await screen.findByText("Previous import outcome is unconfirmed")).toBeInTheDocument();
+    // Navigate away again, THEN drop the response while unmounted
+    view2.unmount();
+    rejectFirst(new Error("connection dropped while navigated away"));
+    await waitFor(() => {
+      const raw = window.sessionStorage.getItem(`dash:roster:import:unconfirmed:${ACTOR}`);
+      expect(raw).not.toBeNull();
+      expect(JSON.parse(raw!).phase).toBe("unconfirmed");
+    });
+
+    // Navigate back after response loss -> recovery hold is active and blocks another write
+    render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+    expect(screen.getByText("Previous import outcome is unconfirmed")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Import unconfirmed" })).toBeDisabled();
+    expect(screen.queryByLabelText("Student roster CSV")).not.toBeInTheDocument();
 
     const storedRaw = window.sessionStorage.getItem(`dash:roster:import:unconfirmed:${ACTOR}`);
     expect(storedRaw).not.toBeNull();
@@ -366,7 +390,7 @@ describe("InstitutionalRosterWorkspace", () => {
     expect(screen.queryByText(new RegExp(sensitiveFileName))).not.toBeInTheDocument();
   });
 
-  it("reads legacy stored unconfirmed records compatibly without displaying filenames and isolates actors", () => {
+  it("promotes an orphaned pending storage marker (after hard reload) to unconfirmed hold and scrubs legacy fileName from storage", async () => {
     const legacyFileName = "2024-0001-alice-secret.csv";
     window.sessionStorage.setItem(
       `dash:roster:import:unconfirmed:${ACTOR}`,
@@ -390,6 +414,14 @@ describe("InstitutionalRosterWorkspace", () => {
     expect(screen.getByText(/Pending batch: 5 records/)).toBeInTheDocument();
     expect(screen.queryByText(new RegExp(legacyFileName))).not.toBeInTheDocument();
 
+    // Legacy fileName must be actively scrubbed from sessionStorage on mount
+    await waitFor(() => {
+      const sanitizedRaw = window.sessionStorage.getItem(`dash:roster:import:unconfirmed:${ACTOR}`);
+      expect(sanitizedRaw).not.toBeNull();
+      expect(sanitizedRaw).not.toContain("fileName");
+      expect(sanitizedRaw).not.toContain(legacyFileName);
+    });
+
     // Different actor does not inherit the first actor's unconfirmed hold
     view.unmount();
     render(
@@ -401,6 +433,29 @@ describe("InstitutionalRosterWorkspace", () => {
     );
     expect(screen.queryByText("Previous import outcome is unconfirmed")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Student roster CSV")).toBeInTheDocument();
+
+    // Orphaned "pending" marker (from a hard reload where runtime token was lost) promotes to unconfirmed hold
+    resetImportLifecycleForTests();
+    window.sessionStorage.setItem(
+      `dash:roster:import:unconfirmed:${ACTOR}`,
+      JSON.stringify({
+        actor: ACTOR,
+        phase: "pending",
+        token: "orphaned-token",
+        batchSize: 3,
+        recordedAt: "2026-12-23T00:00:00.000Z",
+        message: "In flight",
+      }),
+    );
+    render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+    expect(screen.getByText("Previous import outcome is unconfirmed")).toBeInTheDocument();
+    expect(screen.getByText(/interrupted before confirmation/)).toBeInTheDocument();
   });
 
   it("enforces the unconfirmed fence in memory even when sessionStorage is unavailable", async () => {
