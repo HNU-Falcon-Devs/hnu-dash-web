@@ -181,6 +181,7 @@ describe("InstitutionalRosterWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     // Trigger another request that gets denied
     fireEvent.change(screen.getByLabelText("Program"), { target: { value: "BSCS" } });
+    fireEvent.submit(screen.getByRole("form", { name: "Filter institutional students" }));
 
     expect(await screen.findByText("Administrator access unavailable")).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Institutional student roster" })).not.toBeInTheDocument();
@@ -488,5 +489,72 @@ describe("InstitutionalRosterWorkspace", () => {
     } finally {
       setItemSpy.mockRestore();
     }
+  });
+
+  it("filters inactive-only programs not present in the active population summary, combines filters, and validates format", async () => {
+    const inactiveOnlyStudent = {
+      student_id: "2020-0099",
+      full_name: "Elena Santos",
+      program_code: "BSARCH-OLD",
+      year_level: 4,
+      active: false,
+      has_institutional_email: true,
+    };
+    vi.mocked(browseInstitutionalRoster)
+      .mockResolvedValueOnce({
+        actor: ACTOR,
+        students: { status: "ok", data: { total: 1, items: [inactiveOnlyStudent] } },
+      })
+      .mockResolvedValueOnce({
+        actor: ACTOR,
+        students: { status: "ok", data: { total: 1, items: [inactiveOnlyStudent] } },
+      });
+
+    render(
+      <InstitutionalRosterWorkspace
+        expectedActor={ACTOR}
+        initialStudents={initialStudents}
+        initialSummary={initialSummary}
+      />,
+    );
+
+    // Active summary only contains BSCS; datalist offers BSCS without claiming to be exhaustive
+    const datalist = document.getElementById("roster-program-suggestions");
+    expect(datalist).not.toBeNull();
+    expect(Array.from(datalist!.querySelectorAll("option")).map(o => o.getAttribute("value"))).toEqual(["BSCS"]);
+
+    // Rejects malformed program code client-side without calling Backend
+    const programInput = screen.getByLabelText("Program");
+    fireEvent.change(programInput, { target: { value: "bad code!" } });
+    fireEvent.submit(screen.getByRole("form", { name: "Filter institutional students" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Program code must be 2–32 characters");
+    expect(browseInstitutionalRoster).not.toHaveBeenCalled();
+
+    // Accepts inactive-only program code (normalized to uppercase) combined with Status=Inactive and Year=4
+    fireEvent.change(programInput, { target: { value: "  bsarch-old  " } });
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "inactive" } });
+
+    await waitFor(() => {
+      expect(browseInstitutionalRoster).toHaveBeenCalledWith(ACTOR, expect.objectContaining({
+        programCode: "BSARCH-OLD",
+        active: false,
+        offset: 0,
+      }));
+    });
+    expect(programInput).toHaveValue("BSARCH-OLD");
+    const table = await screen.findByRole("table", { name: "Institutional student roster" });
+    expect(within(table).getByText("Elena Santos")).toBeInTheDocument();
+    expect(within(table).getByText("BSARCH-OLD")).toBeInTheDocument();
+
+    // Changing year level preserves the inactive-only program code and inactive status
+    fireEvent.change(screen.getByLabelText("Year level"), { target: { value: "4" } });
+    await waitFor(() => {
+      expect(browseInstitutionalRoster).toHaveBeenLastCalledWith(ACTOR, expect.objectContaining({
+        programCode: "BSARCH-OLD",
+        yearLevel: 4,
+        active: false,
+        offset: 0,
+      }));
+    });
   });
 });
