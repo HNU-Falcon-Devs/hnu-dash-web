@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Icon } from "@/components/layout/icon";
 import {
+  isValidProgramCode,
   normalizeRosterSearch,
   ROSTER_PAGE_SIZE,
   type InstitutionalStudentPage,
@@ -45,12 +46,14 @@ export function InstitutionalRosterWorkspace({
   const [students, setStudents] = useState<RosterReadResult<InstitutionalStudentPage>>(initialStudents);
   const [summary, setSummary] = useState<RosterReadResult<PopulationSummary>>(initialSummary);
   const [draftSearch, setDraftSearch] = useState("");
+  const [draftProgramCode, setDraftProgramCode] = useState("");
   const [filters, setFilters] = useState<FilterState>(defaultFilters);
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [refreshNotice, setRefreshNotice] = useState("");
   const [refreshNoticeTone, setRefreshNoticeTone] = useState<"success" | "warning">("success");
   const [searchError, setSearchError] = useState("");
+  const [programError, setProgramError] = useState("");
   const [accessDeniedMessage, setAccessDeniedMessage] = useState<string | null>(() =>
     initialStudents.status === "denied"
       ? initialStudents.message
@@ -75,10 +78,12 @@ export function InstitutionalRosterWorkspace({
     setStudents(denied);
     setSummary(denied);
     setDraftSearch("");
+    setDraftProgramCode("");
     setFilters(defaultFilters);
     setOffset(0);
     setRefreshNotice("");
     setSearchError("");
+    setProgramError("");
     setLoading(false);
   }, []);
 
@@ -145,28 +150,48 @@ export function InstitutionalRosterWorkspace({
     }
   }, [expectedActor, clearPrivilegedState]);
 
+  const resolveDraftFilters = useCallback((): { search: string; programCode: string } | null => {
+    const normalizedSearch = normalizeRosterSearch(draftSearch);
+    if (!normalizedSearch.ok) {
+      setSearchError("Search must be 160 characters or fewer (and at most 1,024 UTF-8 bytes).");
+      return null;
+    }
+    const normalizedProgram = draftProgramCode.trim().toUpperCase();
+    if (normalizedProgram.length > 0 && !isValidProgramCode(normalizedProgram)) {
+      setProgramError("Program code must be 2–32 characters using A–Z, 0–9, or hyphens.");
+      return null;
+    }
+    setSearchError("");
+    setProgramError("");
+    if (normalizedProgram !== draftProgramCode) setDraftProgramCode(normalizedProgram);
+    return {
+      search: normalizedSearch.value ?? "",
+      programCode: normalizedProgram,
+    };
+  }, [draftSearch, draftProgramCode]);
+
   const handleFilterChange = useCallback((patch: Partial<FilterState>) => {
-    const next = { ...filters, ...patch };
+    const resolved = resolveDraftFilters();
+    if (!resolved) return;
+    const next: FilterState = { ...filters, ...resolved, ...patch };
     setFilters(next);
     void fetchRoster(next, 0);
-  }, [filters, fetchRoster]);
+  }, [filters, resolveDraftFilters, fetchRoster]);
 
   const handleSearchSubmit = useCallback((event: React.FormEvent) => {
     event.preventDefault();
-    const normalized = normalizeRosterSearch(draftSearch);
-    if (!normalized.ok) {
-      setSearchError("Search must be 160 characters or fewer (and at most 1,024 UTF-8 bytes).");
-      return;
-    }
-    setSearchError("");
-    const next = { ...filters, search: normalized.value ?? "" };
+    const resolved = resolveDraftFilters();
+    if (!resolved) return;
+    const next: FilterState = { ...filters, ...resolved };
     setFilters(next);
     void fetchRoster(next, 0);
-  }, [draftSearch, filters, fetchRoster]);
+  }, [filters, resolveDraftFilters, fetchRoster]);
 
   const handleResetFilters = useCallback(() => {
     setDraftSearch("");
+    setDraftProgramCode("");
     setSearchError("");
+    setProgramError("");
     setFilters(defaultFilters);
     void fetchRoster(defaultFilters, 0);
   }, [fetchRoster]);
@@ -174,7 +199,9 @@ export function InstitutionalRosterWorkspace({
   const handleImported = useCallback((count: number) => {
     if (deniedRef.current) return;
     setDraftSearch("");
+    setDraftProgramCode("");
     setSearchError("");
+    setProgramError("");
     setFilters(defaultFilters);
     void fetchRoster(defaultFilters, 0, {
       includeSummary: true,
@@ -308,17 +335,27 @@ export function InstitutionalRosterWorkspace({
               <label htmlFor="roster-program" className="mb-1 block text-xs font-medium text-dash-muted">
                 Program
               </label>
-              <select
+              <input
                 id="roster-program"
-                value={filters.programCode}
-                onChange={e => handleFilterChange({ programCode: e.target.value })}
+                type="text"
+                list="roster-program-suggestions"
+                value={draftProgramCode}
+                onChange={e => {
+                  setDraftProgramCode(e.target.value);
+                  if (programError) setProgramError("");
+                }}
+                aria-invalid={programError ? "true" : undefined}
+                aria-describedby={programError ? "roster-program-error roster-program-hint" : "roster-program-hint"}
+                placeholder="All programs (e.g. BSIT)"
+                autoCapitalize="characters"
+                spellCheck={false}
                 className={fieldClass}
-              >
-                <option value="">All programs</option>
+              />
+              <datalist id="roster-program-suggestions">
                 {programs.map(code => (
-                  <option key={code} value={code}>{code}</option>
+                  <option key={code} value={code} />
                 ))}
-              </select>
+              </datalist>
             </div>
             <div>
               <label htmlFor="roster-year" className="mb-1 block text-xs font-medium text-dash-muted">
@@ -355,7 +392,7 @@ export function InstitutionalRosterWorkspace({
               <Button type="submit" variant="primary" size="md" disabled={loading}>
                 Search
               </Button>
-              {hasActiveFilters && (
+              {(hasActiveFilters || draftSearch.trim() !== "" || draftProgramCode.trim() !== "") && (
                 <Button type="button" variant="ghost" size="md" disabled={loading} onClick={handleResetFilters}>
                   Clear
                 </Button>
@@ -363,9 +400,19 @@ export function InstitutionalRosterWorkspace({
             </div>
           </form>
 
+          <p id="roster-program-hint" className="text-xs text-dash-muted">
+            Program suggestions list active institutional programs; type any valid program code (2–32 characters, A–Z, 0–9, hyphens) to filter inactive-only programs.
+          </p>
+
           {searchError && (
             <p id="roster-search-error" role="alert" className="rounded-lg border border-dash-error-fg/25 bg-dash-error-bg px-3.5 py-2 text-sm text-dash-error-fg">
               {searchError}
+            </p>
+          )}
+
+          {programError && (
+            <p id="roster-program-error" role="alert" className="rounded-lg border border-dash-error-fg/25 bg-dash-error-bg px-3.5 py-2 text-sm text-dash-error-fg">
+              {programError}
             </p>
           )}
 
