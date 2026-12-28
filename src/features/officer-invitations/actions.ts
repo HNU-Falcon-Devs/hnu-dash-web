@@ -7,6 +7,8 @@ import {
   parseEventChoices, parseInvitation, parseInvitationList, parseIssue, validInvitationInput,
   type EventChoice, type Invitation, type IssueResult,
 } from "./contract";
+import { ENTRY_PAGE_SIZE, parseManagedList } from "@/features/offline-v2/entry-contract";
+import { parseObligationList } from "@/features/offline-v2/obligation-contract";
 
 export type IssueInput = { organizationId: string; requestId: string; email: string; eventIds: string[] };
 export type InvitationListResult = { status: "ok"; items: Invitation[] } | { status: "unavailable" };
@@ -31,13 +33,40 @@ export async function listInvitableEvents(organizationId: string): Promise<Event
   const session = await getVerifiedSession();
   if (session.status !== "authenticated") return { status: "unavailable" };
   try {
-    // RLS limits visibility; Backend independently checks event eligibility on issuance and activation.
-    const result = await session.client.from("events")
-      .select("id,organization_id,title,state")
-      .eq("organization_id", organizationId).in("state", ["DRAFT", "OPEN"])
-      .order("starts_at", { ascending: true }).limit(100);
-    const items = result.error ? null : parseEventChoices(result.data, organizationId);
-    return items !== null && await sameVerifiedSession(session) ? { status: "ok", items } : { status: "unavailable" };
+    // RLS limits direct policy-1 visibility; policy-2 events use existing authorized manager read RPCs.
+    // Backend independently checks event eligibility on issuance and activation.
+    const [legacy, a2, successor] = await Promise.all([
+      session.client.from("events")
+        .select("id,organization_id,title,state")
+        .eq("organization_id", organizationId).in("state", ["DRAFT", "OPEN"])
+        .order("starts_at", { ascending: true }).limit(100),
+      session.client.rpc("list_managed_events_obligations_v2", {
+        p_organization_id: organizationId, p_limit: ENTRY_PAGE_SIZE, p_offset: 0,
+      }),
+      session.client.rpc("list_managed_events_v2", {
+        p_organization_id: organizationId, p_limit: ENTRY_PAGE_SIZE, p_offset: 0,
+      }),
+    ]);
+    const legacyItems = legacy.error ? null : parseEventChoices(legacy.data, organizationId);
+    const a2List = a2.error ? null : parseObligationList(a2.data, organizationId, 0);
+    const successorList = successor.error ? null : parseManagedList(successor.data, organizationId, 0);
+    if (!legacyItems || !a2List || !successorList || !await sameVerifiedSession(session)) {
+      return { status: "unavailable" };
+    }
+    const seen = new Set<string>();
+    const items: EventChoice[] = [];
+    for (const item of [
+      ...legacyItems,
+      ...[...a2List.items, ...successorList.items]
+        .filter((e): e is typeof e & { state: "DRAFT" | "OPEN" } => e.state === "DRAFT" || e.state === "OPEN")
+        .map(e => ({ id: e.event_id, title: e.title, state: e.state })),
+    ]) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      items.push(item);
+      if (items.length === 100) break;
+    }
+    return { status: "ok", items };
   } catch { return { status: "unavailable" }; }
 }
 
