@@ -78,3 +78,10 @@ it("exposes current and completed lifecycle steps programmatically and without r
   expect(items[3]).toHaveTextContent("(upcoming)");
   expect(items[4]).toHaveTextContent("(upcoming)");
 });
+
+it("uses readable section titles without internal policy-version badges in ordinary event headers",async()=>{
+  await display(draft,"checkpoints");
+  expect(screen.getByRole("heading",{level:2,name:`${draft.title} — Checkpoints`})).toBeInTheDocument();
+  expect(screen.queryByText("Policy 2")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Obligation version/i)).not.toBeInTheDocument();
+});

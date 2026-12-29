@@ -41,9 +41,9 @@ describe('workspace navigation shell', () => {
     expect(window.localStorage.getItem('dash:sidebar-collapsed')).toBe('1');
   });
 
-  it('retains the evaluation notice for non-Home content', () => {
+  it('renders ordinary product chrome without a redundant closed-alpha banner', () => {
     render(<Providers><AppShell activePath="/events"><h2>Events</h2></AppShell></Providers>);
-    expect(screen.getByText(/Closed alpha/)).toBeInTheDocument();
+    expect(screen.queryByText(/Closed alpha/)).not.toBeInTheDocument();
   });
 
   it('focuses the mobile drawer, closes with Escape, and restores focus to the opener', () => {

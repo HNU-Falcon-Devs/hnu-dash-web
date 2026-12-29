@@ -255,3 +255,30 @@ it("renders current events and creation before empty historical sections, with f
   expect(within(items[0]).getByRole("link",{name:"View checkpoints and edit draft"})).toHaveClass("min-h-11");
   console.info("POLISH_RENDER events",JSON.stringify({entry:entry.textContent,items:items.map(x=>within(x).getByRole("heading").textContent),admin:Array.from(admin.querySelectorAll("a"),x=>x.textContent),history:within(history).getByRole("heading",{name:"Historical event management"}).textContent}));
 });
+
+it("passes authoritative roster population counts into the guided A2 draft form",async()=>{
+  rpc.mockImplementation(async(name:string)=>{
+    if(name==="can_manage_org") return {data:true,error:null};
+    if(name==="get_student_population_summary_v1") return {
+      data:{
+        organization_id:ORG,
+        active_student_count:24,
+        total_pairs:1,
+        pairs:[{program_code:"BSIT",year_level:1,active_student_count:24}],
+      },
+      error:null,
+    };
+    return {data:null,error:null};
+  });
+  vi.mocked(obligationList).mockResolvedValue({
+    actor:EVENT,
+    email:"staff@hnu.edu.ph",
+    creation_enabled:true,
+    total:0,
+    population:[{program_code:"BSIT",year_level:1}],
+    items:[],
+  });
+  await display();
+  const form=screen.getByRole("form",{name:"Create A2 draft event"});
+  expect(within(form).getByText(/24 active students in roster/i)).toBeInTheDocument();
+});

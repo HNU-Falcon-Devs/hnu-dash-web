@@ -316,3 +316,155 @@ it("renders exact peso equivalents without changing integer centavo input or req
   expect(new FormData(form).get("officer_required")).toBe("false");
   console.info("POLISH_RENDER checkpoint rates",summary.textContent);
 });
+
+describe("guided A2 event creation UX",()=>{
+  const guidedPopulation=[
+    {program_code:"BSIT",year_level:1},
+    {program_code:"BSIT",year_level:2},
+    {program_code:"BSCS",year_level:1},
+  ];
+  const orgSummary={
+    organization_id:ORG,
+    active_student_count:42,
+    total_pairs:3,
+    pairs:[
+      {program_code:"BSIT",year_level:1,active_student_count:18},
+      {program_code:"BSIT",year_level:2,active_student_count:14},
+      {program_code:"BSCS",year_level:1,active_student_count:10},
+    ],
+  };
+
+  it("guides through event details, roster audience with authoritative counts, collapsed advanced options, live review, and checkpoint handoff",async()=>{
+    vi.mocked(createRegisteredEvent).mockResolvedValue({
+      status:"confirmed",
+      eventId:EVENT,
+      createdAt:"2027-01-01T00:00:00Z",
+      replayed:false,
+      publicationGraceDays:14,
+    });
+    render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled population={guidedPopulation} orgSummary={orgSummary} publicationEligibility="enabled"/>);
+
+    const steps=screen.getByRole("list",{name:"Event creation steps"});
+    expect(within(steps).getByText("Event details")).toBeInTheDocument();
+    expect(within(steps).getByText("Audience")).toBeInTheDocument();
+    expect(within(steps).getByText("Review & save draft")).toBeInTheDocument();
+    expect(within(steps).getByText("Checkpoints & attendance")).toBeInTheDocument();
+
+    // Advanced notes & officer audience are collapsed by default
+    const advancedNotes=screen.getByText(/Advanced setup & draft recovery/i).closest("details");
+    expect(advancedNotes).not.toBeNull();
+    expect(advancedNotes).not.toHaveAttribute("open");
+    const officerDetails=screen.getByText(/Officer audience/i,{selector:"summary span"}).closest("details");
+    expect(officerDetails).not.toBeNull();
+    expect(officerDetails).not.toHaveAttribute("open");
+
+    // Fill details & select audience using authoritative counts
+    fireEvent.change(screen.getByLabelText("Event title"),{target:{value:"Synthetic General Assembly"}});
+    fireEvent.change(screen.getByLabelText("Starts (Philippine time)"),{target:{value:"2027-01-15T08:00"}});
+    fireEvent.change(screen.getByLabelText("Ends (Philippine time)"),{target:{value:"2027-01-15T12:00"}});
+    fireEvent.click(screen.getByRole("button",{name:"Select all BSIT"}));
+
+    const review=screen.getByRole("region",{name:"Review draft event"});
+    expect(within(review).getByText("Synthetic General Assembly")).toBeInTheDocument();
+    expect(within(review).getByText(/BSIT Year 1; BSIT Year 2/)).toBeInTheDocument();
+    expect(within(review).getByText(/32 active students/)).toBeInTheDocument();
+    expect(within(review).getByText(/Save this draft first/i)).toBeInTheDocument();
+
+    fireEvent.submit(screen.getByRole("form",{name:"Create A2 draft event"}));
+    const link=await screen.findByRole("link",{name:"Continue to checkpoints"});
+    expect(link).toHaveAttribute("href",`/organizations/${ORG}/events/${EVENT}/checkpoints?policy=2&obligation=2`);
+    expect(screen.getByText(/Next: configure checkpoints and attendance rules/i)).toBeInTheDocument();
+  });
+
+  it("shows plain-language validation guidance when audience is empty without dispatching",async()=>{
+    render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled population={guidedPopulation} orgSummary={orgSummary}/>);
+    fireEvent.change(screen.getByLabelText("Event title"),{target:{value:"Synthetic Assembly"}});
+    fireEvent.change(screen.getByLabelText("Starts (Philippine time)"),{target:{value:"2027-01-15T08:00"}});
+    fireEvent.change(screen.getByLabelText("Ends (Philippine time)"),{target:{value:"2027-01-15T12:00"}});
+    fireEvent.submit(screen.getByRole("form",{name:"Create A2 draft event"}));
+    const alert=await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Select at least one audience group/i);
+    expect(createRegisteredEvent).not.toHaveBeenCalled();
+  });
+
+  it("explains draft recovery in plain language when an unresolved A2 draft exists",()=>{
+    sessionStorage.setItem(key,JSON.stringify(intent));
+    render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled population={guidedPopulation} orgSummary={orgSummary}/>);
+    expect(screen.getByText(/prevent duplicate drafts/i)).toBeInTheDocument();
+    expect(screen.getByRole("button",{name:"Retry original creation"})).toBeEnabled();
+  });
+
+  it("uses existing schedule and audience validators for step completion without false checkmarks",()=>{
+    render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled population={guidedPopulation} orgSummary={orgSummary}/>);
+    const steps=screen.getByRole("list",{name:"Event creation steps"});
+
+    // Inverted schedule must NOT mark Event details as completed
+    fireEvent.change(screen.getByLabelText("Event title"),{target:{value:"Synthetic General Assembly"}});
+    fireEvent.change(screen.getByLabelText("Starts (Philippine time)"),{target:{value:"2027-01-15T14:00"}});
+    fireEvent.change(screen.getByLabelText("Ends (Philippine time)"),{target:{value:"2027-01-15T12:00"}});
+    expect(within(steps).getByText("Event details").closest("li")).toHaveAttribute("aria-current","step");
+    expect(within(steps).getByText("Event details")).not.toHaveTextContent("(completed)");
+    expect(screen.getByText(/End time must be after start time/i)).toBeInTheDocument();
+
+    // Valid schedule marks Event details completed and advances to Audience
+    fireEvent.change(screen.getByLabelText("Ends (Philippine time)"),{target:{value:"2027-01-15T16:00"}});
+    expect(within(steps).getByText("Event details")).toHaveTextContent("(completed)");
+    expect(within(steps).getByText("Audience").closest("li")).toHaveAttribute("aria-current","step");
+
+    // Regular=selected with 0 pairs + Officer=all_eligible is rejected by audience() and must NOT mark Audience completed
+    fireEvent.change(screen.getByLabelText("Officer audience mode"),{target:{value:"all_eligible"}});
+    expect(within(steps).getByText("Audience")).not.toHaveTextContent("(completed)");
+    expect(within(steps).getByText("Audience").closest("li")).toHaveAttribute("aria-current","step");
+
+    // Disabling regular while officer=all_eligible satisfies audience() and advances to Review & save draft
+    fireEvent.change(screen.getByLabelText("Regular student audience mode"),{target:{value:"disabled"}});
+    expect(within(steps).getByText("Audience")).toHaveTextContent("(completed)");
+    expect(within(steps).getByText("Review & save draft").closest("li")).toHaveAttribute("aria-current","step");
+  });
+
+  it("omits developer-only synthetic policy wording from ordinary checkpoint rate guidance",()=>{
+    render(<form aria-label="Rate inputs"><ObligationRuleFields/></form>);
+    expect(screen.queryByText(/Synthetic policy only/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a consistent saved-draft summary instead of a contradictory reset form and allows starting a fresh draft",async()=>{
+    vi.mocked(createRegisteredEvent).mockResolvedValue({
+      status:"confirmed",
+      eventId:EVENT,
+      createdAt:"2027-01-15T00:00:00Z",
+      replayed:false,
+      publicationGraceDays:14,
+    });
+    render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled population={guidedPopulation} orgSummary={orgSummary} publicationEligibility="enabled"/>);
+
+    fireEvent.change(screen.getByLabelText("Event title"),{target:{value:"Synthetic General Assembly"}});
+    fireEvent.change(screen.getByLabelText("Starts (Philippine time)"),{target:{value:"2027-01-15T14:00"}});
+    fireEvent.change(screen.getByLabelText("Ends (Philippine time)"),{target:{value:"2027-01-15T16:00"}});
+    fireEvent.click(screen.getByRole("button",{name:"Select all BSIT"}));
+    fireEvent.submit(screen.getByRole("form",{name:"Create A2 draft event"}));
+
+    const nextLink=await screen.findByRole("link",{name:"Continue to checkpoints"});
+    expect(nextLink).toHaveAttribute("href",`/organizations/${ORG}/events/${EVENT}/checkpoints?policy=2&obligation=2`);
+    // The form inputs must not remain visible in a mismatched/reset state once the draft is saved
+    expect(screen.queryByLabelText("Event title")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Regular student audience mode")).not.toBeInTheDocument();
+    // Confirmed saved-draft summary reflects the exact persisted draft
+    const savedRegion=screen.getByRole("region",{name:"Saved draft summary"});
+    expect(within(savedRegion).getByText("Synthetic General Assembly")).toBeInTheDocument();
+    expect(within(savedRegion).getByText(/BSIT Year 1; BSIT Year 2/)).toBeInTheDocument();
+
+    // Starting another draft restores a clean, synchronized form with empty title and default selected mode
+    fireEvent.click(screen.getByRole("button",{name:"Create another draft event"}));
+    expect(screen.getByLabelText("Event title")).toHaveValue("");
+    expect(screen.getByLabelText("Regular student audience mode")).toHaveValue("selected");
+    expect(within(screen.getByRole("region",{name:"Review draft event"})).getByText("Not entered yet")).toBeInTheDocument();
+  });
+
+  it("allows compact progress step labels to wrap naturally without truncation",()=>{
+    render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled population={guidedPopulation} orgSummary={orgSummary}/>);
+    const steps=screen.getByRole("list",{name:"Event creation steps"});
+    for(const item of within(steps).getAllByRole("listitem")){
+      expect(item.querySelector(".truncate")).toBeNull();
+    }
+  });
+});

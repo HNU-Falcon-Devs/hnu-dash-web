@@ -26,6 +26,5 @@ export function Header({ initials, panel, collapsed, open, toggleSidebar }: {
       <button type="button" className="dash-avatar dash-focus" aria-label="HNU DASH Account" aria-haspopup="dialog"
         aria-expanded={panel === "account"} onClick={() => open("account")}>{initials}</button>
     </header>
-    <p className="dash-notice"><Icon name="flask" />Closed alpha · Simulated attendance only<span className="sr-only">. Not approved for institutional attendance.</span></p>
   </>;
 }

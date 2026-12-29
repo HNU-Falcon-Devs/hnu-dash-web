@@ -6,15 +6,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
 import { EventFields } from "@/app/organizations/[id]/events/event-form";
-import { formatManila, validateDraftEvent } from "@/app/organizations/[id]/events/validation";
+import { formatManila, manilaLocalToOffset, validateDraftEvent } from "@/app/organizations/[id]/events/validation";
 import { createRegisteredEvent, mutateRegisteredEvent, type SetupKind, type SetupState, type ConfirmedSetupRefresh } from "./entry-actions";
-import { uuid, sameTime } from "./contract";
+import { uuid, sameTime, utc } from "./contract";
 import { useAssignmentAvailability } from "./operations-evidence";
 import { staffLabel,type StaffCandidate,type PublicationEligibility } from "@/lib/pilot-scoped-reads";
 import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/checkpoints/validation";
 import { ENTRY_PAGE_SIZE, parseIntent } from "./entry-contract";
-import { draftObligation, formatPairs, parseObligationIntent, isObligationIntent, isObligationEvent, ruleForm, rules, type Audience, type EntryIntent, type EntryEvent, type Pair, type Rules } from "./obligation-contract";
-import { AudienceFields, AudienceSummary } from "./obligation-fields";
+import { audience, draftObligation, formatPairs, parseObligationIntent, isObligationIntent, isObligationEvent, ruleForm, rules, type Audience, type EntryIntent, type EntryEvent, type Pair, type Rules } from "./obligation-contract";
+import { AudienceFields, AudienceSummary, type AudienceSelectionSummary } from "./obligation-fields";
+import type { PopulationSummary } from "@/lib/institutional-roster";
 
 const initial:SetupState={status:"idle",message:""};
 const field="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950";
@@ -44,8 +45,8 @@ function restore(raw:string|null,actor:string,org:string):EntryIntent|null {
   catch { return null; }
 }
 
-export function RegisteredCreateForm({actor,organizationId,enabled,version=1,population=null,recoveryOnly=false,publicationEligibility=null}:{
-  actor:string;organizationId:string;enabled:boolean;version?:1|2;population?:Pair[]|null;recoveryOnly?:boolean;publicationEligibility?:PublicationEligibility|null;
+export function RegisteredCreateForm({actor,organizationId,enabled,version=1,population=null,orgSummary=null,recoveryOnly=false,publicationEligibility=null}:{
+  actor:string;organizationId:string;enabled:boolean;version?:1|2;population?:Pair[]|null;orgSummary?:PopulationSummary|null;recoveryOnly?:boolean;publicationEligibility?:PublicationEligibility|null;
 }) {
   // Only normalized event setup and a random request UUID are retained; no student,
   // token, credential or evidence data. A new account has a separate storage key.
@@ -57,8 +58,20 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
   const active=useRef(true);
   const locked=useRef(false);
   const feedback=useRef<HTMLParagraphElement>(null);
+  const [draftMeta,setDraftMeta]=useState({title:"",startsAt:"",endsAt:""});
+  const [formResetKey,setFormResetKey]=useState(0);
+  const [dismissedEventId,setDismissedEventId]=useState<string|null>(null);
+  const [audienceSummary,setAudienceSummary]=useState<AudienceSelectionSummary>({
+    regularMode:"selected",
+    officerMode:"disabled",
+    regularPairs:[],
+    officerPairs:[],
+    regularActiveCount:orgSummary?0:null,
+    officerActiveCount:null,
+  });
   useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
-  const [state,action,pending]=useActionState<SetupState & {createdEventId?:string},FormData>(async (_prior, form)=>{
+  type SavedDraft={title:string;startsAt:string;endsAt:string;audience:Audience|null;yearLevels:number[]|null};
+  const [state,action,pending]=useActionState<SetupState & {createdEventId?:string;savedDraft?:SavedDraft},FormData>(async (_prior, form)=>{
     if(locked.current) return {status:"error",message:"Creation request already in flight."};
     locked.current=true;
     try {
@@ -75,7 +88,15 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
         const scope={actorId:actor,organizationId,requestId:crypto.randomUUID()};
         if(version===2) {
           const parsed=population?draftObligation(form,population):null;
-          if(!parsed)return {status:"error",message:"Choose a valid schedule and audience from the current population."};
+          if(!parsed){
+            const rawTitle=String(form.get("title")??"").trim();
+            const parsedFormStart=manilaLocalToOffset(form.get("starts_at"));
+            const parsedFormEnd=manilaLocalToOffset(form.get("ends_at"));
+            if(rawTitle.length<2||rawTitle.length>160||!parsedFormStart||!parsedFormEnd||utc(parsedFormStart)!>=utc(parsedFormEnd)!) {
+              return {status:"error",message:"Enter an event title and a valid schedule (end time must be after start time)."};
+            }
+            return {status:"error",message:"Select at least one audience group (or enable officer attendance) from the organization's roster."};
+          }
           original=parseObligationIntent({...parsed,...scope,obligationVersion:2},actor,organizationId);
         } else {
           const parsed=validateDraftEvent(form);
@@ -95,9 +116,19 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
         return {status:"error",message:"Stored intent changed. Do not issue another request; reconcile with support."};
       if(result.status==="confirmed") {
         writeIntent(key,null);
-        return {status:"success",createdEventId:result.eventId,message:"Backend confirmed the original draft receipt and refreshed event. "+(result.replayed?"Exact replay. ":"")+"Event ID: "+result.eventId+(version===2?(typeof result.publicationGraceDays==="number"
-          ?". Actual event publication enrollment verified: "+result.publicationGraceDays+" day grace period."
-          :". Actual event publication enrollment could not be verified. Check this event's publication grace."):"")};
+        const savedDraft:SavedDraft={
+          title:original.title,
+          startsAt:original.startsAt,
+          endsAt:original.endsAt,
+          audience:isObligationIntent(original)?original.audience:null,
+          yearLevels:isObligationIntent(original)?null:original.yearLevels,
+        };
+        const message=version===2
+          ?"Draft event saved."+(result.replayed?" Matched existing draft.":"")+(typeof result.publicationGraceDays==="number"
+            ?" Attendance publication enabled ("+result.publicationGraceDays+"-day dispute window)."
+            :" Check publication settings on the next screen.")
+          :"Backend confirmed the original draft receipt and refreshed event. "+(result.replayed?"Exact replay. ":"")+"Event ID: "+result.eventId;
+        return {status:"success",createdEventId:result.eventId,savedDraft,message};
       }
       // A definitive Backend rejection proves no creation, including on retry.
       // Ambiguous transport and inaccessible-authority outcomes remain stored.
@@ -111,32 +142,236 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
   const ready=raw!==initialStorage&&raw!==storageFailure;
   const hideRecoveryForm=recoveryOnly&&(raw===initialStorage||ready&&raw===null);
   if(hideRecoveryForm&&!state.message)return null;
-  return <section className="space-y-3">
-    {!enabled&&!recoveryOnly&&<p role="status">New policy-2 creation is disabled by the Backend. Existing registered events and exact creation recovery remain available.</p>}
-    {version===2&&!recoveryOnly&&ready&&raw===null&&<p role="status" className="text-sm">
+
+  const trimmedTitle=draftMeta.title.trim();
+  const parsedStart=manilaLocalToOffset(draftMeta.startsAt);
+  const parsedEnd=manilaLocalToOffset(draftMeta.endsAt);
+  const scheduleInverted=parsedStart!==null&&parsedEnd!==null&&utc(parsedStart)!>=utc(parsedEnd)!;
+  const hasDetails=trimmedTitle.length>=2&&trimmedTitle.length<=160&&parsedStart!==null&&parsedEnd!==null&&utc(parsedStart)!<utc(parsedEnd)!;
+  const hasAudience=audience(
+    {
+      regular:{mode:audienceSummary.regularMode,pairs:audienceSummary.regularPairs},
+      officer:{mode:audienceSummary.officerMode,pairs:audienceSummary.officerPairs},
+    },
+    population??undefined,
+  )!==null;
+  const draftSaved=state.status==="success"&&Boolean(state.createdEventId)&&dismissedEventId!==state.createdEventId;
+  const startAnotherDraft=()=>{
+    setDismissedEventId(state.createdEventId??null);
+    setDraftMeta({title:"",startsAt:"",endsAt:""});
+    setAudienceSummary({
+      regularMode:"selected",
+      officerMode:"disabled",
+      regularPairs:[],
+      officerPairs:[],
+      regularActiveCount:orgSummary?0:null,
+      officerActiveCount:null,
+    });
+    setFormResetKey(k=>k+1);
+  };
+  const guidedSteps=[
+    {label:"Event details",done:draftSaved||hasDetails,current:!draftSaved&&!hasDetails},
+    {label:"Audience",done:draftSaved||hasAudience,current:!draftSaved&&hasDetails&&!hasAudience},
+    {label:"Review & save draft",done:draftSaved,current:!draftSaved&&hasDetails&&hasAudience},
+    {label:"Checkpoints & attendance",done:false,current:draftSaved},
+  ];
+  const syncMeta=(formEl:HTMLFormElement)=>{
+    const fd=new FormData(formEl);
+    setDraftMeta({
+      title:String(fd.get("title")??""),
+      startsAt:String(fd.get("starts_at")??""),
+      endsAt:String(fd.get("ends_at")??""),
+    });
+  };
+  const formatPreviewSchedule=()=>{
+    if(!draftMeta.startsAt||!draftMeta.endsAt) return "Choose start and end times (Asia/Manila)";
+    if(!parsedStart||!parsedEnd) return `${draftMeta.startsAt} – ${draftMeta.endsAt}`;
+    return `${formatManila(parsedStart)} – ${formatManila(parsedEnd)} (Asia/Manila)`;
+  };
+
+  return <section className="space-y-4">
+    {version===2&&!recoveryOnly&&(
+      <ol aria-label="Event creation steps" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {guidedSteps.map((step,idx)=>(
+          <li
+            key={step.label}
+            aria-current={step.current?"step":undefined}
+            className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium ${
+              step.current
+                ?"border-2 border-dash-focus bg-dash-brand-soft font-semibold text-dash-brand-text"
+                :step.done
+                  ?"border-dash-success-fg/25 bg-dash-success-bg/70 text-dash-success-fg"
+                  :"border-dashed border-dash-border bg-dash-surface text-dash-muted"
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold tabular-nums ${
+                step.current
+                  ?"border-dash-focus bg-dash-primary text-dash-on-primary"
+                  :step.done
+                    ?"border-dash-success-fg bg-dash-success-fg/15 text-dash-success-fg"
+                    :"border-current"
+              }`}
+            >
+              {step.done?"✓":idx+1}
+            </span>
+            <span className="min-w-0 leading-snug">
+              {step.label}
+              <span className="sr-only">
+                {step.current?" (current step)":step.done?" (completed)":" (upcoming)"}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    )}
+    {!enabled&&!recoveryOnly&&<p role="status" className="rounded-lg border border-dash-warning-fg/25 bg-dash-warning-bg px-3.5 py-2.5 text-sm text-dash-warning-fg">New event creation is currently disabled for this organization. Existing events and pending draft recovery remain available.</p>}
+    {version===2&&!recoveryOnly&&ready&&raw===null&&!draftSaved&&<p role="status" className="rounded-lg border border-dash-border bg-dash-elevated/40 px-3.5 py-2.5 text-sm text-dash-muted">
       {publicationEligibility==="enabled"?"Publication is enabled at this read: a new event would enroll for original attendance publication."
         :publicationEligibility==="disabled"?"Warning: publication is disabled at this read. A new event would not enroll for original attendance publication."
         :publicationEligibility==="unavailable"?"Creation gates were closed at the publication check. Publication eligibility is unavailable."
-        :"Publication eligibility could not be verified."} Gates can change before creation. Only the created event&apos;s publication grace confirms its enrollment.
+        :"Publication eligibility could not be verified."} Settings can change before saving; the saved event confirms final publication details.
     </p>}
-    {!hideRecoveryForm&&(foreignIntent?<p role="status">An unresolved request belongs to the other obligation version. Reconcile it there before creating any new event.</p>:raw===storageFailure||ready&&raw!==null&&!intent
-      ? <p role="alert">Creation intent storage is unavailable or invalid. No new request will be sent. Resolve the original workflow with support.</p>
-      : <form action={action} aria-label={recoveryOnly?"Recover pending historical event creation":version===2?"Create A2 draft event":"Create draft event"} className="space-y-4" aria-busy={pending}>
-        {intent ? <fieldset disabled={pending} className="space-y-3">
-          <legend>Unresolved original creation request</legend>
-          <p>{intent.title} · {formatManila(intent.startsAt)} – {formatManila(intent.endsAt)}</p>
-          {isObligationIntent(intent)?<AudienceSummary value={intent.audience}/>:<p>Years {intent.yearLevels.join(", ")}</p>}
-          <p>Request: {intent.requestId}. Only this original payload can be retried, even if creation is now disabled.</p>
-          <label className="flex gap-2"><input type="checkbox" name="retry_exact" value="yes" required/> Retry this exact original request.</label>
+    {version===2&&!recoveryOnly&&!draftSaved&&(
+      <details className="rounded-lg border border-dash-border bg-dash-surface px-3.5 py-2.5 text-sm">
+        <summary className="dash-focus min-h-9 cursor-pointer py-1 font-medium text-foreground">
+          Advanced setup &amp; draft recovery notes
+        </summary>
+        <div className="mt-2 space-y-2 border-t border-dash-border pt-2.5 text-xs text-dash-muted">
+          <p>
+            <strong className="font-semibold text-foreground">Draft first, checkpoints next:</strong> Saving creates an unfrozen DRAFT event. Nothing is published or frozen until you add checkpoints, preview the roster, and explicitly freeze it.
+          </p>
+          <p>
+            <strong className="font-semibold text-foreground">How draft recovery works:</strong> If saving is interrupted by a network error or timeout, DASH keeps your exact creation request in this browser tab so you can safely retry it without creating duplicate drafts.
+          </p>
+        </div>
+      </details>
+    )}
+    {!hideRecoveryForm&&!draftSaved&&(foreignIntent?<p role="status" className="rounded-lg border border-dash-warning-fg/25 bg-dash-warning-bg px-3.5 py-2.5 text-sm text-dash-warning-fg">An unresolved request belongs to the other obligation version. Reconcile it there before creating any new event.</p>:raw===storageFailure||ready&&raw!==null&&!intent
+      ? <p role="alert" className="rounded-lg border border-dash-error-fg/25 bg-dash-error-bg px-3.5 py-2.5 text-sm text-dash-error-fg">Creation intent storage is unavailable or invalid. No new request will be sent. Resolve the original workflow with support.</p>
+      : <form
+          key={formResetKey}
+          action={action}
+          aria-label={recoveryOnly?"Recover pending historical event creation":version===2?"Create A2 draft event":"Create draft event"}
+          className="space-y-5"
+          aria-busy={pending}
+          onChange={e=>syncMeta(e.currentTarget)}
+          onInput={e=>syncMeta(e.currentTarget)}
+        >
+        {intent ? <fieldset disabled={pending} className="space-y-3 rounded-xl border border-dash-warning-fg/30 bg-dash-warning-bg/50 p-4">
+          <legend className="px-1 text-sm font-semibold text-foreground">Unresolved original creation request</legend>
+          <p className="text-sm text-foreground">
+            An earlier draft save did not receive a final confirmation. To prevent duplicate drafts, DASH saved your exact original request below. Retry it to confirm whether the draft was already created or submit it now.
+          </p>
+          <p className="text-sm font-medium text-foreground">{intent.title} · {formatManila(intent.startsAt)} – {formatManila(intent.endsAt)}</p>
+          {isObligationIntent(intent)?<AudienceSummary value={intent.audience}/>:<p className="text-sm text-dash-muted">Years {intent.yearLevels.join(", ")}</p>}
+          <p className="text-xs text-dash-muted">Request: {intent.requestId}. Only this original payload can be retried, even if creation is now disabled.</p>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="retry_exact" value="yes" required className="mt-0.5 accent-dash-primary"/> Retry this exact original request.</label>
           <Button type="submit" isLoading={pending}>Retry original creation</Button>
-        </fieldset> : enabled&&<fieldset disabled={!ready||pending} className="space-y-4">
-          <EventFields includeYears={version===1} idPrefix={version===2?"create-a2":undefined}/>
-          {version===2&&population&&<AudienceFields population={population}/>}
-          <Button type="submit" isLoading={pending}>{version===2?"Create A2 draft event":"Create draft event"}</Button>
+        </fieldset> : enabled&&<fieldset disabled={!ready||pending} className="space-y-5">
+          <div className="space-y-4">
+            {version===2&&<h4 className="text-sm font-semibold text-foreground">1. Event details &amp; schedule</h4>}
+            <EventFields includeYears={version===1} idPrefix={version===2?"create-a2":undefined}/>
+          </div>
+          {version===2&&population&&(
+            <div className="space-y-3 border-t border-dash-border pt-4">
+              <h4 className="text-sm font-semibold text-foreground">2. Audience from authorized roster</h4>
+              <AudienceFields population={population} orgSummary={orgSummary} onSelectionChange={setAudienceSummary}/>
+            </div>
+          )}
+          {version===2&&(
+            <section aria-label="Review draft event" className="space-y-3 rounded-xl border border-dash-border bg-dash-elevated/40 p-4">
+              <h4 className="text-sm font-semibold text-foreground">3. Review &amp; save draft</h4>
+              <dl className="grid gap-2 text-sm sm:grid-cols-2">
+                <div>
+                  <dt className="text-xs font-medium text-dash-muted">Event title</dt>
+                  <dd className="mt-0.5 font-medium text-foreground">{draftMeta.title.trim()||"Not entered yet"}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-dash-muted">Schedule</dt>
+                  <dd className="mt-0.5 text-foreground">
+                    {formatPreviewSchedule()}
+                    {scheduleInverted&&<span className="mt-1 block text-xs font-medium text-dash-error-fg">End time must be after start time.</span>}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-dash-muted">Regular student audience</dt>
+                  <dd className="mt-0.5 text-foreground">
+                    {audienceSummary.regularMode==="disabled"
+                      ?"Disabled"
+                      :audienceSummary.regularPairs.length===0
+                        ?"None selected yet"
+                        :audienceSummary.regularPairs.map(p=>`${p.program_code} Year ${p.year_level}`).join("; ")}
+                    {audienceSummary.regularMode==="selected"&&audienceSummary.regularActiveCount!==null&&audienceSummary.regularPairs.length>0&&(
+                      <span className="ml-1.5 text-xs tabular-nums text-dash-muted">
+                        ({audienceSummary.regularActiveCount.toLocaleString()} active {audienceSummary.regularActiveCount===1?"student":"students"})
+                      </span>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-dash-muted">Officer audience</dt>
+                  <dd className="mt-0.5 text-foreground">
+                    {audienceSummary.officerMode==="disabled"
+                      ?"Disabled"
+                      :audienceSummary.officerMode==="all_eligible"
+                        ?"All eligible officers within population"
+                        :audienceSummary.officerPairs.length===0
+                          ?"None selected yet"
+                          :audienceSummary.officerPairs.map(p=>`${p.program_code} Year ${p.year_level}`).join("; ")}
+                  </dd>
+                </div>
+              </dl>
+              <p className="text-xs text-dash-muted">
+                Save this draft first. On the next screen, configure checkpoints and attendance rules before previewing and freezing the roster.
+              </p>
+            </section>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" isLoading={pending}>{version===2?"Create A2 draft event":"Create draft event"}</Button>
+          </div>
         </fieldset>}
       </form>)}
-    {state.message&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite">{state.message}</p>}
-    {state.status==="success"&&state.createdEventId&&<Link className="dash-focus inline-flex min-h-11 items-center rounded-lg border border-dash-control px-4 text-sm font-semibold hover:bg-dash-elevated" href={`/organizations/${organizationId}/events/${state.createdEventId}/checkpoints?policy=2${version===2?"&obligation=2":""}`}>Continue to checkpoints</Link>}
+    {state.message&&(draftSaved||state.status!=="success")&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite"
+      className={state.status==="success"
+        ?"rounded-lg border border-dash-success-fg/25 bg-dash-success-bg px-3.5 py-2.5 text-sm text-dash-success-fg"
+        :"rounded-lg border border-dash-error-fg/25 bg-dash-error-bg px-3.5 py-2.5 text-sm text-dash-error-fg"}>
+      {state.message}
+    </p>}
+    {draftSaved&&state.createdEventId&&(
+      <section aria-label="Saved draft summary" className="space-y-4 rounded-xl border border-dash-focus/30 bg-dash-brand-soft/45 p-4">
+        {state.savedDraft&&(
+          <dl className="grid gap-2.5 text-sm sm:grid-cols-2">
+            <div>
+              <dt className="text-xs font-medium text-dash-muted">Saved event</dt>
+              <dd className="mt-0.5 font-semibold text-foreground">{state.savedDraft.title}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium text-dash-muted">Schedule</dt>
+              <dd className="mt-0.5 text-foreground">{formatManila(state.savedDraft.startsAt)} – {formatManila(state.savedDraft.endsAt)} (Asia/Manila)</dd>
+            </div>
+            <div className="sm:col-span-2">
+              <dt className="text-xs font-medium text-dash-muted">Saved audience</dt>
+              <dd className="mt-0.5 text-foreground">
+                {state.savedDraft.audience
+                  ?<AudienceSummary value={state.savedDraft.audience}/>
+                  :<span>Years {state.savedDraft.yearLevels?.join(", ")}</span>}
+              </dd>
+            </div>
+          </dl>
+        )}
+        <div className="flex flex-col gap-3 border-t border-dash-border pt-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-foreground">
+            <strong className="font-semibold">Draft saved.</strong> Next: configure checkpoints and attendance rules before previewing and freezing the roster.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link className="dash-focus inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-dash-primary px-4 text-sm font-semibold text-dash-on-primary no-underline shadow-xs hover:brightness-95 dark:hover:brightness-110" href={`/organizations/${organizationId}/events/${state.createdEventId}/checkpoints?policy=2${version===2?"&obligation=2":""}`}>Continue to checkpoints</Link>
+            {!recoveryOnly&&enabled&&<Button type="button" variant="outline" onClick={startAnotherDraft}>Create another draft event</Button>}
+          </div>
+        </div>
+      </section>
+    )}
   </section>;
 }
 

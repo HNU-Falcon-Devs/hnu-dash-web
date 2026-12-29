@@ -12,6 +12,7 @@ import { EditDraftEventForm } from "./event-form";
 import { entryList, obligationList, readPublicationEligibility } from "@/features/offline-v2/entry-server";
 import { ENTRY_PAGE_SIZE, entryOffset } from "@/features/offline-v2/entry-contract";
 import { EntryPager, RegisteredCreateForm } from "@/features/offline-v2/entry-forms";
+import { readPopulationSummary } from "@/lib/institutional-roster";
 
 export const dynamic = "force-dynamic";
 
@@ -96,7 +97,13 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
   const successor=historical?.actor===auth.actor?historical:null;
   const a2 = !organizationError && organization && canManage ? await obligationList(id,obligationOffset,identity) : null;
   const scopedA2=a2?.actor===auth.actor&&a2.email===auth.email?a2:null;
-  const publicationEligibility=scopedA2?await readPublicationEligibility(identity,id):null;
+  const [publicationEligibility, orgSummaryResult] = scopedA2
+    ? await Promise.all([
+        readPublicationEligibility(identity, id),
+        readPopulationSummary(auth.client, id),
+      ])
+    : [null, null];
+  const orgSummary = orgSummaryResult && orgSummaryResult.status === "ok" ? orgSummaryResult.data : null;
   const account = await readAccount(auth);
   const affiliation = account?.affiliations.find(a => a.organization_id === id);
   const canReview = affiliation ? await hasReviewTab(auth, id, affiliation.role, !!account?.student) : false;
@@ -132,13 +139,13 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                     <RegisteredCreateForm key={auth.actor+":"+id+":legacy-recovery"} actor={auth.actor}
                       organizationId={id} enabled={false} version={1} recoveryOnly/>
 
-                <Card><CardHeader><CardTitle>A2 obligation events</CardTitle></CardHeader><CardContent className="space-y-4">
+                <Card><CardHeader><CardTitle>Organization events</CardTitle></CardHeader><CardContent className="space-y-4">
                   {scopedA2&&<div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-sm">Current events first on this page. Finalized events remain available below.</p>
+                    <p className="text-sm">Current events appear first. Finalized events remain available below.</p>
                     <Link href="#create-a2" className={primaryAction}>{scopedA2.creation_enabled&&!!scopedA2.population?.length?"Create or recover A2 draft":"Creation status and recovery"}</Link>
                   </div>}
-                  {!scopedA2?<p role="status">A2 event discovery unavailable. No fallback creation is offered.</p>:<>
-                    {scopedA2.items.length===0?<p className="text-sm text-dash-muted">No A2 events on this page.</p>:<ul aria-label="A2 obligation events" className="divide-y divide-dash-border">
+                  {!scopedA2?<p role="status">Events are currently unavailable. Reload to try again.</p>:<>
+                    {scopedA2.items.length===0?<p className="text-sm text-dash-muted">No events on this page yet.</p>:<ul aria-label="A2 obligation events" className="divide-y divide-dash-border">
                       {[...scopedA2.items.filter(event=>event.state!=="FINALIZED"),...scopedA2.items.filter(event=>event.state==="FINALIZED")].map(event=>{
                         const frozen = event.roster_frozen_at !== null;
                         const hint = eventNextStep(event.state, frozen);
@@ -150,7 +157,7 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                             <Badge variant={frozen ? "success" : "outline"}>{frozen ? "Roster frozen" : "Draft roster"}</Badge>
                           </div>
                         </div>
-                        <p className="text-sm text-dash-muted">{formatManila(event.starts_at)} – {formatManila(event.ends_at)} · Policy 2 / obligation 2</p>
+                        <p className="text-sm text-dash-muted">{formatManila(event.starts_at)} – {formatManila(event.ends_at)}</p>
                         {hint && <p className="text-xs font-medium text-dash-muted">{hint}</p>}
                         <nav aria-label={event.title+" management"} className="grid gap-2 sm:flex sm:flex-wrap text-sm">
                           <Link className={event.state==="DRAFT"&&!frozen?primaryAction:eventAction} href={root+"/"+event.event_id+"/checkpoints?policy=2&obligation=2"}>{event.state==="DRAFT"&&!frozen?"View checkpoints and edit draft":"View checkpoints"}</Link>
@@ -165,10 +172,10 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                     </ul>}
                     <EntryPager root={obligationHref} offset={obligationOffset} hasNext={obligationOffset+ENTRY_PAGE_SIZE<scopedA2.total} name="A2 events"/>
                     <div id="create-a2" className="scroll-mt-4 border-t border-dash-control pt-4 space-y-3">
-                    <h3 className="font-semibold">Create A2 draft event</h3>
-                    {(!scopedA2.population||scopedA2.population.length===0)&&<p>Configure organization population before new A2 creation.</p>}
+                    <h3 className="font-semibold">Create draft event</h3>
+                    {(!scopedA2.population||scopedA2.population.length===0)&&<p className="text-sm text-dash-muted">Configure the organization&apos;s roster population before creating a new event.</p>}
                     <RegisteredCreateForm key={scopedA2.actor+":"+id+":a2"} actor={scopedA2.actor} organizationId={id} version={2}
-                      population={scopedA2.population} publicationEligibility={publicationEligibility} enabled={scopedA2.creation_enabled&&!!scopedA2.population?.length}/>
+                      population={scopedA2.population} orgSummary={orgSummary} publicationEligibility={publicationEligibility} enabled={scopedA2.creation_enabled&&!!scopedA2.population?.length}/>
                     </div>
                   </>}
                 </CardContent></Card>

@@ -21,7 +21,7 @@ describe("protected home page", () => {
     render(<Providers>{await Home()}</Providers>);
     expect(screen.getByRole("heading", { name: "Upcoming events" })).toBeVisible();
     expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/events");
-    expect(screen.getAllByText(/Closed alpha/)).toHaveLength(1);
+    expect(screen.queryByText(/Closed alpha/)).not.toBeInTheDocument();
     const account = screen.getByRole("button", { name: "HNU DASH Account" });
     account.focus();
     fireEvent.click(account);
