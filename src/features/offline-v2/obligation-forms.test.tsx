@@ -393,4 +393,37 @@ describe("guided A2 event creation UX",()=>{
     expect(screen.getByText(/prevent duplicate drafts/i)).toBeInTheDocument();
     expect(screen.getByRole("button",{name:"Retry original creation"})).toBeEnabled();
   });
+
+  it("uses existing schedule and audience validators for step completion without false checkmarks",()=>{
+    render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled population={guidedPopulation} orgSummary={orgSummary}/>);
+    const steps=screen.getByRole("list",{name:"Event creation steps"});
+
+    // Inverted schedule must NOT mark Event details as completed
+    fireEvent.change(screen.getByLabelText("Event title"),{target:{value:"Synthetic General Assembly"}});
+    fireEvent.change(screen.getByLabelText("Starts (Philippine time)"),{target:{value:"2027-01-15T14:00"}});
+    fireEvent.change(screen.getByLabelText("Ends (Philippine time)"),{target:{value:"2027-01-15T12:00"}});
+    expect(within(steps).getByText("Event details").closest("li")).toHaveAttribute("aria-current","step");
+    expect(within(steps).getByText("Event details")).not.toHaveTextContent("(completed)");
+    expect(screen.getByText(/End time must be after start time/i)).toBeInTheDocument();
+
+    // Valid schedule marks Event details completed and advances to Audience
+    fireEvent.change(screen.getByLabelText("Ends (Philippine time)"),{target:{value:"2027-01-15T16:00"}});
+    expect(within(steps).getByText("Event details")).toHaveTextContent("(completed)");
+    expect(within(steps).getByText("Audience").closest("li")).toHaveAttribute("aria-current","step");
+
+    // Regular=selected with 0 pairs + Officer=all_eligible is rejected by audience() and must NOT mark Audience completed
+    fireEvent.change(screen.getByLabelText("Officer audience mode"),{target:{value:"all_eligible"}});
+    expect(within(steps).getByText("Audience")).not.toHaveTextContent("(completed)");
+    expect(within(steps).getByText("Audience").closest("li")).toHaveAttribute("aria-current","step");
+
+    // Disabling regular while officer=all_eligible satisfies audience() and advances to Review & save draft
+    fireEvent.change(screen.getByLabelText("Regular student audience mode"),{target:{value:"disabled"}});
+    expect(within(steps).getByText("Audience")).toHaveTextContent("(completed)");
+    expect(within(steps).getByText("Review & save draft").closest("li")).toHaveAttribute("aria-current","step");
+  });
+
+  it("omits developer-only synthetic policy wording from ordinary checkpoint rate guidance",()=>{
+    render(<form aria-label="Rate inputs"><ObligationRuleFields/></form>);
+    expect(screen.queryByText(/Synthetic policy only/i)).not.toBeInTheDocument();
+  });
 });

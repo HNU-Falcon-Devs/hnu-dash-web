@@ -157,7 +157,7 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                             <Badge variant={frozen ? "success" : "outline"}>{frozen ? "Roster frozen" : "Draft roster"}</Badge>
                           </div>
                         </div>
-                        <p className="text-sm text-dash-muted">{formatManila(event.starts_at)} – {formatManila(event.ends_at)} · Policy 2 / obligation 2</p>
+                        <p className="text-sm text-dash-muted">{formatManila(event.starts_at)} – {formatManila(event.ends_at)}</p>
                         {hint && <p className="text-xs font-medium text-dash-muted">{hint}</p>}
                         <nav aria-label={event.title+" management"} className="grid gap-2 sm:flex sm:flex-wrap text-sm">
                           <Link className={event.state==="DRAFT"&&!frozen?primaryAction:eventAction} href={root+"/"+event.event_id+"/checkpoints?policy=2&obligation=2"}>{event.state==="DRAFT"&&!frozen?"View checkpoints and edit draft":"View checkpoints"}</Link>

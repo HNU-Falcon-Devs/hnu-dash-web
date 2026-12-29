@@ -890,7 +890,7 @@ export function ObligationRuleFields({ value }: { value?: Rules }) {
         </div>
       ))}
       <p className="text-xs text-dash-muted">
-        Integer centavos only, 0–1,000,000 (₱0.00–₱10,000.00). 100 centavos = ₱1.00. Optional must be zero; required zero is valid. Synthetic policy only.
+        Integer centavos only, 0–1,000,000 (₱0.00–₱10,000.00). 100 centavos = ₱1.00. Optional must be zero; required zero is valid.
       </p>
     </fieldset>
   );

@@ -6,14 +6,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
 import { EventFields } from "@/app/organizations/[id]/events/event-form";
-import { formatManila, validateDraftEvent } from "@/app/organizations/[id]/events/validation";
+import { formatManila, manilaLocalToOffset, validateDraftEvent } from "@/app/organizations/[id]/events/validation";
 import { createRegisteredEvent, mutateRegisteredEvent, type SetupKind, type SetupState, type ConfirmedSetupRefresh } from "./entry-actions";
-import { uuid, sameTime } from "./contract";
+import { uuid, sameTime, utc } from "./contract";
 import { useAssignmentAvailability } from "./operations-evidence";
 import { staffLabel,type StaffCandidate,type PublicationEligibility } from "@/lib/pilot-scoped-reads";
 import { validateCheckpoint } from "@/app/organizations/[id]/events/[eventId]/checkpoints/validation";
 import { ENTRY_PAGE_SIZE, parseIntent } from "./entry-contract";
-import { draftObligation, formatPairs, parseObligationIntent, isObligationIntent, isObligationEvent, ruleForm, rules, type Audience, type EntryIntent, type EntryEvent, type Pair, type Rules } from "./obligation-contract";
+import { audience, draftObligation, formatPairs, parseObligationIntent, isObligationIntent, isObligationEvent, ruleForm, rules, type Audience, type EntryIntent, type EntryEvent, type Pair, type Rules } from "./obligation-contract";
 import { AudienceFields, AudienceSummary, type AudienceSelectionSummary } from "./obligation-fields";
 import type { PopulationSummary } from "@/lib/institutional-roster";
 
@@ -87,9 +87,9 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
           const parsed=population?draftObligation(form,population):null;
           if(!parsed){
             const rawTitle=String(form.get("title")??"").trim();
-            const rawStart=String(form.get("starts_at")??"");
-            const rawEnd=String(form.get("ends_at")??"");
-            if(rawTitle.length<2||!rawStart||!rawEnd||Date.parse(rawEnd)<=Date.parse(rawStart)) {
+            const parsedFormStart=manilaLocalToOffset(form.get("starts_at"));
+            const parsedFormEnd=manilaLocalToOffset(form.get("ends_at"));
+            if(rawTitle.length<2||rawTitle.length>160||!parsedFormStart||!parsedFormEnd||utc(parsedFormStart)!>=utc(parsedFormEnd)!) {
               return {status:"error",message:"Enter an event title and a valid schedule (end time must be after start time)."};
             }
             return {status:"error",message:"Select at least one audience group (or enable officer attendance) from the organization's roster."};
@@ -130,10 +130,18 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
   const hideRecoveryForm=recoveryOnly&&(raw===initialStorage||ready&&raw===null);
   if(hideRecoveryForm&&!state.message)return null;
 
-  const hasDetails=draftMeta.title.trim().length>=2&&draftMeta.startsAt.length>0&&draftMeta.endsAt.length>0;
-  const hasAudience=(audienceSummary.regularMode==="selected"&&audienceSummary.regularPairs.length>0)||
-    audienceSummary.officerMode==="all_eligible"||
-    (audienceSummary.officerMode==="selected"&&audienceSummary.officerPairs.length>0);
+  const trimmedTitle=draftMeta.title.trim();
+  const parsedStart=manilaLocalToOffset(draftMeta.startsAt);
+  const parsedEnd=manilaLocalToOffset(draftMeta.endsAt);
+  const scheduleInverted=parsedStart!==null&&parsedEnd!==null&&utc(parsedStart)!>=utc(parsedEnd)!;
+  const hasDetails=trimmedTitle.length>=2&&trimmedTitle.length<=160&&parsedStart!==null&&parsedEnd!==null&&utc(parsedStart)!<utc(parsedEnd)!;
+  const hasAudience=audience(
+    {
+      regular:{mode:audienceSummary.regularMode,pairs:audienceSummary.regularPairs},
+      officer:{mode:audienceSummary.officerMode,pairs:audienceSummary.officerPairs},
+    },
+    population??undefined,
+  )!==null;
   const draftSaved=state.status==="success"&&Boolean(state.createdEventId);
   const guidedSteps=[
     {label:"Event details",done:draftSaved||hasDetails,current:!draftSaved&&!hasDetails},
@@ -151,10 +159,8 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
   };
   const formatPreviewSchedule=()=>{
     if(!draftMeta.startsAt||!draftMeta.endsAt) return "Choose start and end times (Asia/Manila)";
-    const startIso=draftMeta.startsAt.length===16?draftMeta.startsAt+":00+08:00":draftMeta.startsAt;
-    const endIso=draftMeta.endsAt.length===16?draftMeta.endsAt+":00+08:00":draftMeta.endsAt;
-    if(Number.isNaN(Date.parse(startIso))||Number.isNaN(Date.parse(endIso))) return `${draftMeta.startsAt} – ${draftMeta.endsAt}`;
-    return `${formatManila(startIso)} – ${formatManila(endIso)} (Asia/Manila)`;
+    if(!parsedStart||!parsedEnd) return `${draftMeta.startsAt} – ${draftMeta.endsAt}`;
+    return `${formatManila(parsedStart)} – ${formatManila(parsedEnd)} (Asia/Manila)`;
   };
 
   return <section className="space-y-4">
@@ -257,7 +263,10 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
                 </div>
                 <div>
                   <dt className="text-xs font-medium text-dash-muted">Schedule</dt>
-                  <dd className="mt-0.5 text-foreground">{formatPreviewSchedule()}</dd>
+                  <dd className="mt-0.5 text-foreground">
+                    {formatPreviewSchedule()}
+                    {scheduleInverted&&<span className="mt-1 block text-xs font-medium text-dash-error-fg">End time must be after start time.</span>}
+                  </dd>
                 </div>
                 <div>
                   <dt className="text-xs font-medium text-dash-muted">Regular student audience</dt>

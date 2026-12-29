@@ -102,8 +102,8 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
       <Link className="dash-link -ml-2 text-sm" href={"/organizations/"+org+"/events"}><Icon name="back" />Back to organization events</Link>
       {!d?<p role="alert" className="rounded-lg border border-dash-error-fg/25 bg-dash-error-bg px-4 py-3 text-sm text-dash-error-fg">Registered policy-2 event is unavailable or access is denied. <Link href={href(section)} className="font-semibold underline">Retry scoped read</Link></p>:<>
         <div className="space-y-3">
-          <h2 className="dash-title">{d.title} — {section}</h2>
-          <div className="flex flex-wrap gap-2"><Badge variant="outline">Policy 2</Badge><Badge variant="outline">Obligation version {version}</Badge>{section==="operations"&&organizer?<OperationsStateBadge initial={d.state} eventId={d.event_id}/>:<Badge variant={d.state==="DRAFT"?"warning":d.state==="OPEN"?"success":d.state==="SYNCING"?"info":"default"} dot>{d.state}</Badge>}
+          <h2 className="dash-title">{d.title} — {section==="checkpoints"?"Checkpoints":section==="roster"?"Roster":"Staff & operations"}</h2>
+          <div className="flex flex-wrap gap-2">{section==="operations"&&organizer?<OperationsStateBadge initial={d.state} eventId={d.event_id}/>:<Badge variant={d.state==="DRAFT"?"warning":d.state==="OPEN"?"success":d.state==="SYNCING"?"info":"default"} dot>{d.state}</Badge>}
             <Badge variant={d.roster_frozen_at?"success":"outline"}>{d.roster_frozen_at?"Frozen roster":"Roster not frozen"}</Badge></div>
           <p className="text-sm text-dash-muted">{formatManila(d.starts_at)} – {formatManila(d.ends_at)} (Asia/Manila) {isObligationEvent(d)?" · Category-based audience":" · Years "+d.target_year_levels.join(", ")}</p>
           {isObligationEvent(d)&&<AudienceSummary value={d.audience}/>}
