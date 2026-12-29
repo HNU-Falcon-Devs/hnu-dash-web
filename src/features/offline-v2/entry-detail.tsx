@@ -16,6 +16,7 @@ import { OperationsEvidenceProvider, OperationsStateBadge, StaffAccounting, Oper
 import { isObligationEvent, routeObligation, rules } from "./obligation-contract";
 import { AudienceFields, AudienceSummary, ObligationRuleFields, RuleSummary } from "./obligation-fields";
 import { ObligationPreview } from "./obligation-preview";
+import { readPopulationSummary } from "@/lib/institutional-roster";
 
 export type EntryQuery=Record<string,string|string[]|undefined>;
 type Section="checkpoints"|"roster"|"operations";
@@ -56,7 +57,7 @@ function LifecycleStepper({ state, hasCheckpoints, frozen }: { state: string; ha
           >
             {step.done ? "✓" : idx + 1}
           </span>
-          <span className="min-w-0 truncate">
+          <span className="min-w-0 leading-snug">
             {step.label}
             <span className="sr-only">
               {step.current ? " (current step)" : step.done ? " (completed)" : " (upcoming)"}
@@ -77,7 +78,13 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
   const root="/organizations/"+org+"/events/"+event;
   const d=context?.detail;
   const a2=d&&isObligationEvent(d);
-  const population=context&&a2&&section==="checkpoints"&&d.capabilities.can_edit?await scopedPopulation(context,org):null;
+  const [population, orgSummaryResult] = context&&a2&&section==="checkpoints"&&d.capabilities.can_edit
+    ? await Promise.all([
+        scopedPopulation(context,org),
+        readPopulationSummary(context.client, org),
+      ])
+    : [null, null];
+  const orgSummary = orgSummaryResult && orgSummaryResult.status === "ok" ? orgSummaryResult.data : null;
   const publicationGrace=context&&a2&&section==="checkpoints"?await readPublicationGrace(context):null;
   const rosterOffset=entryOffset(query.page);
   const staffOffset=entryOffset(query.staff_page);
@@ -95,8 +102,8 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
       <Link className="dash-link -ml-2 text-sm" href={"/organizations/"+org+"/events"}><Icon name="back" />Back to organization events</Link>
       {!d?<p role="alert" className="rounded-lg border border-dash-error-fg/25 bg-dash-error-bg px-4 py-3 text-sm text-dash-error-fg">Registered policy-2 event is unavailable or access is denied. <Link href={href(section)} className="font-semibold underline">Retry scoped read</Link></p>:<>
         <div className="space-y-3">
-          <h2 className="dash-title">{d.title} — {section}</h2>
-          <div className="flex flex-wrap gap-2"><Badge variant="outline">Policy 2</Badge><Badge variant="outline">Obligation version {version}</Badge>{section==="operations"&&organizer?<OperationsStateBadge initial={d.state} eventId={d.event_id}/>:<Badge variant={d.state==="DRAFT"?"warning":d.state==="OPEN"?"success":d.state==="SYNCING"?"info":"default"} dot>{d.state}</Badge>}
+          <h2 className="dash-title">{d.title} — {section==="checkpoints"?"Checkpoints":section==="roster"?"Roster":"Staff & operations"}</h2>
+          <div className="flex flex-wrap gap-2">{section==="operations"&&organizer?<OperationsStateBadge initial={d.state} eventId={d.event_id}/>:<Badge variant={d.state==="DRAFT"?"warning":d.state==="OPEN"?"success":d.state==="SYNCING"?"info":"default"} dot>{d.state}</Badge>}
             <Badge variant={d.roster_frozen_at?"success":"outline"}>{d.roster_frozen_at?"Frozen roster":"Roster not frozen"}</Badge></div>
           <p className="text-sm text-dash-muted">{formatManila(d.starts_at)} – {formatManila(d.ends_at)} (Asia/Manila) {isObligationEvent(d)?" · Category-based audience":" · Years "+d.target_year_levels.join(", ")}</p>
           {isObligationEvent(d)&&<AudienceSummary value={d.audience}/>}
@@ -118,11 +125,11 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
           {d.capabilities.can_edit&&<Card><CardHeader><CardTitle>Edit draft</CardTitle></CardHeader><CardContent>
             {isObligationEvent(d)&&(!population||population.length===0)?<p role="alert">Organization population unavailable or empty. Configure it before editing the A2 audience.</p>:<RegisteredSetupForm event={d} kind="edit" label="Save draft changes">
               <EventFields key={JSON.stringify([d.title,d.starts_at,d.ends_at,isObligationEvent(d)?d.audience:d.target_year_levels])} includeYears={!isObligationEvent(d)} event={{id:d.event_id,title:d.title,starts_at:d.starts_at,ends_at:d.ends_at,...(!isObligationEvent(d)?{target_year_levels:d.target_year_levels}:{})}}/>
-              {isObligationEvent(d)&&population&&<AudienceFields key={JSON.stringify([population,d.audience])} population={population} value={d.audience}/>}
+              {isObligationEvent(d)&&population&&<AudienceFields key={JSON.stringify([population,d.audience])} population={population} value={d.audience} orgSummary={orgSummary}/>}
             </RegisteredSetupForm>}
           </CardContent></Card>}
           {a2&&<Card><CardHeader><CardTitle>Publication grace</CardTitle></CardHeader><CardContent className="space-y-3">
-            <p>For enrolled A2 events, the Backend publishes original attendance at finalization. The dispute submission deadline uses this many elapsed 24-hour days. Finalization alone is not proof of publication or administrative lock.</p>
+            <p>For events with attendance publication enabled, original attendance is published upon finalization. Students have this many full 24-hour days to submit disputes.</p>
             {publicationGrace?.status==="available"?<>
               <p>Backend grace: {publicationGrace.config.grace_days} days · Revision {publicationGrace.config.revision}</p>
               {d.capabilities.can_edit&&d.state==="DRAFT"&&d.roster_frozen_at===null?<RegisteredSetupForm event={d} kind="publication-grace" label="Save publication grace">
