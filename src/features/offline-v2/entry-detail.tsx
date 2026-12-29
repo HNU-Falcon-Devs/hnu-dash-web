@@ -57,7 +57,7 @@ function LifecycleStepper({ state, hasCheckpoints, frozen }: { state: string; ha
           >
             {step.done ? "✓" : idx + 1}
           </span>
-          <span className="min-w-0 truncate">
+          <span className="min-w-0 leading-snug">
             {step.label}
             <span className="sr-only">
               {step.current ? " (current step)" : step.done ? " (completed)" : " (upcoming)"}
@@ -129,7 +129,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
             </RegisteredSetupForm>}
           </CardContent></Card>}
           {a2&&<Card><CardHeader><CardTitle>Publication grace</CardTitle></CardHeader><CardContent className="space-y-3">
-            <p>For enrolled A2 events, the Backend publishes original attendance at finalization. The dispute submission deadline uses this many elapsed 24-hour days. Finalization alone is not proof of publication or administrative lock.</p>
+            <p>For events with attendance publication enabled, original attendance is published upon finalization. Students have this many full 24-hour days to submit disputes.</p>
             {publicationGrace?.status==="available"?<>
               <p>Backend grace: {publicationGrace.config.grace_days} days · Revision {publicationGrace.config.revision}</p>
               {d.capabilities.can_edit&&d.state==="DRAFT"&&d.roster_frozen_at===null?<RegisteredSetupForm event={d} kind="publication-grace" label="Save publication grace">

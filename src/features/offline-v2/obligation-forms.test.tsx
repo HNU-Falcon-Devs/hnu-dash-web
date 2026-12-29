@@ -426,4 +426,45 @@ describe("guided A2 event creation UX",()=>{
     render(<form aria-label="Rate inputs"><ObligationRuleFields/></form>);
     expect(screen.queryByText(/Synthetic policy only/i)).not.toBeInTheDocument();
   });
+
+  it("shows a consistent saved-draft summary instead of a contradictory reset form and allows starting a fresh draft",async()=>{
+    vi.mocked(createRegisteredEvent).mockResolvedValue({
+      status:"confirmed",
+      eventId:EVENT,
+      createdAt:"2027-01-15T00:00:00Z",
+      replayed:false,
+      publicationGraceDays:14,
+    });
+    render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled population={guidedPopulation} orgSummary={orgSummary} publicationEligibility="enabled"/>);
+
+    fireEvent.change(screen.getByLabelText("Event title"),{target:{value:"Synthetic General Assembly"}});
+    fireEvent.change(screen.getByLabelText("Starts (Philippine time)"),{target:{value:"2027-01-15T14:00"}});
+    fireEvent.change(screen.getByLabelText("Ends (Philippine time)"),{target:{value:"2027-01-15T16:00"}});
+    fireEvent.click(screen.getByRole("button",{name:"Select all BSIT"}));
+    fireEvent.submit(screen.getByRole("form",{name:"Create A2 draft event"}));
+
+    const nextLink=await screen.findByRole("link",{name:"Continue to checkpoints"});
+    expect(nextLink).toHaveAttribute("href",`/organizations/${ORG}/events/${EVENT}/checkpoints?policy=2&obligation=2`);
+    // The form inputs must not remain visible in a mismatched/reset state once the draft is saved
+    expect(screen.queryByLabelText("Event title")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Regular student audience mode")).not.toBeInTheDocument();
+    // Confirmed saved-draft summary reflects the exact persisted draft
+    const savedRegion=screen.getByRole("region",{name:"Saved draft summary"});
+    expect(within(savedRegion).getByText("Synthetic General Assembly")).toBeInTheDocument();
+    expect(within(savedRegion).getByText(/BSIT Year 1; BSIT Year 2/)).toBeInTheDocument();
+
+    // Starting another draft restores a clean, synchronized form with empty title and default selected mode
+    fireEvent.click(screen.getByRole("button",{name:"Create another draft event"}));
+    expect(screen.getByLabelText("Event title")).toHaveValue("");
+    expect(screen.getByLabelText("Regular student audience mode")).toHaveValue("selected");
+    expect(within(screen.getByRole("region",{name:"Review draft event"})).getByText("Not entered yet")).toBeInTheDocument();
+  });
+
+  it("allows compact progress step labels to wrap naturally without truncation",()=>{
+    render(<RegisteredCreateForm actor={ACTOR} organizationId={ORG} version={2} enabled population={guidedPopulation} orgSummary={orgSummary}/>);
+    const steps=screen.getByRole("list",{name:"Event creation steps"});
+    for(const item of within(steps).getAllByRole("listitem")){
+      expect(item.querySelector(".truncate")).toBeNull();
+    }
+  });
 });

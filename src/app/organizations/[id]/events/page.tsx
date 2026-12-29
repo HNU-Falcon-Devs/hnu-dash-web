@@ -139,13 +139,13 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                     <RegisteredCreateForm key={auth.actor+":"+id+":legacy-recovery"} actor={auth.actor}
                       organizationId={id} enabled={false} version={1} recoveryOnly/>
 
-                <Card><CardHeader><CardTitle>A2 obligation events</CardTitle></CardHeader><CardContent className="space-y-4">
+                <Card><CardHeader><CardTitle>Organization events</CardTitle></CardHeader><CardContent className="space-y-4">
                   {scopedA2&&<div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-sm">Current events first on this page. Finalized events remain available below.</p>
+                    <p className="text-sm">Current events appear first. Finalized events remain available below.</p>
                     <Link href="#create-a2" className={primaryAction}>{scopedA2.creation_enabled&&!!scopedA2.population?.length?"Create or recover A2 draft":"Creation status and recovery"}</Link>
                   </div>}
-                  {!scopedA2?<p role="status">A2 event discovery unavailable. No fallback creation is offered.</p>:<>
-                    {scopedA2.items.length===0?<p className="text-sm text-dash-muted">No A2 events on this page.</p>:<ul aria-label="A2 obligation events" className="divide-y divide-dash-border">
+                  {!scopedA2?<p role="status">Events are currently unavailable. Reload to try again.</p>:<>
+                    {scopedA2.items.length===0?<p className="text-sm text-dash-muted">No events on this page yet.</p>:<ul aria-label="A2 obligation events" className="divide-y divide-dash-border">
                       {[...scopedA2.items.filter(event=>event.state!=="FINALIZED"),...scopedA2.items.filter(event=>event.state==="FINALIZED")].map(event=>{
                         const frozen = event.roster_frozen_at !== null;
                         const hint = eventNextStep(event.state, frozen);
@@ -172,8 +172,8 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                     </ul>}
                     <EntryPager root={obligationHref} offset={obligationOffset} hasNext={obligationOffset+ENTRY_PAGE_SIZE<scopedA2.total} name="A2 events"/>
                     <div id="create-a2" className="scroll-mt-4 border-t border-dash-control pt-4 space-y-3">
-                    <h3 className="font-semibold">Create A2 draft event</h3>
-                    {(!scopedA2.population||scopedA2.population.length===0)&&<p>Configure organization population before new A2 creation.</p>}
+                    <h3 className="font-semibold">Create draft event</h3>
+                    {(!scopedA2.population||scopedA2.population.length===0)&&<p className="text-sm text-dash-muted">Configure the organization&apos;s roster population before creating a new event.</p>}
                     <RegisteredCreateForm key={scopedA2.actor+":"+id+":a2"} actor={scopedA2.actor} organizationId={id} version={2}
                       population={scopedA2.population} orgSummary={orgSummary} publicationEligibility={publicationEligibility} enabled={scopedA2.creation_enabled&&!!scopedA2.population?.length}/>
                     </div>

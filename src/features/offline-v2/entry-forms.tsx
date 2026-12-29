@@ -59,6 +59,8 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
   const locked=useRef(false);
   const feedback=useRef<HTMLParagraphElement>(null);
   const [draftMeta,setDraftMeta]=useState({title:"",startsAt:"",endsAt:""});
+  const [formResetKey,setFormResetKey]=useState(0);
+  const [dismissedEventId,setDismissedEventId]=useState<string|null>(null);
   const [audienceSummary,setAudienceSummary]=useState<AudienceSelectionSummary>({
     regularMode:"selected",
     officerMode:"disabled",
@@ -68,7 +70,8 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
     officerActiveCount:null,
   });
   useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
-  const [state,action,pending]=useActionState<SetupState & {createdEventId?:string},FormData>(async (_prior, form)=>{
+  type SavedDraft={title:string;startsAt:string;endsAt:string;audience:Audience|null;yearLevels:number[]|null};
+  const [state,action,pending]=useActionState<SetupState & {createdEventId?:string;savedDraft?:SavedDraft},FormData>(async (_prior, form)=>{
     if(locked.current) return {status:"error",message:"Creation request already in flight."};
     locked.current=true;
     try {
@@ -113,9 +116,19 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
         return {status:"error",message:"Stored intent changed. Do not issue another request; reconcile with support."};
       if(result.status==="confirmed") {
         writeIntent(key,null);
-        return {status:"success",createdEventId:result.eventId,message:"Backend confirmed the original draft receipt and refreshed event. "+(result.replayed?"Exact replay. ":"")+"Event ID: "+result.eventId+(version===2?(typeof result.publicationGraceDays==="number"
-          ?". Actual event publication enrollment verified: "+result.publicationGraceDays+" day grace period."
-          :". Actual event publication enrollment could not be verified. Check this event's publication grace."):"")};
+        const savedDraft:SavedDraft={
+          title:original.title,
+          startsAt:original.startsAt,
+          endsAt:original.endsAt,
+          audience:isObligationIntent(original)?original.audience:null,
+          yearLevels:isObligationIntent(original)?null:original.yearLevels,
+        };
+        const message=version===2
+          ?"Draft event saved."+(result.replayed?" Matched existing draft.":"")+(typeof result.publicationGraceDays==="number"
+            ?" Attendance publication enabled ("+result.publicationGraceDays+"-day dispute window)."
+            :" Check publication settings on the next screen.")
+          :"Backend confirmed the original draft receipt and refreshed event. "+(result.replayed?"Exact replay. ":"")+"Event ID: "+result.eventId;
+        return {status:"success",createdEventId:result.eventId,savedDraft,message};
       }
       // A definitive Backend rejection proves no creation, including on retry.
       // Ambiguous transport and inaccessible-authority outcomes remain stored.
@@ -142,7 +155,20 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
     },
     population??undefined,
   )!==null;
-  const draftSaved=state.status==="success"&&Boolean(state.createdEventId);
+  const draftSaved=state.status==="success"&&Boolean(state.createdEventId)&&dismissedEventId!==state.createdEventId;
+  const startAnotherDraft=()=>{
+    setDismissedEventId(state.createdEventId??null);
+    setDraftMeta({title:"",startsAt:"",endsAt:""});
+    setAudienceSummary({
+      regularMode:"selected",
+      officerMode:"disabled",
+      regularPairs:[],
+      officerPairs:[],
+      regularActiveCount:orgSummary?0:null,
+      officerActiveCount:null,
+    });
+    setFormResetKey(k=>k+1);
+  };
   const guidedSteps=[
     {label:"Event details",done:draftSaved||hasDetails,current:!draftSaved&&!hasDetails},
     {label:"Audience",done:draftSaved||hasAudience,current:!draftSaved&&hasDetails&&!hasAudience},
@@ -190,7 +216,7 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
             >
               {step.done?"✓":idx+1}
             </span>
-            <span className="min-w-0 truncate">
+            <span className="min-w-0 leading-snug">
               {step.label}
               <span className="sr-only">
                 {step.current?" (current step)":step.done?" (completed)":" (upcoming)"}
@@ -200,14 +226,14 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
         ))}
       </ol>
     )}
-    {!enabled&&!recoveryOnly&&<p role="status" className="rounded-lg border border-dash-warning-fg/25 bg-dash-warning-bg px-3.5 py-2.5 text-sm text-dash-warning-fg">New policy-2 creation is disabled by the Backend. Existing registered events and exact creation recovery remain available.</p>}
-    {version===2&&!recoveryOnly&&ready&&raw===null&&<p role="status" className="rounded-lg border border-dash-border bg-dash-elevated/40 px-3.5 py-2.5 text-sm text-dash-muted">
+    {!enabled&&!recoveryOnly&&<p role="status" className="rounded-lg border border-dash-warning-fg/25 bg-dash-warning-bg px-3.5 py-2.5 text-sm text-dash-warning-fg">New event creation is currently disabled for this organization. Existing events and pending draft recovery remain available.</p>}
+    {version===2&&!recoveryOnly&&ready&&raw===null&&!draftSaved&&<p role="status" className="rounded-lg border border-dash-border bg-dash-elevated/40 px-3.5 py-2.5 text-sm text-dash-muted">
       {publicationEligibility==="enabled"?"Publication is enabled at this read: a new event would enroll for original attendance publication."
         :publicationEligibility==="disabled"?"Warning: publication is disabled at this read. A new event would not enroll for original attendance publication."
         :publicationEligibility==="unavailable"?"Creation gates were closed at the publication check. Publication eligibility is unavailable."
-        :"Publication eligibility could not be verified."} Gates can change before creation. Only the created event&apos;s publication grace confirms its enrollment.
+        :"Publication eligibility could not be verified."} Settings can change before saving; the saved event confirms final publication details.
     </p>}
-    {version===2&&!recoveryOnly&&(
+    {version===2&&!recoveryOnly&&!draftSaved&&(
       <details className="rounded-lg border border-dash-border bg-dash-surface px-3.5 py-2.5 text-sm">
         <summary className="dash-focus min-h-9 cursor-pointer py-1 font-medium text-foreground">
           Advanced setup &amp; draft recovery notes
@@ -222,9 +248,10 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
         </div>
       </details>
     )}
-    {!hideRecoveryForm&&(foreignIntent?<p role="status" className="rounded-lg border border-dash-warning-fg/25 bg-dash-warning-bg px-3.5 py-2.5 text-sm text-dash-warning-fg">An unresolved request belongs to the other obligation version. Reconcile it there before creating any new event.</p>:raw===storageFailure||ready&&raw!==null&&!intent
+    {!hideRecoveryForm&&!draftSaved&&(foreignIntent?<p role="status" className="rounded-lg border border-dash-warning-fg/25 bg-dash-warning-bg px-3.5 py-2.5 text-sm text-dash-warning-fg">An unresolved request belongs to the other obligation version. Reconcile it there before creating any new event.</p>:raw===storageFailure||ready&&raw!==null&&!intent
       ? <p role="alert" className="rounded-lg border border-dash-error-fg/25 bg-dash-error-bg px-3.5 py-2.5 text-sm text-dash-error-fg">Creation intent storage is unavailable or invalid. No new request will be sent. Resolve the original workflow with support.</p>
       : <form
+          key={formResetKey}
           action={action}
           aria-label={recoveryOnly?"Recover pending historical event creation":version===2?"Create A2 draft event":"Create draft event"}
           className="space-y-5"
@@ -306,19 +333,44 @@ export function RegisteredCreateForm({actor,organizationId,enabled,version=1,pop
           </div>
         </fieldset>}
       </form>)}
-    {state.message&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite"
+    {state.message&&(draftSaved||state.status!=="success")&&<p ref={feedback} tabIndex={-1} role={state.status==="success"?"status":"alert"} aria-live="polite"
       className={state.status==="success"
         ?"rounded-lg border border-dash-success-fg/25 bg-dash-success-bg px-3.5 py-2.5 text-sm text-dash-success-fg"
         :"rounded-lg border border-dash-error-fg/25 bg-dash-error-bg px-3.5 py-2.5 text-sm text-dash-error-fg"}>
       {state.message}
     </p>}
-    {state.status==="success"&&state.createdEventId&&(
-      <div className="flex flex-col gap-3 rounded-xl border border-dash-focus/30 bg-dash-brand-soft/45 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm text-foreground">
-          <strong className="font-semibold">Draft saved.</strong> Next: configure checkpoints and attendance rules before previewing and freezing the roster.
-        </p>
-        <Link className="dash-focus inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-dash-primary px-4 text-sm font-semibold text-dash-on-primary no-underline shadow-xs hover:brightness-95 dark:hover:brightness-110" href={`/organizations/${organizationId}/events/${state.createdEventId}/checkpoints?policy=2${version===2?"&obligation=2":""}`}>Continue to checkpoints</Link>
-      </div>
+    {draftSaved&&state.createdEventId&&(
+      <section aria-label="Saved draft summary" className="space-y-4 rounded-xl border border-dash-focus/30 bg-dash-brand-soft/45 p-4">
+        {state.savedDraft&&(
+          <dl className="grid gap-2.5 text-sm sm:grid-cols-2">
+            <div>
+              <dt className="text-xs font-medium text-dash-muted">Saved event</dt>
+              <dd className="mt-0.5 font-semibold text-foreground">{state.savedDraft.title}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium text-dash-muted">Schedule</dt>
+              <dd className="mt-0.5 text-foreground">{formatManila(state.savedDraft.startsAt)} – {formatManila(state.savedDraft.endsAt)} (Asia/Manila)</dd>
+            </div>
+            <div className="sm:col-span-2">
+              <dt className="text-xs font-medium text-dash-muted">Saved audience</dt>
+              <dd className="mt-0.5 text-foreground">
+                {state.savedDraft.audience
+                  ?<AudienceSummary value={state.savedDraft.audience}/>
+                  :<span>Years {state.savedDraft.yearLevels?.join(", ")}</span>}
+              </dd>
+            </div>
+          </dl>
+        )}
+        <div className="flex flex-col gap-3 border-t border-dash-border pt-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-foreground">
+            <strong className="font-semibold">Draft saved.</strong> Next: configure checkpoints and attendance rules before previewing and freezing the roster.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link className="dash-focus inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-dash-primary px-4 text-sm font-semibold text-dash-on-primary no-underline shadow-xs hover:brightness-95 dark:hover:brightness-110" href={`/organizations/${organizationId}/events/${state.createdEventId}/checkpoints?policy=2${version===2?"&obligation=2":""}`}>Continue to checkpoints</Link>
+            {!recoveryOnly&&enabled&&<Button type="button" variant="outline" onClick={startAnotherDraft}>Create another draft event</Button>}
+          </div>
+        </div>
+      </section>
     )}
   </section>;
 }
