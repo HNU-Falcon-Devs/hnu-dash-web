@@ -596,73 +596,267 @@ export function PopulationPanel({
   );
 }
 
-export function AudienceFields({ population, value }: { population: Pair[]; value?: Audience }) {
-  const [regular, setRegular] = useState(value?.regular.mode ?? "selected");
-  const [officer, setOfficer] = useState(value?.officer.mode ?? "disabled");
+export type AudienceSelectionSummary = {
+  regularMode: "selected" | "disabled";
+  officerMode: "selected" | "disabled" | "all_eligible";
+  regularPairs: Pair[];
+  officerPairs: Pair[];
+  regularActiveCount: number | null;
+  officerActiveCount: number | null;
+};
+
+function sumActiveCounts(items: Pair[], countsByKey: Map<string, number>, hasSummary: boolean): number | null {
+  if (!hasSummary) return null;
+  let total = 0;
+  for (const item of items) {
+    const count = countsByKey.get(pairId(item));
+    if (count === undefined) return null;
+    total += count;
+  }
+  return total;
+}
+
+export function AudienceFields({
+  population,
+  value,
+  orgSummary = null,
+  onSelectionChange,
+}: {
+  population: Pair[];
+  value?: Audience;
+  orgSummary?: PopulationSummary | null;
+  onSelectionChange?: (summary: AudienceSelectionSummary) => void;
+}) {
+  const [regular, setRegular] = useState<"selected" | "disabled">(value?.regular.mode ?? "selected");
+  const [officer, setOfficer] = useState<"selected" | "disabled" | "all_eligible">(value?.officer.mode ?? "disabled");
+  const [regularKeys, setRegularKeys] = useState<string[]>(() =>
+    (value?.regular.pairs ?? []).map(p => formatPairs([p])),
+  );
+  const [officerKeys, setOfficerKeys] = useState<string[]>(() =>
+    (value?.officer.pairs ?? []).map(p => formatPairs([p])),
+  );
   const grouped = useMemo(() => groupByProgram(population), [population]);
 
-  return (
-    <fieldset className="space-y-3">
-      <legend className="text-sm font-semibold text-foreground">Attendance audience</legend>
-      <p className="text-sm text-dash-muted">
-        Choose each category independently. Owning-organization active officers are classified by the Backend, never by this form.
-      </p>
-      <div className="grid gap-4 md:grid-cols-2">
-        {(["regular", "officer"] as const).map(category => {
-          const mode = category === "regular" ? regular : officer;
+  const countsByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    if (orgSummary) {
+      for (const p of orgSummary.pairs) map.set(pairId(p), p.active_student_count);
+    }
+    return map;
+  }, [orgSummary]);
+
+  const regularKeySet = useMemo(() => new Set(regularKeys), [regularKeys]);
+  const officerKeySet = useMemo(() => new Set(officerKeys), [officerKeys]);
+
+  const selectedRegularPairs = useMemo(
+    () => population.filter(p => regularKeySet.has(formatPairs([p]))),
+    [population, regularKeySet],
+  );
+  const selectedOfficerPairs = useMemo(
+    () => population.filter(p => officerKeySet.has(formatPairs([p]))),
+    [population, officerKeySet],
+  );
+
+  const regularActiveCount = useMemo(
+    () => (regular === "selected" ? sumActiveCounts(selectedRegularPairs, countsByKey, orgSummary !== null) : 0),
+    [regular, selectedRegularPairs, countsByKey, orgSummary],
+  );
+  const officerActiveCount = useMemo(
+    () => (officer === "selected" ? sumActiveCounts(selectedOfficerPairs, countsByKey, orgSummary !== null) : null),
+    [officer, selectedOfficerPairs, countsByKey, orgSummary],
+  );
+
+  useEffect(() => {
+    onSelectionChange?.({
+      regularMode: regular,
+      officerMode: officer,
+      regularPairs: regular === "selected" ? selectedRegularPairs : [],
+      officerPairs: officer === "selected" ? selectedOfficerPairs : [],
+      regularActiveCount,
+      officerActiveCount,
+    });
+  }, [onSelectionChange, regular, officer, selectedRegularPairs, selectedOfficerPairs, regularActiveCount, officerActiveCount]);
+
+  function toggleCategoryPair(category: "regular" | "officer", key: string) {
+    const setKeys = category === "regular" ? setRegularKeys : setOfficerKeys;
+    setKeys(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]));
+  }
+
+  function setGroupSelection(category: "regular" | "officer", items: Pair[], select: boolean) {
+    const setKeys = category === "regular" ? setRegularKeys : setOfficerKeys;
+    const itemKeys = items.map(p => formatPairs([p]));
+    setKeys(prev => {
+      const next = new Set(prev);
+      for (const k of itemKeys) {
+        if (select) next.add(k);
+        else next.delete(k);
+      }
+      return Array.from(next);
+    });
+  }
+
+  function renderPairGroups(category: "regular" | "officer") {
+    const activeSet = category === "regular" ? regularKeySet : officerKeySet;
+    if (population.length === 0) {
+      return <p className="text-sm text-dash-muted">No eligible population pairs configured.</p>;
+    }
+    return (
+      <div className="space-y-2.5">
+        {grouped.map(({ program, items }) => {
+          const selectedInGroup = items.filter(p => activeSet.has(formatPairs([p]))).length;
+          const allSelected = selectedInGroup === items.length;
+          const groupActive = orgSummary
+            ? items.reduce((sum, p) => sum + (countsByKey.get(pairId(p)) ?? 0), 0)
+            : null;
           return (
-            <fieldset key={category} className="space-y-3 rounded-xl border border-dash-border bg-dash-elevated/30 p-3.5">
-              <legend className="px-1 text-sm font-semibold capitalize text-foreground">{category}</legend>
-              <label className="block text-sm font-medium text-foreground">
-                {category === "regular" ? "Regular student" : "Officer"} audience mode
-                <select
-                  name={category + "_mode"}
-                  value={mode}
-                  className={`${field} mt-1`}
-                  onChange={e => {
-                    const next = e.target.value;
-                    if (category === "regular" && (next === "selected" || next === "disabled")) setRegular(next);
-                    if (category === "officer" && (next === "selected" || next === "disabled" || next === "all_eligible")) setOfficer(next);
-                  }}
-                >
-                  <option value="disabled">Disabled</option>
-                  <option value="selected">Selected program/year pairs</option>
-                  {category === "officer" && <option value="all_eligible">All eligible officers within population</option>}
-                </select>
-              </label>
-              {mode === "selected" && grouped.length > 0 && (
-                <div className="space-y-2.5">
-                  {grouped.map(({ program, items }) => (
-                    <div key={program} className="space-y-1.5 rounded-lg border border-dash-border bg-dash-surface p-2.5">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-dash-muted">{program}</p>
-                      <div className="flex flex-wrap gap-2">
-                        {items.map(pair => {
-                          const key = formatPairs([pair]);
-                          return (
-                            <label key={key} className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-dash-border px-2.5 py-1 text-xs font-medium hover:bg-dash-elevated">
-                              <input
-                                type="checkbox"
-                                name={category + "_pairs"}
-                                value={key}
-                                className="accent-dash-primary"
-                                defaultChecked={value?.[category].pairs.some(x => formatPairs([x]) === key) ?? false}
-                              />
-                              {pair.program_code} Year {pair.year_level}
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
+            <div key={program} className="space-y-2 rounded-lg border border-dash-border bg-dash-surface p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-foreground">{program}</p>
+                  <Badge variant={selectedInGroup > 0 ? "primary" : "default"}>
+                    {selectedInGroup}/{items.length}
+                  </Badge>
+                  {groupActive !== null && (
+                    <span className="text-xs tabular-nums text-dash-muted">
+                      {groupActive.toLocaleString()} active {groupActive === 1 ? "student" : "students"}
+                    </span>
+                  )}
                 </div>
-              )}
-              {mode === "selected" && population.length === 0 && (
-                <p className="text-sm text-dash-muted">No eligible population pairs configured.</p>
-              )}
-            </fieldset>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={allSelected}
+                    aria-label={category === "regular" ? `Select all ${program}` : `Select all ${program} for officers`}
+                    onClick={() => setGroupSelection(category, items, true)}
+                  >
+                    Select all
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={selectedInGroup === 0}
+                    aria-label={category === "regular" ? `Clear ${program}` : `Clear ${program} for officers`}
+                    onClick={() => setGroupSelection(category, items, false)}
+                  >
+                    Clear
+                  </Button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {items.map(pair => {
+                  const key = formatPairs([pair]);
+                  const checked = activeSet.has(key);
+                  const count = countsByKey.get(pairId(pair));
+                  return (
+                    <label
+                      key={key}
+                      className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                        checked
+                          ? "border-dash-focus bg-dash-brand-soft/60 text-foreground"
+                          : "border-dash-border bg-dash-surface text-foreground hover:bg-dash-elevated"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        name={category + "_pairs"}
+                        value={key}
+                        className="accent-dash-primary"
+                        aria-label={`${pair.program_code} Year ${pair.year_level}`}
+                        checked={checked}
+                        onChange={() => toggleCategoryPair(category, key)}
+                      />
+                      <span>Year {pair.year_level}</span>
+                      {count !== undefined && (
+                        count === 0
+                          ? <Badge variant="warning">0 active</Badge>
+                          : <span className="tabular-nums text-dash-muted">({count.toLocaleString()})</span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
           );
         })}
       </div>
+    );
+  }
+
+  const officerBadge = officer === "disabled"
+    ? "Disabled"
+    : officer === "all_eligible"
+      ? "All eligible officers"
+      : `${selectedOfficerPairs.length} ${selectedOfficerPairs.length === 1 ? "group" : "groups"} selected`;
+
+  return (
+    <fieldset className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <legend className="text-sm font-semibold text-foreground">Attendance audience</legend>
+        {orgSummary && (
+          <Badge variant="info">
+            {orgSummary.active_student_count.toLocaleString()} active {orgSummary.active_student_count === 1 ? "student" : "students"} in roster
+          </Badge>
+        )}
+      </div>
+      <p className="text-sm text-dash-muted">
+        Choose program and year groups from this organization&apos;s authorized roster. Active counts reflect the current roster; the Backend verifies exact participants and officer classifications when you preview and freeze the roster.
+      </p>
+
+      <fieldset className="space-y-3 rounded-xl border border-dash-border bg-dash-elevated/30 p-3.5">
+        <legend className="px-1 text-sm font-semibold text-foreground">Regular students</legend>
+        <label className="block text-sm font-medium text-foreground">
+          Regular student audience mode
+          <select
+            name="regular_mode"
+            value={regular}
+            className={`${field} mt-1`}
+            onChange={e => {
+              const next = e.target.value;
+              if (next === "selected" || next === "disabled") setRegular(next);
+            }}
+          >
+            <option value="disabled">Disabled</option>
+            <option value="selected">Selected program/year pairs</option>
+          </select>
+        </label>
+        {regular === "selected" && renderPairGroups("regular")}
+      </fieldset>
+
+      <details
+        open={value !== undefined && value.officer.mode !== "disabled"}
+        className="rounded-xl border border-dash-border bg-dash-elevated/20 px-3.5 py-2.5"
+      >
+        <summary className="dash-focus flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-foreground">
+          <span>Officer audience</span>
+          <Badge variant={officer === "disabled" ? "default" : "primary"}>{officerBadge}</Badge>
+        </summary>
+        <fieldset className="mt-3 space-y-3 border-t border-dash-border pt-3">
+          <legend className="sr-only">Officer audience</legend>
+          <p className="text-xs text-dash-muted">
+            Optional. Owning-organization active officers are classified by the Backend, never by this form.
+          </p>
+          <label className="block text-sm font-medium text-foreground">
+            Officer audience mode
+            <select
+              name="officer_mode"
+              value={officer}
+              className={`${field} mt-1`}
+              onChange={e => {
+                const next = e.target.value;
+                if (next === "selected" || next === "disabled" || next === "all_eligible") setOfficer(next);
+              }}
+            >
+              <option value="disabled">Disabled</option>
+              <option value="selected">Selected program/year pairs</option>
+              <option value="all_eligible">All eligible officers within population</option>
+            </select>
+          </label>
+          {officer === "selected" && renderPairGroups("officer")}
+        </fieldset>
+      </details>
     </fieldset>
   );
 }

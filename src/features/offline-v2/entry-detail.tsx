@@ -16,6 +16,7 @@ import { OperationsEvidenceProvider, OperationsStateBadge, StaffAccounting, Oper
 import { isObligationEvent, routeObligation, rules } from "./obligation-contract";
 import { AudienceFields, AudienceSummary, ObligationRuleFields, RuleSummary } from "./obligation-fields";
 import { ObligationPreview } from "./obligation-preview";
+import { readPopulationSummary } from "@/lib/institutional-roster";
 
 export type EntryQuery=Record<string,string|string[]|undefined>;
 type Section="checkpoints"|"roster"|"operations";
@@ -77,7 +78,13 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
   const root="/organizations/"+org+"/events/"+event;
   const d=context?.detail;
   const a2=d&&isObligationEvent(d);
-  const population=context&&a2&&section==="checkpoints"&&d.capabilities.can_edit?await scopedPopulation(context,org):null;
+  const [population, orgSummaryResult] = context&&a2&&section==="checkpoints"&&d.capabilities.can_edit
+    ? await Promise.all([
+        scopedPopulation(context,org),
+        readPopulationSummary(context.client, org),
+      ])
+    : [null, null];
+  const orgSummary = orgSummaryResult && orgSummaryResult.status === "ok" ? orgSummaryResult.data : null;
   const publicationGrace=context&&a2&&section==="checkpoints"?await readPublicationGrace(context):null;
   const rosterOffset=entryOffset(query.page);
   const staffOffset=entryOffset(query.staff_page);
@@ -118,7 +125,7 @@ export async function RegisteredEventPage({org,event,email,section,query}:{
           {d.capabilities.can_edit&&<Card><CardHeader><CardTitle>Edit draft</CardTitle></CardHeader><CardContent>
             {isObligationEvent(d)&&(!population||population.length===0)?<p role="alert">Organization population unavailable or empty. Configure it before editing the A2 audience.</p>:<RegisteredSetupForm event={d} kind="edit" label="Save draft changes">
               <EventFields key={JSON.stringify([d.title,d.starts_at,d.ends_at,isObligationEvent(d)?d.audience:d.target_year_levels])} includeYears={!isObligationEvent(d)} event={{id:d.event_id,title:d.title,starts_at:d.starts_at,ends_at:d.ends_at,...(!isObligationEvent(d)?{target_year_levels:d.target_year_levels}:{})}}/>
-              {isObligationEvent(d)&&population&&<AudienceFields key={JSON.stringify([population,d.audience])} population={population} value={d.audience}/>}
+              {isObligationEvent(d)&&population&&<AudienceFields key={JSON.stringify([population,d.audience])} population={population} value={d.audience} orgSummary={orgSummary}/>}
             </RegisteredSetupForm>}
           </CardContent></Card>}
           {a2&&<Card><CardHeader><CardTitle>Publication grace</CardTitle></CardHeader><CardContent className="space-y-3">

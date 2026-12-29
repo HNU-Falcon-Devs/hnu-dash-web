@@ -12,6 +12,7 @@ import { EditDraftEventForm } from "./event-form";
 import { entryList, obligationList, readPublicationEligibility } from "@/features/offline-v2/entry-server";
 import { ENTRY_PAGE_SIZE, entryOffset } from "@/features/offline-v2/entry-contract";
 import { EntryPager, RegisteredCreateForm } from "@/features/offline-v2/entry-forms";
+import { readPopulationSummary } from "@/lib/institutional-roster";
 
 export const dynamic = "force-dynamic";
 
@@ -96,7 +97,13 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
   const successor=historical?.actor===auth.actor?historical:null;
   const a2 = !organizationError && organization && canManage ? await obligationList(id,obligationOffset,identity) : null;
   const scopedA2=a2?.actor===auth.actor&&a2.email===auth.email?a2:null;
-  const publicationEligibility=scopedA2?await readPublicationEligibility(identity,id):null;
+  const [publicationEligibility, orgSummaryResult] = scopedA2
+    ? await Promise.all([
+        readPublicationEligibility(identity, id),
+        readPopulationSummary(auth.client, id),
+      ])
+    : [null, null];
+  const orgSummary = orgSummaryResult && orgSummaryResult.status === "ok" ? orgSummaryResult.data : null;
   const account = await readAccount(auth);
   const affiliation = account?.affiliations.find(a => a.organization_id === id);
   const canReview = affiliation ? await hasReviewTab(auth, id, affiliation.role, !!account?.student) : false;
@@ -168,7 +175,7 @@ export default async function OrganizationEventsPage({ params, searchParams }: {
                     <h3 className="font-semibold">Create A2 draft event</h3>
                     {(!scopedA2.population||scopedA2.population.length===0)&&<p>Configure organization population before new A2 creation.</p>}
                     <RegisteredCreateForm key={scopedA2.actor+":"+id+":a2"} actor={scopedA2.actor} organizationId={id} version={2}
-                      population={scopedA2.population} publicationEligibility={publicationEligibility} enabled={scopedA2.creation_enabled&&!!scopedA2.population?.length}/>
+                      population={scopedA2.population} orgSummary={orgSummary} publicationEligibility={publicationEligibility} enabled={scopedA2.creation_enabled&&!!scopedA2.population?.length}/>
                     </div>
                   </>}
                 </CardContent></Card>
