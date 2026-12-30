@@ -429,7 +429,9 @@ export function RegisteredSetupBoundary({children,event,reloadHref,publicationGr
   };
   const finish=(reload:boolean,result?:SetupState)=>{
     if(!live.current)return;
-    lock.current=reload||!!result;setBusy(false);setBlockedScope(reload&&!result?currentScope.current:null);
+    lock.current=reload||!!result;
+    setBusy(false);
+    setBlockedScope(reload&&!result?currentScope.current:null);
     if(result?.confirmedRefresh){
       const alreadyRefreshed=includesConfirmed(currentEvent.current,result.confirmedRefresh,currentGrace.current);
       setConfirmedEntry({state:result,scope:currentScope.current});
@@ -481,9 +483,13 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
         if(saved!==null&&(event.checkpoints.some(p=>p.checkpoint_id===saved)||form.get("retry_checkpoint")!=="yes"))
           return {status:"error",message:"Review the authoritative checkpoint and reconcile its original identifier.",reloadRequired:true};
         const parsed=validateCheckpoint(form,event);
-        if(!parsed.input||parsed.input.sort_order<0||a2&&!ruleForm(form)) {
+        if(!parsed.input||parsed.input.sort_order<0) {
           reload=false;
           return {status:"error",message:parsed.message??"Sort order must be nonnegative."};
+        }
+        if(a2&&!ruleForm(form)) {
+          reload=false;
+          return {status:"error",message:"Invalid checkpoint category rules. Optional rates must be zero and rates must be integer centavos from 0 to 1,000,000."};
         }
         const id=saved??crypto.randomUUID();
         if(saved===null) writeIntent(key,id);
@@ -520,7 +526,7 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
         {isCreate&&storedId&&<><p role="alert">Original checkpoint {storedId} was not found in the refreshed event. Reconcile the outcome before explicitly submitting this same identifier.</p>
           <label className="flex gap-2"><input type="checkbox" name="retry_checkpoint" value="yes" required/> I reviewed current checkpoints and confirm creating with the original identifier.</label></>}
         {children}
-        {a2&&<label className="flex gap-2"><input type="checkbox" name="confirm_reconciled" value="yes" required/> I reviewed current setup and reconciled any earlier unconfirmed operation.</label>}
+        {a2&&(kind==="delete-checkpoint"||kind==="revoke")&&<label className="flex gap-2"><input type="checkbox" name="confirm_reconciled" value="yes" required/> I reviewed current setup and reconciled any earlier unconfirmed operation.</label>}
         <Button type="submit" variant={variant} className="min-h-11 w-full sm:w-auto" isLoading={pending}>{label}</Button>
       </>}
     </fieldset>}
@@ -530,7 +536,7 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
 }
 
 export function RegisteredOpenForm({event}:{event:EntryEvent}) {
-  return <RegisteredSetupForm event={event} kind="open" label="Open policy-2 event" variant="danger">
+  return <RegisteredSetupForm event={event} kind="open" label="Open event" variant="danger">
     <p>Opening is irreversible and does not freeze the roster, create preparations, close the event or finalize attendance.</p>
     <label className="flex gap-2"><input type="checkbox" name="confirm_open" value="yes" required/> I confirm opening this event with the frozen roster and checkpoints.</label>
     {event.prepared_assignment_count===0&&<>

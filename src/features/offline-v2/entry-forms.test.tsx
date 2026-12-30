@@ -176,13 +176,16 @@ describe("registered entry interaction",()=>{
         <input name="opens_at" defaultValue="2027-01-01T09:00"/><input name="closes_at" defaultValue="2027-01-01T10:00"/>
         <input name="sort_order" defaultValue="3"/>
       </RegisteredSetupForm>
+      <button type="button">Sibling action</button>
     </RegisteredSetupBoundary>;
     const {rerender}=render(page(draft));
     fireEvent.submit(screen.getByRole("form",{name:"Create checkpoint"}));
     await screen.findByText(/Refreshed event state has not been verified/);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button",{name:"Create checkpoint"})).toBeDisabled();
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
     expect(sessionStorage.getItem(cpKey)).toBeNull();
+    expect(screen.getByText(/Review authoritative event state before another setup action/)).toBeVisible();
     expect(screen.getByRole("button",{name:"Reload event"})).toBeVisible();
     await act(async()=>{fireEvent.submit(screen.getByRole("form",{name:"Create checkpoint"}));});
     expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1);
@@ -190,7 +193,30 @@ describe("registered entry interaction",()=>{
     expect(screen.getByText("New checkpoint")).toBeVisible();
     expect(screen.getByText(/Authoritative event state refreshed/)).toBeVisible();
     await waitFor(()=>expect(screen.getByRole("button",{name:"Create checkpoint"})).toBeEnabled());
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
     expect(screen.queryByRole("button",{name:"Reload event"})).not.toBeInTheDocument();
+  });
+  it("reports invalid A2 checkpoint category rules distinctly from negative sort order",async()=>{
+    const a2Draft={...context,obligation_version:2 as const,state:"DRAFT" as const,
+      audience:{regular:{mode:"selected" as const,pairs:[{program_code:"BSIT",year_level:1}]},officer:{mode:"disabled" as const,pairs:[]}},
+      roster_frozen_at:null,opened_at:null,sync_deadline:null,checkpoints:[],roster_count:null,
+      active_assignment_count:0,prepared_assignment_count:0,capabilities:{can_edit:true,can_freeze:false,can_assign:true,can_open:false}};
+    render(<RegisteredSetupBoundary event={a2Draft}>
+      <RegisteredSetupForm event={a2Draft} kind="create-checkpoint" label="Create checkpoint">
+        <input name="label" defaultValue="Gate A"/><input name="direction" defaultValue="IN"/>
+        <input name="opens_at" defaultValue="2027-01-01T09:00"/><input name="closes_at" defaultValue="2027-01-01T10:00"/>
+        <input name="sort_order" defaultValue="0"/>
+        <input name="regular_required" defaultValue="false"/><input name="regular_rate_centavos" defaultValue="500"/>
+        <input name="officer_required" defaultValue="false"/><input name="officer_rate_centavos" defaultValue="0"/>
+      </RegisteredSetupForm>
+    </RegisteredSetupBoundary>);
+    const form=screen.getByRole("form",{name:"Create checkpoint"});
+    expect(within(form).queryByLabelText(/I reviewed current setup/)).not.toBeInTheDocument();
+    fireEvent.submit(form);
+    const alert=await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Invalid checkpoint category rules. Optional rates must be zero and rates must be integer centavos from 0 to 1,000,000.");
+    expect(alert).not.toHaveTextContent("Sort order must be nonnegative.");
+    expect(mutateRegisteredEvent).not.toHaveBeenCalled();
   });
   it("keeps opening confirmation after the open form disappears during route revalidation",async()=>{
     let finish!:(s:Awaited<ReturnType<typeof mutateRegisteredEvent>>)=>void;
@@ -203,7 +229,7 @@ describe("registered entry interaction",()=>{
     const {rerender}=render(page(event));
     fireEvent.click(screen.getByLabelText(/I confirm opening/));
     fireEvent.click(screen.getByLabelText(/I acknowledge opening/));
-    fireEvent.submit(screen.getByRole("form",{name:"Open policy-2 event"}));
+    fireEvent.submit(screen.getByRole("form",{name:"Open event"}));
     await waitFor(()=>expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("button",{name:"Assign event Staff"})).toBeDisabled();
     const openedAt=context.starts_at;
@@ -212,7 +238,7 @@ describe("registered entry interaction",()=>{
     await act(async()=>finish({status:"success",message:"Backend confirmed the operation.",reloadRequired:true,confirmedRefresh:{kind:"open",openedAt}}));
     expect(screen.getByText("OPEN")).toBeVisible();
     expect(screen.getByText(/Authoritative event state refreshed/)).toBeVisible();
-    expect(screen.queryByRole("button",{name:"Open policy-2 event"})).not.toBeInTheDocument();
+    expect(screen.queryByRole("button",{name:"Open event"})).not.toBeInTheDocument();
     expect(screen.getByRole("button",{name:"Assign event Staff"})).toBeEnabled();
     expect(refresh).not.toHaveBeenCalled();
   });
@@ -229,12 +255,19 @@ describe("registered entry interaction",()=>{
   });
   it("requires separate labelled confirmation for zero prepared staff and gates other setup actions",async()=>{
     vi.mocked(mutateRegisteredEvent).mockResolvedValue({status:"error",message:"Outcome unconfirmed",reloadRequired:true});
-    render(<RegisteredSetupBoundary><RegisteredOpenForm event={event}/><RegisteredSetupForm event={event} kind="assign" label="Assign event Staff"/></RegisteredSetupBoundary>);
-    const form=screen.getByRole("form",{name:"Open policy-2 event"});
+    const {rerender}=render(<RegisteredSetupBoundary><RegisteredOpenForm event={event}/><RegisteredSetupForm event={event} kind="assign" label="Assign event Staff"/></RegisteredSetupBoundary>);
+    const form=screen.getByRole("form",{name:"Open event"});
     const normal=within(form).getByLabelText(/I confirm opening/), warning=within(form).getByLabelText(/I acknowledge opening/);
     expect(normal).toBeRequired();expect(warning).toBeRequired();
     expect(warning).not.toBeChecked();
-    fireEvent.click(normal);fireEvent.click(warning);fireEvent.submit(form);
+    expect(within(form).queryByLabelText(/I reviewed current setup/)).not.toBeInTheDocument();
+    rerender(<RegisteredSetupBoundary><RegisteredOpenForm event={{...event,prepared_assignment_count:1}}/><RegisteredSetupForm event={event} kind="assign" label="Assign event Staff"/></RegisteredSetupBoundary>);
+    expect(within(screen.getByRole("form",{name:"Open event"})).queryByLabelText(/I acknowledge opening/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole("form",{name:"Open event"})).getAllByRole("checkbox")).toHaveLength(1);
+    rerender(<RegisteredSetupBoundary><RegisteredOpenForm event={event}/><RegisteredSetupForm event={event} kind="assign" label="Assign event Staff"/></RegisteredSetupBoundary>);
+    fireEvent.click(within(screen.getByRole("form",{name:"Open event"})).getByLabelText(/I confirm opening/));
+    fireEvent.click(within(screen.getByRole("form",{name:"Open event"})).getByLabelText(/I acknowledge opening/));
+    fireEvent.submit(screen.getByRole("form",{name:"Open event"}));
     await waitFor(()=>expect(screen.getByRole("button",{name:"Reload event"})).toBeInTheDocument());
     expect(screen.getByRole("button",{name:"Assign event Staff"})).toBeDisabled();
     expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1);
@@ -425,7 +458,7 @@ describe("confirmed-refresh paths, format independence, external updates, and sc
       <button type="button">Sibling action</button>
     </RegisteredSetupBoundary>;
     const view=render(scene(a2Draft));
-    fireEvent.click(screen.getByLabelText(/I reviewed current setup/));
+    expect(screen.queryByLabelText(/I reviewed current setup/)).not.toBeInTheDocument();
     fireEvent.submit(screen.getByRole("form",{name:"Save draft changes"}));
     await screen.findByText(/Draft saved/);
     expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
@@ -456,7 +489,7 @@ describe("confirmed-refresh paths, format independence, external updates, and sc
     </RegisteredSetupBoundary>;
     const view=render(scene(a2Draft));
     const updateForm=screen.getByRole("form",{name:"Update cp"});
-    fireEvent.click(within(updateForm).getByLabelText(/I reviewed current setup/));
+    expect(within(updateForm).queryByLabelText(/I reviewed current setup/)).not.toBeInTheDocument();
     fireEvent.submit(updateForm);
     await screen.findByText(/Checkpoint updated/);
     expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
@@ -483,7 +516,7 @@ describe("confirmed-refresh paths, format independence, external updates, and sc
       <button type="button">Sibling action</button>
     </RegisteredSetupBoundary>;
     const view=render(scene(a2Draft,{grace_days:7,revision:"1"}));
-    fireEvent.click(screen.getByLabelText(/I reviewed current setup/));
+    expect(screen.queryByLabelText(/I reviewed current setup/)).not.toBeInTheDocument();
     fireEvent.submit(screen.getByRole("form",{name:"Save grace"}));
     await screen.findByText(/Grace saved/);
     expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();

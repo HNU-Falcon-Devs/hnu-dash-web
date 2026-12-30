@@ -124,4 +124,18 @@ describe("organization workspace", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Account scope changed");
     expect(screen.queryByText("Synthetic Org")).toBeNull();
   });
+
+  it("shows assigned-to-scan badge and mobile guidance only for assigned events on the org schedule", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2030-06-15T00:00:00Z"));
+    const withAssigned = [
+      { ...events[1], assigned: true },
+      { ...events[2], assigned: false },
+    ];
+    await show("staff", false, undefined, withAssigned);
+    const assignedRow = document.getElementById("event-" + withAssigned[0].event_id)!;
+    expect(within(assignedRow).getByText("Assigned to scan")).toBeVisible();
+    expect(within(assignedRow).getByText(/HNU DASH Mobile app/)).toBeVisible();
+    const unassignedRow = document.getElementById("event-" + withAssigned[1].event_id)!;
+    expect(within(unassignedRow).queryByText("Assigned to scan")).toBeNull();
+  });
 });

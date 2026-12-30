@@ -186,8 +186,8 @@ function ScopedEditor({ organizationId, userId, role, active, revision, authorit
       }
       setSuccess(result.status === "updated" || result.status === "unchanged");
       setMessage(result.status === "rate_limited" ? "Rate limited. Wait at least " + result.retryAfter + " seconds, then review and confirm again." : messages[result.status]);
-      // Never infer a new revision from an update response. Use a fresh read.
-      setNeedsRefresh(true); router.refresh();
+      // Refresh server props for the latest revision without locking confirmed edits.
+      router.refresh();
     } finally { inFlight.current = false; setPending(false); }
   }
   return (

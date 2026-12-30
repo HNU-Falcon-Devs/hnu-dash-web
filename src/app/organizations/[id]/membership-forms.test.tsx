@@ -80,6 +80,26 @@ describe("membership confirmation and recovery",()=>{
     expect(updateMembership).toHaveBeenCalledWith({organizationId:org,userId:user,role:"staff",active:false,revision:"9007199254740993",authority});
     expect(screen.getByRole("button",{name:"Review changes"})).toBeDisabled();
   });
+  it.each(["updated","unchanged"] as const)("keeps editor unlocked after confirmed %s membership response",async status=>{
+    vi.mocked(updateMembership).mockResolvedValue({status,replayed:false,retryAfter:null});
+    render(<MembershipEditor authority={authority} organizationId={org} userId={user} role="staff" active revision="2" />);
+    const form=screen.getByRole("form",{name:"Edit membership "+user});
+    fireEvent.change(within(form).getByLabelText("Status"),{target:{value:"false"}});
+    click("Review changes");
+    click("Confirm changes");
+    await waitFor(()=>expect(updateMembership).toHaveBeenCalledOnce());
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Review changes"})).toBeEnabled());
+    expect(screen.queryByRole("button",{name:"Review current membership"})).not.toBeInTheDocument();
+  });
+  it("locks editor for reconciliation after unknown membership response",async()=>{
+    vi.mocked(updateMembership).mockResolvedValue({status:"unknown"});
+    render(<MembershipEditor authority={authority} organizationId={org} userId={user} role="staff" active revision="2" />);
+    click("Review changes");
+    click("Confirm changes");
+    await screen.findByText(/Update outcome unknown/);
+    expect(screen.getByRole("button",{name:"Review changes"})).toBeDisabled();
+    expect(screen.getByRole("button",{name:"Review current membership"})).toBeEnabled();
+  });
 });
 
 const head = { actorId:authority.actorId,mode:"head" as const,headRevision:"7" };

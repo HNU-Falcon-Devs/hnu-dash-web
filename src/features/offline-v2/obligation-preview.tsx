@@ -1,5 +1,5 @@
 "use client";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { loadObligationPreview } from "./entry-actions";
 import { RegisteredSetupForm } from "./entry-forms";
@@ -15,22 +15,53 @@ export function ObligationPreview({event}:{event:ObligationEvent}) {
   return <ReviewedPreview key={reviewedSetup} event={event} reviewedSetup={reviewedSetup}/>;
 }
 function ReviewedPreview({event,reviewedSetup}:{event:ObligationEvent;reviewedSetup:string}) {
-  const [page,setPage]=useState<PreviewPage|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
-  const live=useRef(false),lock=useRef(false);
-  useLayoutEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
-  async function load(offset:number,diagnosticOffset:number,token:string|null) {
+  const [page,setPage]=useState<PreviewPage|null>(null),[busy,setBusy]=useState(true),[error,setError]=useState("");
+  const live=useRef(false),lock=useRef(false),requestSeq=useRef(0),graceRef=useRef<PreviewPage["publicationGrace"]|undefined>(undefined);
+  useLayoutEffect(()=>{
+    live.current=true;
+    return()=>{live.current=false;requestSeq.current+=1;lock.current=false;};
+  },[]);
+  useEffect(()=>{graceRef.current=page?.publicationGrace;},[page]);
+  const load=useCallback(async(offset:number,diagnosticOffset:number,token:string|null)=> {
     if(lock.current)return;
+    const seq=++requestSeq.current;
     lock.current=true;setBusy(true);setError("");
     try {
       const next=await loadObligationPreview(event.organization_id,event.event_id,event.actor_id,event.role,offset,diagnosticOffset,token,reviewedSetup);
-      if(!live.current)return;
+      if(!live.current||seq!==requestSeq.current)return;
       const matching=next?.reviewedSetup===reviewedSetup&&
-        (token===null||next.preview.preview_token===token&&JSON.stringify(next.publicationGrace)===JSON.stringify(page?.publicationGrace))&&next.offset===offset&&next.diagnosticOffset===diagnosticOffset?next:null;
+        (token===null||next.preview.preview_token===token&&JSON.stringify(next.publicationGrace)===JSON.stringify(graceRef.current))&&next.offset===offset&&next.diagnosticOffset===diagnosticOffset?next:null;
       setPage(matching);
       if(!matching)setError("Preview is stale or unavailable. Reload the event, review setup, refresh preview and explicitly reconfirm.");
-    } catch {if(live.current){setPage(null);setError("Preview unavailable. Reload and refresh before freezing.");}}
-    finally {lock.current=false;if(live.current)setBusy(false);}
-  }
+    } catch {if(live.current&&seq===requestSeq.current){setPage(null);setError("Preview unavailable. Reload and refresh before freezing.");}}
+    finally {if(seq===requestSeq.current){lock.current=false;if(live.current)setBusy(false);}}
+  },[event.actor_id,event.event_id,event.organization_id,event.role,reviewedSetup]);
+  useEffect(()=>{
+    let cancelled=false;
+    const seq=++requestSeq.current;
+    lock.current=true;
+    Promise.resolve()
+      .then(()=>loadObligationPreview(event.organization_id,event.event_id,event.actor_id,event.role,0,0,null,reviewedSetup))
+      .then(next=>{
+        if(cancelled||!live.current||seq!==requestSeq.current)return;
+        const matching=next?.reviewedSetup===reviewedSetup&&next.offset===0&&next.diagnosticOffset===0?next:null;
+        setPage(matching);
+        setError(matching?"":"Preview is stale or unavailable. Reload the event, review setup, refresh preview and explicitly reconfirm.");
+      })
+      .catch(()=>{
+        if(!cancelled&&live.current&&seq===requestSeq.current){
+          setPage(null);
+          setError("Preview unavailable. Reload and refresh before freezing.");
+        }
+      })
+      .finally(()=>{
+        if(seq===requestSeq.current){
+          lock.current=false;
+          if(!cancelled&&live.current)setBusy(false);
+        }
+      });
+    return()=>{cancelled=true;requestSeq.current+=1;lock.current=false;};
+  },[event.actor_id,event.event_id,event.organization_id,event.role,reviewedSetup]);
   const p=page?.preview;
   return <section className="space-y-4" aria-busy={busy}>
     <p>Backend preview is advisory. Freeze persists the exact current candidate only if the token still matches. Unresolved officers block freeze.</p>

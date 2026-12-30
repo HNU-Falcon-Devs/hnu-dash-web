@@ -177,6 +177,9 @@ describe("fixture-only manager interactions",()=>{
     expect(within(form).getByRole("alert")).toHaveTextContent(/Invalid schedule/);
     fireEvent.change(input,{target:{value:"2027-01-01T09:00"}});
     expect(within(form).queryByRole("alert")).not.toBeInTheDocument();
+    const precisionDetails=within(form).getAllByText("Advanced precision (microseconds)")[0].closest("details")!;
+    expect(precisionDetails).not.toHaveAttribute("open");
+    precisionDetails.open=true;
     expect(within(form).getByText(/Manila offset: 2027-01-01T09:00:00.000001\+08:00 · UTC: 2027-01-01T01:00:00.000001Z/)).toBeVisible();
     expect(within(form).getByLabelText("Fractional seconds for Effective start Entry")).toHaveValue("000001");
     expect(h.mutate).not.toHaveBeenCalled();
@@ -185,10 +188,14 @@ describe("fixture-only manager interactions",()=>{
     const h=harness();await h.manager.refresh();
     h.mutate.mockImplementationOnce(async()=>{h.setSummary(syncing);throw Error("lost response");});
     render(<RegisteredOrganizer manager={h.manager}/>);
+    expect(screen.getByText("Closed alpha. Use this event for simulated attendance only.")).toBeVisible();
     fireEvent.click(screen.getByRole("button",{name:"Open closure dialog"}));
     const form=screen.getByRole("form",{name:"Close event manually"});
     const start=within(form).getByLabelText("Effective start Entry",{exact:true});
     expect(start).toHaveAttribute("type","datetime-local");
+    const precisionDetails=within(form).getAllByText("Advanced precision (microseconds)")[0].closest("details")!;
+    expect(precisionDetails).not.toHaveAttribute("open");
+    precisionDetails.open=true;
     fireEvent.change(start,{target:{value:"2027-01-01T08:59:59"}});
     fireEvent.change(within(form).getByLabelText("Fractional seconds for Effective start Entry"),{target:{value:"123456"}});
     expect(within(form).getByText(/Manila offset: 2027-01-01T08:59:59.123456\+08:00 · UTC: 2027-01-01T00:59:59.123456Z/)).toBeVisible();
@@ -212,6 +219,21 @@ describe("fixture-only manager interactions",()=>{
     await screen.findByText(/Backend confirmed/);
     expect(h.mutate.mock.calls[1]).toEqual(first);
     expect(h.session.pending).toBeNull();
+  });
+  it("keeps synthetic-only corroboration guidance and pattern in exception review",async()=>{
+    const h=harness(context,{...syncing,sealed:true,submitted_claims:1,pending_exceptions:1});
+    h.setClaims([exception]);await h.manager.refresh();
+    render(<RegisteredOrganizer manager={h.manager}/>);
+    const form=screen.getByRole("form",{name:"Review exception "+CAPTURE});
+    fireEvent.change(within(form).getByRole("combobox",{name:"Individual decision"}),{target:{value:"approve"}});
+    expect(within(form).getByText(/Record synthetic corroboration only/i)).toBeVisible();
+    const category=within(form).getByRole("combobox",{name:"Corroboration category"});
+    expect(within(category).getAllByRole("option").map(o=>o.textContent)).toEqual([
+      "Choose category",
+      "synthetic_organizer_observation",
+      "synthetic_event_record",
+    ]);
+    expect(within(form).getByLabelText("Synthetic reference")).toHaveAttribute("pattern","synthetic:[A-Za-z0-9_-]{1,128}");
   });
   it("keeps authoritative page/filter after rejected multi-page action",async()=>{
     const h=harness(context,{...syncing,sealed:true,submitted_claims:201,pending_exceptions:201});

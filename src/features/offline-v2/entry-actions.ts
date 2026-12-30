@@ -89,7 +89,8 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
     if(!context) return bad(unavailable);
     const {client,detail:d}=context;
     const a2=isObligationEvent(d);
-    if(a2&&(d.role!==expectedRole||form.get("confirm_reconciled")!=="yes")) return bad("Confirm current scoped setup and reconcile any prior outcome before continuing.");
+    if(a2&&d.role!==expectedRole) return bad("Confirm current scoped setup and reconcile any prior outcome before continuing.");
+    if(a2&&(kind==="delete-checkpoint"||kind==="revoke")&&form.get("confirm_reconciled")!=="yes") return bad("Confirm current scoped setup and reconcile any prior outcome before continuing.");
     let previewCount:number|undefined;
     const base={p_event_id:event};
     let name:string, args:Row, verify:(r:Row)=>boolean;
@@ -248,6 +249,10 @@ export async function mutateRegisteredEvent(kind:SetupKind, org:string, event:st
     if(confirmedRefresh){
       try{refresh(org,event);}catch{/* client retains a read-only refresh fallback */}
       return {status:"success",message:"Backend confirmed the operation.",reloadRequired:true,confirmedRefresh};
+    }
+    if(kind==="assign"){
+      refresh(org,event);
+      return {status:"success",message:"Backend confirmed the Staff assignment.",reloadRequired:false};
     }
     refresh(org,event);
     return {status:"success",message:"Backend confirmed the operation. Review refreshed event state before another action.",reloadRequired:true};

@@ -76,7 +76,7 @@ function CloseForm({context,submit,disabled}:{context:FixtureContext;submit:(o:O
     submit({kind:"close",windows,overlap:checked(data,"overlap"),earlyAcknowledged:checked(data,"early"),why:value(data,"why")});
   }}>
     <p>Original windows are immutable. Independently extend the start earlier or the end later. Each interval is half-open [start, end). Backend closure uses server time.</p>
-    <p>All dates and times below are Philippine time (Asia/Manila, UTC+08:00), regardless of your device timezone. Fractional seconds (0–6 digits) preserve the exact planned precision; leave blank for zero.</p>
+    <p>All dates and times below are Philippine time (Asia/Manila, UTC+08:00), regardless of your device timezone.</p>
     {context.checkpoints.map((p,i)=><fieldset key={p.checkpoint_id} className="space-y-2">
       <legend>{p.label} ({p.direction})</legend>
       <p>Planned: {manila(p.opens_at)} — {manila(p.closes_at)}</p>
@@ -85,9 +85,14 @@ function CloseForm({context,submit,disabled}:{context:FixtureContext;submit:(o:O
         return <div key={key} className="space-y-1">
           <label className="block">{label}<input type="datetime-local" step={1} className={field} required value={localWindows[i][key].local}
             onChange={e=>update(i,key,"local",e.target.value)}/></label>
-          <label className="block text-sm">Fractional seconds for {label}<input type="text" inputMode="numeric" pattern="[0-9]{0,6}" className={field}
-            value={localWindows[i][key].fraction} onChange={e=>update(i,key,"fraction",e.target.value)}/></label>
-          <p className="break-all text-sm">Manila offset: {windows[i][key]||"Invalid"} · UTC: {utc(windows[i][key])??"Invalid"}</p>
+          <details className="rounded border border-dash-border px-2.5 py-1.5 text-sm">
+            <summary className="cursor-pointer font-medium text-dash-muted">Advanced precision (microseconds)</summary>
+            <div className="mt-2 space-y-1">
+              <label className="block text-sm">Fractional seconds for {label}<input type="text" inputMode="numeric" pattern="[0-9]{0,6}" className={field}
+                value={localWindows[i][key].fraction} onChange={e=>update(i,key,"fraction",e.target.value)}/></label>
+              <p className="break-all text-xs text-dash-muted">Manila offset: {windows[i][key]||"Invalid"} · UTC: {utc(windows[i][key])??"Invalid"}</p>
+            </div>
+          </details>
         </div>;
       })}
     </fieldset>)}

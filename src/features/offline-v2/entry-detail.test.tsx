@@ -1,5 +1,5 @@
 import {beforeEach,it,expect,vi} from "vitest";
-import {render,screen,within} from "@testing-library/react";
+import {render,screen,waitFor,within} from "@testing-library/react";
 import {Providers} from "@/components/providers";
 import {RegisteredEventPage} from "./entry-detail";
 import {managedEntry,sameEntryIdentity,scopedPopulation,entryRoster,readPublicationGrace} from "./entry-server";
@@ -47,7 +47,7 @@ it("uses different roster titles and preserves frozen evidence failure",async()=
   expect(screen.getByText("Roster setup",{exact:true})).toBeVisible();
   expect(screen.queryByText("Frozen event roster",{exact:true})).not.toBeInTheDocument();
   expect(screen.getByText(/roster not frozen/)).toBeVisible();
-  expect(screen.getByRole("button",{name:"Refresh obligation preview"})).toBeEnabled();
+  await waitFor(()=>expect(screen.getByRole("button",{name:"Refresh obligation preview"})).toBeEnabled());
   first.unmount();
   await display(frozen,"roster");
   expect(screen.getByText("Frozen event roster",{exact:true})).toBeVisible();
