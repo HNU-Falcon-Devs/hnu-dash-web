@@ -55,9 +55,8 @@ describe("A2 setup interaction",()=>{
   it("pages only under original token and removes stale freeze confirmation",async()=>{
     vi.mocked(loadObligationPreview).mockResolvedValueOnce({preview,diagnostics:[],offset:0,diagnosticOffset:0,reviewedSetup,publicationGrace:null}).mockResolvedValueOnce(null);
     render(<RegisteredSetupBoundary><ObligationPreview event={event}/></RegisteredSetupBoundary>);
-    expect(screen.queryByRole("button",{name:"Freeze obligations permanently"})).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
     await screen.findByRole("button",{name:"Freeze obligations permanently"});
+    expect(loadObligationPreview).toHaveBeenNthCalledWith(1,ORG,EVENT,ACTOR,"head",0,0,null,reviewedSetup);
     expect(screen.getByText(/101 eligible participants/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button",{name:"Next participants"}));
     await screen.findByText(/Preview is stale or unavailable/);
@@ -69,18 +68,17 @@ describe("A2 setup interaction",()=>{
   it("renders unresolved officer diagnostics and never offers freeze",async()=>{
     vi.mocked(loadObligationPreview).mockResolvedValue({preview:{...preview,can_freeze:false,unresolved_officer_count:1},diagnostics:[{user_id:OUT,reason:"ambiguous_auth"}],offset:0,diagnosticOffset:0,reviewedSetup,publicationGrace:null});
     render(<ObligationPreview event={event}/>);
-    fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
     await screen.findByText(/ambiguous auth/);
     expect(screen.queryByRole("button",{name:"Freeze obligations permanently"})).not.toBeInTheDocument();
   });
-  it("requires explicit reviewed token freeze and reconciliation acknowledgement",async()=>{
+  it("auto-loads preview and requires only the single confirm_freeze checkbox",async()=>{
     vi.mocked(loadObligationPreview).mockResolvedValue({preview,diagnostics:[],offset:0,diagnosticOffset:0,reviewedSetup,publicationGrace:null});
     vi.mocked(mutateRegisteredEvent).mockResolvedValue({status:"error",message:"Preview stale",reloadRequired:true});
     render(<RegisteredSetupBoundary><ObligationPreview event={event}/></RegisteredSetupBoundary>);
-    fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
     const form=await screen.findByRole("form",{name:"Freeze obligations permanently"});
+    expect(within(form).getAllByRole("checkbox")).toHaveLength(1);
+    expect(within(form).queryByLabelText(/I reviewed current setup/)).not.toBeInTheDocument();
     fireEvent.click(within(form).getByLabelText(/I reviewed this preview/));
-    fireEvent.click(within(form).getByLabelText(/I reviewed current setup/));
     fireEvent.submit(form);
     await screen.findByText("Preview stale");
     const args=vi.mocked(mutateRegisteredEvent).mock.calls[0];
@@ -95,7 +93,6 @@ describe("A2 setup interaction",()=>{
   it("discards mismatched setup responses even when the token is valid",async()=>{
     vi.mocked(loadObligationPreview).mockResolvedValue({preview,diagnostics:[],offset:0,diagnosticOffset:0,reviewedSetup:"other",publicationGrace:null});
     render(<ObligationPreview event={event}/>);
-    fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
     await screen.findByText(/Preview is stale or unavailable/);
     expect(screen.queryByRole("form",{name:"Freeze obligations permanently"})).not.toBeInTheDocument();
   });
@@ -104,17 +101,14 @@ describe("A2 setup interaction",()=>{
     let resolve!:(value:typeof page)=>void;
     vi.mocked(loadObligationPreview).mockResolvedValueOnce(page).mockImplementationOnce(()=>new Promise(r=>{resolve=r;}));
     const view=render(<ObligationPreview event={event}/>);
-    fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
     const form=await screen.findByRole("form",{name:"Freeze obligations permanently"});
     fireEvent.click(within(form).getByLabelText(/I reviewed this preview/));
     expect(within(form).getByLabelText(/I reviewed this preview/)).toBeChecked();
     fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
     const changed={...event,title:"Changed title"};
+    vi.mocked(loadObligationPreview).mockResolvedValue({...page,reviewedSetup:reviewedObligationSetup(changed)});
     view.rerender(<ObligationPreview event={changed}/>);
     await act(async()=>resolve(page));
-    expect(screen.queryByRole("form",{name:"Freeze obligations permanently"})).not.toBeInTheDocument();
-    vi.mocked(loadObligationPreview).mockResolvedValue({...page,reviewedSetup:reviewedObligationSetup(changed)});
-    fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
     const next=await screen.findByRole("form",{name:"Freeze obligations permanently"});
     expect(within(next).getByLabelText(/I reviewed this preview/)).not.toBeChecked();
     expect(loadObligationPreview).toHaveBeenLastCalledWith(ORG,EVENT,ACTOR,"head",0,0,null,reviewedObligationSetup(changed));
@@ -294,26 +288,30 @@ it("displays the exact reviewed publication grace and carries it with the freeze
   vi.mocked(loadObligationPreview).mockResolvedValue({preview,diagnostics:[],offset:0,diagnosticOffset:0,reviewedSetup,publicationGrace});
   vi.mocked(mutateRegisteredEvent).mockResolvedValue({status:"error",message:"Preview stale",reloadRequired:true});
   render(<RegisteredSetupBoundary><ObligationPreview event={event}/></RegisteredSetupBoundary>);
-  fireEvent.click(screen.getByRole("button",{name:"Refresh obligation preview"}));
   expect(await screen.findByText("Publication grace: 12 elapsed days · Revision 9007199254740993")).toBeInTheDocument();
   const freeze=screen.getByRole("form",{name:"Freeze obligations permanently"});
   fireEvent.click(within(freeze).getByLabelText(/I reviewed this preview/));
-  fireEvent.click(within(freeze).getByLabelText(/I reviewed current setup/));
   fireEvent.submit(freeze);
   await screen.findByText("Preview stale");
   expect(vi.mocked(mutateRegisteredEvent).mock.calls[0][4].get("reviewed_grace")).toBe(JSON.stringify(publicationGrace));
 });
 
-it("renders exact peso equivalents without changing integer centavo input or requirement semantics",()=>{
+it("renders exact peso equivalents and keeps centavo inputs collapsed while submitting default zeros",()=>{
   const rules={regular_required:true,regular_rate_centavos:12345,officer_required:false,officer_rate_centavos:0};
-  render(<><RuleSummary point={rules}/><form aria-label="Rate inputs"><ObligationRuleFields value={rules}/></form></>);
+  const view=render(<><RuleSummary point={rules}/><form aria-label="Rate inputs"><ObligationRuleFields value={rules}/></form></>);
   const summary=screen.getByText(/Regular: required/);
   expect(summary).toHaveTextContent("₱123.45 (12345 centavos)");
   expect(summary).toHaveTextContent("Officer: optional · ₱0.00 (0 centavos)");
+  const ratesToggle=screen.getByText("Monetary assessment rates (deferred from MVP)").closest("details")!;
+  expect(ratesToggle).not.toHaveAttribute("open");
   const form=screen.getByRole("form",{name:"Rate inputs"}) as HTMLFormElement;
   expect(new FormData(form).get("regular_rate_centavos")).toBe("12345");
   expect(new FormData(form).get("officer_rate_centavos")).toBe("0");
   expect(new FormData(form).get("officer_required")).toBe("false");
+  view.rerender(<form aria-label="Default rates"><ObligationRuleFields/></form>);
+  const defaultData=new FormData(screen.getByRole("form",{name:"Default rates"}) as HTMLFormElement);
+  expect(defaultData.get("regular_rate_centavos")).toBe("0");
+  expect(defaultData.get("officer_rate_centavos")).toBe("0");
   console.info("POLISH_RENDER checkpoint rates",summary.textContent);
 });
 

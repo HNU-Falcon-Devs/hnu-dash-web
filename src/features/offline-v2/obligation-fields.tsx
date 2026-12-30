@@ -865,33 +865,44 @@ export function ObligationRuleFields({ value }: { value?: Rules }) {
   return (
     <fieldset className="space-y-3">
       <legend className="text-sm font-semibold text-foreground">Checkpoint obligations</legend>
-      {(["regular", "officer"] as const).map(category => (
-        <div key={category} className="grid gap-3 sm:grid-cols-2">
-          <label className="block text-sm font-medium capitalize text-foreground">
+      <div className="grid gap-3 sm:grid-cols-2">
+        {(["regular", "officer"] as const).map(category => (
+          <label key={category} className="block text-sm font-medium capitalize text-foreground">
             {category} requirement
             <select name={category + "_required"} defaultValue={String(value?.[category + "_required" as keyof Rules] ?? false)} className={`${field} mt-1`}>
               <option value="false">Optional</option>
               <option value="true">Required</option>
             </select>
           </label>
-          <label className="block text-sm font-medium capitalize text-foreground">
-            {category} rate (centavos)
-            <input
-              name={category + "_rate_centavos"}
-              type="text"
-              inputMode="numeric"
-              pattern="0|[1-9][0-9]{0,6}"
-              maxLength={7}
-              required
-              defaultValue={String(value?.[category + "_rate_centavos" as keyof Rules] ?? 0)}
-              className={`${field} mt-1`}
-            />
-          </label>
+        ))}
+      </div>
+      <details className="rounded-lg border border-dash-border bg-dash-elevated/20 px-3 py-2">
+        <summary className="dash-focus flex min-h-9 cursor-pointer items-center justify-between gap-2 text-xs font-medium text-dash-muted">
+          <span>Monetary assessment rates (deferred from MVP)</span>
+        </summary>
+        <div className="mt-3 space-y-3 border-t border-dash-border pt-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            {(["regular", "officer"] as const).map(category => (
+              <label key={category} className="block text-sm font-medium capitalize text-foreground">
+                {category} rate (centavos)
+                <input
+                  name={category + "_rate_centavos"}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="0|[1-9][0-9]{0,6}"
+                  maxLength={7}
+                  required
+                  defaultValue={String(value?.[category + "_rate_centavos" as keyof Rules] ?? 0)}
+                  className={`${field} mt-1`}
+                />
+              </label>
+            ))}
+          </div>
+          <p className="text-xs text-dash-muted">
+            Integer centavos only, 0–1,000,000 (₱0.00–₱10,000.00). 100 centavos = ₱1.00. Optional must be zero; required zero is valid.
+          </p>
         </div>
-      ))}
-      <p className="text-xs text-dash-muted">
-        Integer centavos only, 0–1,000,000 (₱0.00–₱10,000.00). 100 centavos = ₱1.00. Optional must be zero; required zero is valid.
-      </p>
+      </details>
     </fieldset>
   );
 }

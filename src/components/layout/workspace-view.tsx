@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Badge } from "@/components/ui/badge";
 import type { AccountIdentity } from "@/lib/account-identity";
 import type { Summary, Schedule } from "@/lib/event-summaries";
 import { Icon } from "./icon";
@@ -17,6 +18,12 @@ export function EventRows({ events, affiliations }: { events: Summary[]; affilia
       <time className="dash-date" dateTime={e.starts_at}>{month}<b>{day}</b><span className="dash-year">{year}</span></time>
       <span className="dash-event-name">{e.title}
         {affiliations && <small>{names.get(e.organization_id) ?? "Organization name unavailable"}</small>}
+        {!affiliations && e.assigned && (
+          <small className="mt-1 flex flex-wrap items-center gap-2">
+            <Badge variant="info">Assigned to scan</Badge>
+            <span>Scanning is done in the HNU DASH Mobile app.</span>
+          </small>
+        )}
       </span>
       <span className="dash-clock"><Icon name="clock" />{clock.format(start)} – {date.format(start) !== date.format(end) && date.format(end) + " "}{clock.format(end)} PHT</span>
       <span className="dash-pill" data-state={e.state}>{e.state[0] + e.state.slice(1).toLowerCase()}</span>

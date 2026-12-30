@@ -45,7 +45,7 @@ beforeEach(()=>{
 });
 function form(fields:Record<string,string>) {const f=new FormData();for(const [k,v] of Object.entries(fields))f.set(k,v);return f;}
 const reviewedSetup=reviewedObligationSetup(draft);
-const freeze=()=>form({confirm_freeze:"yes",confirm_reconciled:"yes",preview_token:token,reviewed_setup:reviewedSetup,reviewed_grace:"null"});
+const freeze=()=>form({confirm_freeze:"yes",preview_token:token,reviewed_setup:reviewedSetup,reviewed_grace:"null"});
 describe("A2 scoped RPC actions",()=>{
   it("uses exact creation intent, including replay after gate/population changes",async()=>{
     enabled=false;pop=[];
@@ -124,7 +124,21 @@ describe("A2 scoped RPC actions",()=>{
     expect(await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,freeze(),2,"head")).toMatchObject({status:"error",reloadRequired:true});
     expect(rpc.mock.calls.filter(([n])=>n==="freeze_event_obligations_v2")).toEqual([["freeze_event_obligations_v2",{p_event_id:EVENT,p_expected_token:token}]]);
   });
-  it("freezes exact current token and confirms authoritative receipt",async()=>{
+  it("allows routine A2 setup writes without confirm_reconciled while keeping delete/revoke gated",async()=>{
+    const original=rpc.getMockImplementation()!;
+    const updatedCp={...draft.checkpoints[0],label:"Gate 1",opens_at:"2027-01-01T01:00:00Z"};
+    rpc.mockImplementation(async(name,args)=>{
+      if(name==="save_event_checkpoint_obligations_v2"){detail={...draft,checkpoints:[updatedCp]};return ok({policy_version:2,obligation_version:2,event_id:EVENT,...updatedCp});}
+      if(name==="assign_event_staff_v2"){return ok({policy_version:2,event_id:EVENT,staff_user_id:OUT,assignment_id:IN,assigned_by:ACTOR,assigned_at:context.starts_at});}
+      return original(name,args);
+    });
+    const cpForm=form({checkpoint_id:draft.checkpoints[0].checkpoint_id,label:"Gate 1",direction:"IN",opens_at:"2027-01-01T09:00",closes_at:"2027-01-01T10:00",sort_order:"1",
+      regular_required:"true",regular_rate_centavos:"0",officer_required:"false",officer_rate_centavos:"0"});
+    expect(await mutateRegisteredEvent("update-checkpoint",ORG,EVENT,ACTOR,cpForm,2,"head")).toMatchObject({status:"success"});
+    expect(await mutateRegisteredEvent("delete-checkpoint",ORG,EVENT,ACTOR,form({checkpoint_id:draft.checkpoints[0].checkpoint_id,confirm_delete:"yes"}),2,"head")).toMatchObject({status:"error"});
+    expect(await mutateRegisteredEvent("revoke",ORG,EVENT,ACTOR,form({assignment_id:IN,staff_offset:"0",confirm_revoke:"yes"}),2,"head")).toMatchObject({status:"error"});
+  });
+  it("freezes exact current token without confirm_reconciled and confirms authoritative receipt",async()=>{
     expect(await mutateRegisteredEvent("freeze",ORG,EVENT,ACTOR,freeze(),2,"head")).toMatchObject({status:"success",confirmedRefresh:{kind:"freeze",frozenAt:frozen.roster_frozen_at,rosterCount:1}});
     expect(rpc).toHaveBeenCalledWith("freeze_event_obligations_v2",{p_event_id:EVENT,p_expected_token:token});
     expect(rpc.mock.calls.some(([n])=>n==="freeze_event_roster_v2")).toBe(false);
@@ -184,7 +198,7 @@ it("admits only scoped version-specific W2 RPCs and rejects stale frozen rules",
 
 describe("A4.1 grace in the existing A2 setup",()=>{
   const grace={event_id:EVENT,grace_days:7,revision:"1"};
-  const graceForm=(days="10",revision="1")=>form({confirm_reconciled:"yes",grace_days:days,grace_revision:revision});
+  const graceForm=(days="10",revision="1")=>form({grace_days:days,grace_revision:revision});
   function enrolled(initial=grace) {
     let current=initial;
     const original=rpc.getMockImplementation()!;

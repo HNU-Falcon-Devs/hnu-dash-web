@@ -3,7 +3,17 @@ import { isUuid } from "@/app/organizations/[id]/events/validation";
 
 export const PAGE_SIZE = 200;
 export const LOSS = ["missing", "lost", "revoked", "undrained"] as const;
-export const BASIS = ["synthetic_organizer_observation", "synthetic_event_record"] as const;
+export const BASIS = [
+  "organizer_observation",
+  "event_record",
+  "synthetic_organizer_observation",
+  "synthetic_event_record",
+] as const;
+const OPERATIONAL_REFERENCE_RE = /^[A-Za-z0-9][A-Za-z0-9:._/-]{1,127}$/;
+const SYNTHETIC_REFERENCE_RE = /^synthetic:[A-Za-z0-9_-]{1,128}$/;
+export function isSyntheticBasis(category: unknown): boolean {
+  return category === "synthetic_organizer_observation" || category === "synthetic_event_record";
+}
 export type Row = Record<string, unknown>;
 export function obj(v: unknown): Row | null {
   return v !== null && typeof v === "object" && !Array.isArray(v) ? v as Row : null;
@@ -176,7 +186,11 @@ export type Claim = { capture_id:string; preparation_id:string; event_id:string;
   normalized_at:string|null; decision:string|null; review_reason:string|null; basis_category:string|null;
   basis_reference:string|null; reviewed_at:string|null; reviewed_by:string|null;
   provisional_winner:boolean; final_receipt_id:string|null };
-export function basisReference(v:unknown):v is string { return typeof v==="string"&&/^synthetic:[A-Za-z0-9_-]{1,128}$/.test(v); }
+export function basisReference(v:unknown,category?:unknown):v is string {
+  if(typeof v!=="string") return false;
+  if(category===undefined) return SYNTHETIC_REFERENCE_RE.test(v)||OPERATIONAL_REFERENCE_RE.test(v);
+  return isSyntheticBasis(category)?SYNTHETIC_REFERENCE_RE.test(v):OPERATIONAL_REFERENCE_RE.test(v);
+}
 export function withinBounds(c: Pick<Claim,"hard_start"|"hard_end"|"received_at"|"plausible_start"|"plausible_end">, v:unknown):boolean {
   const t=utc(v);
   return t!==null&&t>=utc(c.hard_start)!&&t<utc(c.hard_end)!&&t<=utc(c.received_at)!&&
@@ -214,7 +228,7 @@ export function parseClaim(v:unknown,c:FixtureContext):Claim|null {
       !sameTime(a.normalized_at,a.validated_capture_at)) return null;
   } else if (a.initial_disposition!=="exception"||!audit(a.reviewed_at,a.reviewed_by)||!reason(a.review_reason)||
     !(a.decision==="approve"?a.disposition==="eligible"&&oneOf(a.basis_category,BASIS)&&
-      basisReference(a.basis_reference)&&withinBounds(a,a.normalized_at):
+      basisReference(a.basis_reference,a.basis_category)&&withinBounds(a,a.normalized_at):
       a.decision==="reject"&&a.disposition==="rejected"&&a.basis_category===null&&a.basis_reference===null&&a.normalized_at===null)) return null;
   if (a.provisional_winner&&a.disposition!=="eligible"||a.final_receipt_id!==null&&!a.provisional_winner) return null;
   // Project only the consumed fields; do not expose raw clock payload in UI.

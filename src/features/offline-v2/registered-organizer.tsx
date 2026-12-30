@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { count, obj, parseSummary, sameTime, type FixtureContext } from "./contract";
 import { createManager, fixtureSession, validReceipt, type Manager, type SessionState, type Transport } from "./manager";
@@ -60,19 +60,25 @@ export function recover(context:FixtureContext) {
 export function RegisteredOrganizerMount({context}:{context:FixtureContext}) {
   const [manager,setManager]=useState<Manager|null>(null);
   const publish=useOperationsEvidence()?.publish;
+  const publishRef=useRef(publish);
+  useEffect(()=>{publishRef.current=publish;},[publish]);
   const [loading,setLoading]=useState(false);
-  const active=useRef(true), lock=useRef(false);
-  useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
-  async function load() {
+  const active=useRef(true), lock=useRef(false), requestSeq=useRef(0);
+  useLayoutEffect(()=>{
+    active.current=true;
+    return()=>{active.current=false;requestSeq.current+=1;lock.current=false;};
+  },[]);
+  const load=useCallback(async()=>{
     if(lock.current) return;
-    lock.current=true;setLoading(true);publish?.(null);
+    const seq=++requestSeq.current;
+    lock.current=true;setLoading(true);publishRef.current?.(null);
     try {
       const {session,persist}=recover(context);
       const transport:Transport={
         async verify(expected) {
-          if(!active.current) return false;
+          if(!active.current||seq!==requestSeq.current) return false;
           const actual=await registeredOrganizerContext(expected);
-          if(!active.current||!actual||
+          if(!active.current||seq!==requestSeq.current||!actual||
             (session.closedAt!==null&&!sameTime(actual.closed_at,session.closedAt))) return false;
           // Closure can be established by another authorized manager while
           // this view is mounted. Use only the authoritative actual timestamp.
@@ -80,21 +86,27 @@ export function RegisteredOrganizerMount({context}:{context:FixtureContext}) {
           return true;
         },
         async rpc(name,args) {
-          if(!active.current) return {data:null,error:{code:"42501"}};
+          if(!active.current||seq!==requestSeq.current) return {data:null,error:{code:"42501"}};
           return registeredOrganizerRpc(context,name,args);
         },
       };
       const next=createManager(context,transport,session,persist);
       await next.refresh();
-      if(active.current) {setManager(next);publish?.(next.current());}
+      if(active.current&&seq===requestSeq.current) {setManager(next);publishRef.current?.(next.current());}
     } finally {
-      lock.current=false;
-      if(active.current) setLoading(false);
+      if(seq===requestSeq.current) {
+        lock.current=false;
+        if(active.current) setLoading(false);
+      }
     }
-  }
+  },[context]);
+  useEffect(()=>{
+    void load();
+    return()=>{requestSeq.current+=1;lock.current=false;};
+  },[load]);
   return manager?<RegisteredOrganizer manager={manager}/>:
     <div className="space-y-3">
       <p>Load authenticated, scoped organizer evidence. No mutation occurs on loading.</p>
-      <Button type="button" onClick={()=>void load()} isLoading={loading}>Load organizer</Button>
+      <Button type="button" onClick={()=>void load()} isLoading={loading}>Reload organizer</Button>
     </div>;
 }

@@ -398,6 +398,8 @@ function includesConfirmed(event:EntryEvent|undefined,expected:ConfirmedSetupRef
     case "publication-grace":return grace?.grace_days===expected.days&&grace.revision===expected.revision;
   }
 }
+const requiresRefreshLock=(expected:ConfirmedSetupRefresh)=>
+  expected.kind==="open"||expected.kind==="freeze"||expected.kind==="checkpoint-delete";
 const SetupBoundary=createContext<{begin:()=>boolean;finish:(reload:boolean,confirmed?:SetupState)=>void;active:()=>boolean;reload:()=>void}|null>(null);
 export function RegisteredSetupBoundary({children,event,reloadHref,publicationGrace}:{children:ReactNode;event?:EntryEvent;reloadHref?:string;publicationGrace?:GraceProjection}) {
   const router=useRouter();
@@ -413,11 +415,12 @@ export function RegisteredSetupBoundary({children,event,reloadHref,publicationGr
   if(confirmed&&matchesConfirmed&&settled!==confirmed)setSettled(confirmed);
   const refreshed=confirmed!==null&&(settled===confirmed||matchesConfirmed);
   const awaiting=confirmed!==null&&!refreshed;
+  const awaitingLock=awaiting&&confirmed?.confirmedRefresh!==undefined&&requiresRefreshLock(confirmed.confirmedRefresh);
   useLayoutEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
   useLayoutEffect(()=>{
     currentEvent.current=event;currentGrace.current=publicationGrace;currentScope.current=scopeKey;
-    lock.current=busy||blocked||awaiting;
-  },[event,publicationGrace,scopeKey,busy,blocked,awaiting]);
+    lock.current=busy||blocked||awaitingLock;
+  },[event,publicationGrace,scopeKey,busy,blocked,awaitingLock]);
   useEffect(()=>{if(confirmed)feedback.current?.focus();},[confirmed]);
   const begin=()=>{
     if(lock.current||!live.current) return false;
@@ -429,13 +432,16 @@ export function RegisteredSetupBoundary({children,event,reloadHref,publicationGr
   };
   const finish=(reload:boolean,result?:SetupState)=>{
     if(!live.current)return;
-    lock.current=reload||!!result;setBusy(false);setBlockedScope(reload&&!result?currentScope.current:null);
+    const confirmedLock=!!result?.confirmedRefresh&&requiresRefreshLock(result.confirmedRefresh);
+    lock.current=(reload&&!result)||confirmedLock;
+    setBusy(false);
+    setBlockedScope(reload&&!result?currentScope.current:null);
     if(result?.confirmedRefresh){
       const alreadyRefreshed=includesConfirmed(currentEvent.current,result.confirmedRefresh,currentGrace.current);
       setConfirmedEntry({state:result,scope:currentScope.current});
       if(alreadyRefreshed)setSettled(result);
       // A Server Action revalidation may already have delivered fresh props.
-      // Otherwise request one read-only refresh; never unlock on dispatch alone.
+      // Otherwise request one read-only refresh; irreversible transitions stay locked until confirmed.
       else{
         try{router.refresh();}catch{/* keep confirmed feedback and reload fallback */}
       }
@@ -443,9 +449,9 @@ export function RegisteredSetupBoundary({children,event,reloadHref,publicationGr
   };
   const reload=()=>reloadHref?window.location.assign(reloadHref):window.location.reload();
   return <SetupBoundary.Provider value={{begin,finish,active:()=>live.current,reload}}>
-    <fieldset disabled={busy||blocked||awaiting} aria-busy={busy} className="min-w-0 space-y-6">{children}</fieldset>
+    <fieldset disabled={busy||blocked||awaitingLock} aria-busy={busy} className="min-w-0 space-y-6">{children}</fieldset>
     {confirmed&&<p ref={feedback} tabIndex={-1} role="status" aria-live="polite">{confirmed.message} {refreshed?"Authoritative event state refreshed.":"Refreshed event state has not been verified. Reload if it remains unavailable."}</p>}
-    {(blocked||awaiting)&&<p role="status">Review authoritative event state before another setup action. <Button type="button" variant="outline" onClick={reload}>Reload event</Button></p>}
+    {(blocked||awaiting)&&<p role="status">{blocked||awaitingLock?"Review authoritative event state before another setup action. ":"Refreshing authoritative event state in the background. "}<Button type="button" variant="outline" onClick={reload}>Reload event</Button></p>}
   </SetupBoundary.Provider>;
 }
 
@@ -481,9 +487,13 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
         if(saved!==null&&(event.checkpoints.some(p=>p.checkpoint_id===saved)||form.get("retry_checkpoint")!=="yes"))
           return {status:"error",message:"Review the authoritative checkpoint and reconcile its original identifier.",reloadRequired:true};
         const parsed=validateCheckpoint(form,event);
-        if(!parsed.input||parsed.input.sort_order<0||a2&&!ruleForm(form)) {
+        if(!parsed.input||parsed.input.sort_order<0) {
           reload=false;
           return {status:"error",message:parsed.message??"Sort order must be nonnegative."};
+        }
+        if(a2&&!ruleForm(form)) {
+          reload=false;
+          return {status:"error",message:"Invalid checkpoint category rules. Optional rates must be zero and rates must be integer centavos from 0 to 1,000,000."};
         }
         const id=saved??crypto.randomUUID();
         if(saved===null) writeIntent(key,id);
@@ -520,7 +530,7 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
         {isCreate&&storedId&&<><p role="alert">Original checkpoint {storedId} was not found in the refreshed event. Reconcile the outcome before explicitly submitting this same identifier.</p>
           <label className="flex gap-2"><input type="checkbox" name="retry_checkpoint" value="yes" required/> I reviewed current checkpoints and confirm creating with the original identifier.</label></>}
         {children}
-        {a2&&<label className="flex gap-2"><input type="checkbox" name="confirm_reconciled" value="yes" required/> I reviewed current setup and reconciled any earlier unconfirmed operation.</label>}
+        {a2&&(kind==="delete-checkpoint"||kind==="revoke")&&<label className="flex gap-2"><input type="checkbox" name="confirm_reconciled" value="yes" required/> I reviewed current setup and reconciled any earlier unconfirmed operation.</label>}
         <Button type="submit" variant={variant} className="min-h-11 w-full sm:w-auto" isLoading={pending}>{label}</Button>
       </>}
     </fieldset>}
@@ -530,7 +540,7 @@ export function RegisteredSetupForm({event,kind,label,children,checkpointId,assi
 }
 
 export function RegisteredOpenForm({event}:{event:EntryEvent}) {
-  return <RegisteredSetupForm event={event} kind="open" label="Open policy-2 event" variant="danger">
+  return <RegisteredSetupForm event={event} kind="open" label="Open event" variant="danger">
     <p>Opening is irreversible and does not freeze the roster, create preparations, close the event or finalize attendance.</p>
     <label className="flex gap-2"><input type="checkbox" name="confirm_open" value="yes" required/> I confirm opening this event with the frozen roster and checkpoints.</label>
     {event.prepared_assignment_count===0&&<>
