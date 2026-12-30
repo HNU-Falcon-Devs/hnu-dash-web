@@ -1,6 +1,7 @@
 import { beforeEach,describe,it,expect,vi } from "vitest";
 import { act,fireEvent,render,screen,waitFor,within } from "@testing-library/react";
-import { RegisteredCreateForm,RegisteredSetupBoundary } from "./entry-forms";
+import { RegisteredCreateForm,RegisteredSetupBoundary,RegisteredSetupForm } from "./entry-forms";
+import { CheckpointFields } from "@/app/organizations/[id]/events/[eventId]/checkpoints/checkpoint-forms";
 import { ObligationPreview } from "./obligation-preview";
 import { PopulationPanel,ObligationRuleFields,RuleSummary } from "./obligation-fields";
 import { createRegisteredEvent,loadObligationPreview,mutateRegisteredEvent,savePopulation } from "./entry-actions";
@@ -464,5 +465,26 @@ describe("guided A2 event creation UX",()=>{
     for(const item of within(steps).getAllByRole("listitem")){
       expect(item.querySelector(".truncate")).toBeNull();
     }
+  });
+
+  it("reports an obligation rule error instead of a sort-order error when creating an A2 checkpoint with an invalid optional rate",async()=>{
+    render(
+      <RegisteredSetupForm event={event} kind="create-checkpoint" label="Create checkpoint">
+        <CheckpointFields window={event} successor/>
+        <ObligationRuleFields/>
+      </RegisteredSetupForm>,
+    );
+    fireEvent.change(screen.getByLabelText("Label"),{target:{value:"Morning entry"}});
+    fireEvent.change(screen.getByLabelText("Opens (Philippine time)"),{target:{value:"2027-01-01T09:00"}});
+    fireEvent.change(screen.getByLabelText("Closes (Philippine time)"),{target:{value:"2027-01-01T10:00"}});
+    fireEvent.change(screen.getByLabelText("Sort order"),{target:{value:"0"}});
+    fireEvent.change(screen.getByLabelText(/regular rate \(centavos\)/i),{target:{value:"500"}});
+    fireEvent.submit(screen.getByRole("form",{name:"Create checkpoint"}));
+
+    const alert=await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Optional rates must be zero/i);
+    expect(alert).not.toHaveTextContent(/Sort order must be nonnegative/i);
+    expect(mutateRegisteredEvent).not.toHaveBeenCalled();
+    expect(sessionStorage.length).toBe(0);
   });
 });

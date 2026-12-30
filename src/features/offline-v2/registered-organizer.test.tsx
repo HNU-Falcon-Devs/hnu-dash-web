@@ -25,7 +25,7 @@ describe("RegisteredOrganizerMount auto-load", () => {
     render(<RegisteredOrganizerMount context={context} />);
     expect(await screen.findByText(/Organizer lifecycle/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Load organizer" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/simulated attendance only/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Closed alpha. Use this event for simulated attendance only.")).toBeVisible();
     expect(registeredOrganizerContext).toHaveBeenCalled();
     expect(registeredOrganizerRpc).toHaveBeenCalledWith(context, "get_event_offline_summary_v2", { p_event_id: context.event_id });
   });

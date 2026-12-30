@@ -6,7 +6,7 @@ import type { Snapshot } from "./manager";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
-import { BASIS, LOSS, PAGE_SIZE, addHours, changedWindows, isSyntheticBasis, normalizeWindows, overlaps, utc, withinBounds, formatCentavos, sameTime,
+import { BASIS, LOSS, PAGE_SIZE, addHours, changedWindows, normalizeWindows, overlaps, utc, withinBounds, formatCentavos, sameTime,
   type Claim, type FixtureContext, type Preparation, type Window } from "./contract";
 import { firstPage, type Manager, type Operation, type PageOffsets } from "./manager";
 
@@ -114,10 +114,7 @@ function LossForm({row,submit,disabled}:{row:Preparation;submit:(o:Operation)=>v
 }
 function ReviewForm({row,submit,disabled}:{row:Claim;submit:(o:Operation)=>void;disabled:boolean}) {
   const [decision,setDecision]=useState("");
-  const [category,setCategory]=useState("");
   const [captureAt,setCaptureAt]=useState("");
-  const synthetic=isSyntheticBasis(category);
-  const referencePattern=synthetic?"synthetic:[A-Za-z0-9_-]{1,128}":"[A-Za-z0-9][A-Za-z0-9:._/-]{1,127}";
   const allowed=decision==="reject"||decision==="approve"&&withinBounds(row,captureAt);
   return <ExplicitForm label={"Review exception "+row.capture_id} disabled={disabled} invalid={!allowed} onSubmit={data=>{
     if(allowed) submit({kind:"review",claim:row,decision,why:value(data,"why"),category:value(data,"category"),
@@ -130,11 +127,11 @@ function ReviewForm({row,submit,disabled}:{row:Claim;submit:(o:Operation)=>void;
       <option value="">Choose explicitly</option><option value="approve">Approve</option><option value="reject">Reject</option>
     </select></label>
     {decision==="approve"&&<>
-      <p>Record corroborating evidence for this individual exception decision. This assertion is audited alongside the review reason.</p>
-      <label className="block">Corroboration category<select name="category" required value={category} onChange={e=>setCategory(e.target.value)} className={field}>
-        <option value="">Choose category</option>{BASIS.map(x=><option key={x} value={x}>{x}</option>)}
+      <p>Record synthetic corroboration only. This assertion is not physical proof or server verification of the observation.</p>
+      <label className="block">Corroboration category<select name="category" required defaultValue="" className={field}>
+        <option value="">Choose category</option>{BASIS.map(x=><option key={x}>{x}</option>)}
       </select></label>
-      <label className="block">{synthetic?"Synthetic reference":"Corroboration reference"}<input name="reference" required pattern={referencePattern} placeholder={synthetic?"synthetic:record_id":"e.g. sign-in-sheet/row-12"} className={field}/></label>
+      <label className="block">Synthetic reference<input name="reference" required pattern="synthetic:[A-Za-z0-9_-]{1,128}" className={field}/></label>
       <label className="block">Validated capture instant<input required value={captureAt} onChange={e=>setCaptureAt(e.target.value)} className={field}/></label>
       {!allowed&&<p role="alert">Enter an explicit offset instant within all available bounds.</p>}
       <p>UTC: {utc(captureAt)??"Invalid"}</p>
@@ -199,7 +196,7 @@ function Organizer({manager,registered=false,onEvidence}:{manager:Manager;regist
   const blocked=busy||manager.session.pending!==null||manager.session.lost||manager.session.finalization!==undefined;
   return <section aria-label={registered?"Registered policy-2 organizer":"Synthetic successor organizer"} className="space-y-4">
     <Card><CardHeader><CardTitle>{c.title} — {registered?"Policy 2 organizer":"Policy 2 fixture"}</CardTitle></CardHeader><CardContent className="space-y-3">
-      <p>{registered?"Operational event management. Every lifecycle transition and exception decision is audited by the Backend.":"Fixture-only. Not an operational event route or institutional attendance."}</p>
+      <p>{registered?"Closed alpha. Use this event for simulated attendance only.":"Fixture-only. Not an operational event route or institutional attendance."}</p>
       <Button type="button" variant="outline" className="min-h-11 w-full sm:w-auto" disabled={busy} onClick={()=>refresh(offsets)}>Refresh authoritative evidence</Button>
       <p ref={statusRef} tabIndex={-1} role="status" aria-live="polite">{busy?"Loading scoped evidence…":message}</p>
       {!view&&!busy&&<p role="alert">Scoped evidence unavailable. Refresh before any new action; no results are inferred.</p>}
@@ -275,7 +272,7 @@ function Organizer({manager,registered=false,onEvidence}:{manager:Manager;regist
           })}><p>Confirmation is separate from finalization. Accounted losses are not completed synchronization.</p><Acknowledge/>
             <Reason required={s.unused_assignments>0||s.known_preparations===0}/></ExplicitForm>}
         {s.event_state==="SYNCING"&&s.can_finalize&&<ExplicitForm variant="danger" label="Finalize event manually" disabled={blocked}
-          onSubmit={()=>submit({kind:"finalize"})}><p>{registered?"Irreversible finalization. Backend rechecks readiness and confirmation.":"Irreversible synthetic prototype results. Backend rechecks readiness and confirmation."} {c.obligation_version===2&&"All eligible winners, including optional evidence, materialize; only required checkpoints determine attendance and original assessment."}</p></ExplicitForm>}
+          onSubmit={()=>submit({kind:"finalize"})}><p>Irreversible synthetic prototype results. Backend rechecks readiness and confirmation. {c.obligation_version===2&&"All eligible winners, including optional evidence, materialize; only required checkpoints determine attendance and original assessment."}</p></ExplicitForm>}
         <details className="text-sm"><summary className="cursor-pointer min-h-11 py-3">Exact lifecycle timestamps</summary><p>Closure: {manager.session.closedAt??"Unavailable"} · Upload deadline: {s.sync_deadline??"Not set"}</p></details>
       </CardContent></Card>
       <Card><CardHeader><CardTitle>Preparation accounting</CardTitle></CardHeader><CardContent className="space-y-3">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addHours, BASIS, basisReference, normalizeWindows, overlaps, parseAccounting, parseClaim, parseCoverage, parsePage, parsePreparation,
+import { addHours, normalizeWindows, overlaps, parseAccounting, parseClaim, parseCoverage, parsePage, parsePreparation,
   parseResult, parseSummary, utc, withinBounds } from "./contract";
 
 import { EVENT, ORG, ACTOR, IN, OUT, PREP, context, openSummary, closedAt, cutoff, syncing, ready, prep, exception } from "./test-fixtures";
@@ -74,20 +74,5 @@ describe("policy 2 pinned contracts",()=>{
     expect(parseCoverage(coverage,context,s)).not.toBeNull();
     expect(parseCoverage({...coverage,finalized:true},context,s)).toBeNull();
     expect(parseResult({event_id:EVENT,student_id:"000001",status:"ABSENT",required_checkpoint_count:2,accepted_checkpoint_count:0},context,s)).toBeNull();
-  });
-  it("supports both operational and synthetic corroboration categories with matching reference validation",()=>{
-    expect(BASIS).toEqual([
-      "organizer_observation",
-      "event_record",
-      "synthetic_organizer_observation",
-      "synthetic_event_record",
-    ]);
-    expect(basisReference("sheet-2026/row_12:a.b","event_record")).toBe(true);
-    expect(basisReference("obs-1","organizer_observation")).toBe(true);
-    expect(basisReference("-bad","event_record")).toBe(false);
-    expect(basisReference("a","event_record")).toBe(false);
-    expect(basisReference("synthetic:record_a","synthetic_event_record")).toBe(true);
-    expect(basisReference("real-data","synthetic_event_record")).toBe(false);
-    expect(basisReference("synthetic:bad space","synthetic_organizer_observation")).toBe(false);
   });
 });

@@ -118,7 +118,7 @@ function makeRequest(c:FixtureContext,s:Summary,operation:Operation,now:string,c
     operation.claim.decision===null&&oneOf(operation.decision,["approve","reject"])) {
     const approve=operation.decision==="approve";
     const captureAt=approve?utc(operation.captureAt):null;
-    if(approve&&(!oneOf(operation.category,BASIS)||!basisReference(operation.reference,operation.category)||!withinBounds(operation.claim,captureAt))) return null;
+    if(approve&&(!oneOf(operation.category,BASIS)||!basisReference(operation.reference)||!withinBounds(operation.claim,captureAt))) return null;
     return request("review_offline_capture_v2",{p_capture_id:operation.claim.capture_id,p_decision:operation.decision,
       p_reason:why,p_basis_category:approve?operation.category:null,p_basis_reference:approve?operation.reference:null,
       p_validated_capture_at:captureAt});

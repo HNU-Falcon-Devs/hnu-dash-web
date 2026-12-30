@@ -398,8 +398,6 @@ function includesConfirmed(event:EntryEvent|undefined,expected:ConfirmedSetupRef
     case "publication-grace":return grace?.grace_days===expected.days&&grace.revision===expected.revision;
   }
 }
-const requiresRefreshLock=(expected:ConfirmedSetupRefresh)=>
-  expected.kind==="open"||expected.kind==="freeze"||expected.kind==="checkpoint-delete";
 const SetupBoundary=createContext<{begin:()=>boolean;finish:(reload:boolean,confirmed?:SetupState)=>void;active:()=>boolean;reload:()=>void}|null>(null);
 export function RegisteredSetupBoundary({children,event,reloadHref,publicationGrace}:{children:ReactNode;event?:EntryEvent;reloadHref?:string;publicationGrace?:GraceProjection}) {
   const router=useRouter();
@@ -415,12 +413,11 @@ export function RegisteredSetupBoundary({children,event,reloadHref,publicationGr
   if(confirmed&&matchesConfirmed&&settled!==confirmed)setSettled(confirmed);
   const refreshed=confirmed!==null&&(settled===confirmed||matchesConfirmed);
   const awaiting=confirmed!==null&&!refreshed;
-  const awaitingLock=awaiting&&confirmed?.confirmedRefresh!==undefined&&requiresRefreshLock(confirmed.confirmedRefresh);
   useLayoutEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
   useLayoutEffect(()=>{
     currentEvent.current=event;currentGrace.current=publicationGrace;currentScope.current=scopeKey;
-    lock.current=busy||blocked||awaitingLock;
-  },[event,publicationGrace,scopeKey,busy,blocked,awaitingLock]);
+    lock.current=busy||blocked||awaiting;
+  },[event,publicationGrace,scopeKey,busy,blocked,awaiting]);
   useEffect(()=>{if(confirmed)feedback.current?.focus();},[confirmed]);
   const begin=()=>{
     if(lock.current||!live.current) return false;
@@ -432,8 +429,7 @@ export function RegisteredSetupBoundary({children,event,reloadHref,publicationGr
   };
   const finish=(reload:boolean,result?:SetupState)=>{
     if(!live.current)return;
-    const confirmedLock=!!result?.confirmedRefresh&&requiresRefreshLock(result.confirmedRefresh);
-    lock.current=(reload&&!result)||confirmedLock;
+    lock.current=reload||!!result;
     setBusy(false);
     setBlockedScope(reload&&!result?currentScope.current:null);
     if(result?.confirmedRefresh){
@@ -441,7 +437,7 @@ export function RegisteredSetupBoundary({children,event,reloadHref,publicationGr
       setConfirmedEntry({state:result,scope:currentScope.current});
       if(alreadyRefreshed)setSettled(result);
       // A Server Action revalidation may already have delivered fresh props.
-      // Otherwise request one read-only refresh; irreversible transitions stay locked until confirmed.
+      // Otherwise request one read-only refresh; never unlock on dispatch alone.
       else{
         try{router.refresh();}catch{/* keep confirmed feedback and reload fallback */}
       }
@@ -449,9 +445,9 @@ export function RegisteredSetupBoundary({children,event,reloadHref,publicationGr
   };
   const reload=()=>reloadHref?window.location.assign(reloadHref):window.location.reload();
   return <SetupBoundary.Provider value={{begin,finish,active:()=>live.current,reload}}>
-    <fieldset disabled={busy||blocked||awaitingLock} aria-busy={busy} className="min-w-0 space-y-6">{children}</fieldset>
+    <fieldset disabled={busy||blocked||awaiting} aria-busy={busy} className="min-w-0 space-y-6">{children}</fieldset>
     {confirmed&&<p ref={feedback} tabIndex={-1} role="status" aria-live="polite">{confirmed.message} {refreshed?"Authoritative event state refreshed.":"Refreshed event state has not been verified. Reload if it remains unavailable."}</p>}
-    {(blocked||awaiting)&&<p role="status">{blocked||awaitingLock?"Review authoritative event state before another setup action. ":"Refreshing authoritative event state in the background. "}<Button type="button" variant="outline" onClick={reload}>Reload event</Button></p>}
+    {(blocked||awaiting)&&<p role="status">Review authoritative event state before another setup action. <Button type="button" variant="outline" onClick={reload}>Reload event</Button></p>}
   </SetupBoundary.Provider>;
 }
 

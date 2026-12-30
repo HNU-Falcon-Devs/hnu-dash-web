@@ -160,7 +160,7 @@ describe("registered entry interaction",()=>{
     expect(screen.queryByRole("button",{name:"Create draft event"})).not.toBeInTheDocument();
     expect(createRegisteredEvent).not.toHaveBeenCalled();
   });
-  it("keeps routine checkpoint creation unlocked while background refresh runs and clears pending intent",async()=>{
+  it("unlocks checkpoint creation only when the confirmed checkpoint is in refreshed props",async()=>{
     const draft={...event,roster_frozen_at:null,roster_count:null,capabilities:{...event.capabilities,can_edit:true}};
     const cpKey="dash:entry:checkpoint:"+ACTOR+":"+ORG+":"+EVENT;
     let created="";
@@ -182,14 +182,18 @@ describe("registered entry interaction",()=>{
     fireEvent.submit(screen.getByRole("form",{name:"Create checkpoint"}));
     await screen.findByText(/Refreshed event state has not been verified/);
     expect(refresh).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button",{name:"Create checkpoint"})).toBeEnabled();
-    expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
+    expect(screen.getByRole("button",{name:"Create checkpoint"})).toBeDisabled();
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
     expect(sessionStorage.getItem(cpKey)).toBeNull();
+    expect(screen.getByText(/Review authoritative event state before another setup action/)).toBeVisible();
     expect(screen.getByRole("button",{name:"Reload event"})).toBeVisible();
+    await act(async()=>{fireEvent.submit(screen.getByRole("form",{name:"Create checkpoint"}));});
+    expect(mutateRegisteredEvent).toHaveBeenCalledTimes(1);
     rerender(page({...draft,checkpoints:[...draft.checkpoints,{...draft.checkpoints[0],checkpoint_id:created,label:"New checkpoint",sort_order:3}]}));
     expect(screen.getByText("New checkpoint")).toBeVisible();
     expect(screen.getByText(/Authoritative event state refreshed/)).toBeVisible();
-    expect(screen.getByRole("button",{name:"Create checkpoint"})).toBeEnabled();
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Create checkpoint"})).toBeEnabled());
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
     expect(screen.queryByRole("button",{name:"Reload event"})).not.toBeInTheDocument();
   });
   it("reports invalid A2 checkpoint category rules distinctly from negative sort order",async()=>{
@@ -443,7 +447,7 @@ describe("confirmed-refresh paths, format independence, external updates, and sc
   const a2Draft={...context,obligation_version:2 as const,state:"DRAFT" as const,audience:a2Audience,roster_frozen_at:null,opened_at:null,sync_deadline:null,
     checkpoints:[a2Point],roster_count:null,active_assignment_count:0,prepared_assignment_count:0,capabilities:{can_edit:true,can_freeze:true,can_assign:true,can_open:false}};
 
-  it("verifies draft update across reordered audience keys without locking siblings and does not re-lock on subsequent external prop changes",async()=>{
+  it("verifies draft update across reordered audience keys and does not re-lock on subsequent external prop changes",async()=>{
     const reorderedAudience={officer:{pairs:[],mode:"disabled" as const},regular:{pairs:[{year_level:1,program_code:"BSIT"}],mode:"selected" as const}};
     vi.mocked(mutateRegisteredEvent).mockResolvedValue({
       status:"success",message:"Draft saved",reloadRequired:true,
@@ -457,7 +461,7 @@ describe("confirmed-refresh paths, format independence, external updates, and sc
     expect(screen.queryByLabelText(/I reviewed current setup/)).not.toBeInTheDocument();
     fireEvent.submit(screen.getByRole("form",{name:"Save draft changes"}));
     await screen.findByText(/Draft saved/);
-    expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
     const updated={...a2Draft,title:"Updated Title",starts_at:"2027-01-01T00:00:00+00:00",ends_at:"2027-01-01T05:00:00+00:00",audience:reorderedAudience};
     view.rerender(scene(updated));
     expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
@@ -468,7 +472,7 @@ describe("confirmed-refresh paths, format independence, external updates, and sc
     expect(screen.queryByRole("button",{name:"Reload event"})).not.toBeInTheDocument();
   });
 
-  it("verifies checkpoint update without locking siblings and keeps checkpoint deletion locked until refreshed",async()=>{
+  it("verifies checkpoint update across equivalent timestamp formats and checkpoint deletion",async()=>{
     vi.mocked(mutateRegisteredEvent).mockResolvedValueOnce({
       status:"success",message:"Checkpoint updated",reloadRequired:true,
       confirmedRefresh:{kind:"checkpoint-update",checkpointId:a2Point.checkpoint_id,label:"Gate B",direction:"IN",
@@ -488,7 +492,7 @@ describe("confirmed-refresh paths, format independence, external updates, and sc
     expect(within(updateForm).queryByLabelText(/I reviewed current setup/)).not.toBeInTheDocument();
     fireEvent.submit(updateForm);
     await screen.findByText(/Checkpoint updated/);
-    expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
     const updatedEvent={...a2Draft,checkpoints:[{...a2Point,label:"Gate B",opens_at:"2027-01-01T00:00:00.000+00:00",closes_at:"2027-01-01T02:00:00.000+00:00",sort_order:1}]};
     view.rerender(scene(updatedEvent));
     expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
@@ -502,7 +506,7 @@ describe("confirmed-refresh paths, format independence, external updates, and sc
     expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
   });
 
-  it("verifies publication grace refresh without locking siblings or re-locking on later external changes and clears stale confirmation on account/org switch",async()=>{
+  it("verifies publication grace refresh without re-locking on later external grace changes and clears stale confirmation on account/org switch",async()=>{
     vi.mocked(mutateRegisteredEvent).mockResolvedValue({
       status:"success",message:"Grace saved",reloadRequired:true,
       confirmedRefresh:{kind:"publication-grace",days:14,revision:"2"},
@@ -515,7 +519,7 @@ describe("confirmed-refresh paths, format independence, external updates, and sc
     expect(screen.queryByLabelText(/I reviewed current setup/)).not.toBeInTheDocument();
     fireEvent.submit(screen.getByRole("form",{name:"Save grace"}));
     await screen.findByText(/Grace saved/);
-    expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
+    expect(screen.getByRole("button",{name:"Sibling action"})).toBeDisabled();
     view.rerender(scene(a2Draft,{grace_days:14,revision:"2"}));
     expect(screen.getByRole("button",{name:"Sibling action"})).toBeEnabled();
     // Later external grace update must not re-lock controls.

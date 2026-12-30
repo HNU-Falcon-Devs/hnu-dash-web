@@ -188,7 +188,7 @@ describe("fixture-only manager interactions",()=>{
     const h=harness();await h.manager.refresh();
     h.mutate.mockImplementationOnce(async()=>{h.setSummary(syncing);throw Error("lost response");});
     render(<RegisteredOrganizer manager={h.manager}/>);
-    expect(screen.queryByText(/simulated attendance only/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Closed alpha. Use this event for simulated attendance only.")).toBeVisible();
     fireEvent.click(screen.getByRole("button",{name:"Open closure dialog"}));
     const form=screen.getByRole("form",{name:"Close event manually"});
     const start=within(form).getByLabelText("Effective start Entry",{exact:true});
@@ -220,21 +220,19 @@ describe("fixture-only manager interactions",()=>{
     expect(h.mutate.mock.calls[1]).toEqual(first);
     expect(h.session.pending).toBeNull();
   });
-  it("supports operational and synthetic corroboration categories in exception review",async()=>{
+  it("keeps synthetic-only corroboration guidance and pattern in exception review",async()=>{
     const h=harness(context,{...syncing,sealed:true,submitted_claims:1,pending_exceptions:1});
     h.setClaims([exception]);await h.manager.refresh();
     render(<RegisteredOrganizer manager={h.manager}/>);
     const form=screen.getByRole("form",{name:"Review exception "+CAPTURE});
     fireEvent.change(within(form).getByRole("combobox",{name:"Individual decision"}),{target:{value:"approve"}});
-    expect(within(form).queryByText(/Record synthetic corroboration only/i)).not.toBeInTheDocument();
+    expect(within(form).getByText(/Record synthetic corroboration only/i)).toBeVisible();
     const category=within(form).getByRole("combobox",{name:"Corroboration category"});
-    expect(within(category).getByRole("option",{name:"organizer_observation"})).toBeInTheDocument();
-    expect(within(category).getByRole("option",{name:"event_record"})).toBeInTheDocument();
-    expect(within(category).getByRole("option",{name:"synthetic_organizer_observation"})).toBeInTheDocument();
-    expect(within(category).getByRole("option",{name:"synthetic_event_record"})).toBeInTheDocument();
-    fireEvent.change(category,{target:{value:"event_record"}});
-    expect(within(form).getByLabelText("Corroboration reference")).toHaveAttribute("pattern","[A-Za-z0-9][A-Za-z0-9:._/-]{1,127}");
-    fireEvent.change(category,{target:{value:"synthetic_event_record"}});
+    expect(within(category).getAllByRole("option").map(o=>o.textContent)).toEqual([
+      "Choose category",
+      "synthetic_organizer_observation",
+      "synthetic_event_record",
+    ]);
     expect(within(form).getByLabelText("Synthetic reference")).toHaveAttribute("pattern","synthetic:[A-Za-z0-9_-]{1,128}");
   });
   it("keeps authoritative page/filter after rejected multi-page action",async()=>{
